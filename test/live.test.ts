@@ -139,7 +139,7 @@ test('island edits preserve a rejected run and publish a replayable replacement 
     await app.close();
   });
 
-  for (const file of ['map.js', 'network.js', 'geometry.js', 'lots.js', 'turns.js', 'turnPanel.js', 'editor.js', 'editor.css']) {
+  for (const file of ['map.js', 'network.js', 'geometry.js', 'lots.js', 'turns.js', 'turnPanel.js', 'streetDraft.js', 'editor.js', 'editor.css']) {
     const asset = await fetch(`http://127.0.0.1:${app.port}/${file}`, { signal: t.signal });
     assert.equal(asset.status, 200, file);
     assert.match(asset.headers.get('content-type') ?? '', file.endsWith('.css') ? /css/ : /javascript/);

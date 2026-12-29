@@ -145,8 +145,8 @@ export function validateMap(input: unknown): IslandMap {
     const id = integer(r.id, 'Street ID', 1, 2147483647);
     if (roads.some(road => road.id === id)) throw new Error(`Duplicate street ID ${id}.`);
     if (r.axis !== 'x' && r.axis !== 'z') throw new Error('Streets run east–west or north–south.');
-    const road: Road = { id, axis: r.axis, x: integer(r.x, 'Street X'), z: integer(r.z, 'Street Z'),
-      length: integer(r.length, 'Street length', 40, 800), crossing: integer(r.crossing, 'Crossing offset') };
+    const road: Road = { id, axis: r.axis, x: metres(r.x, 'Street X', -500, 500), z: metres(r.z, 'Street Z', -500, 500),
+      length: integer(r.length, 'Street length', 40, 800), crossing: metres(r.crossing, 'Crossing offset', -500, 500) };
     if (Math.abs(road.crossing) + crossingWidth / 2 + 10 > road.length / 2) {
       throw new Error('Leave 10 m between the crossing edge and each street end.');
     }

@@ -1,5 +1,8 @@
-import { overlaps, polygon } from './geometry.js';
-import { junctionReach, laneWidth, stopDistance, streetPoint, type compileNetwork } from './network.js';
+import { corners, overlaps, polygon } from './geometry.js';
+import {
+  halfStreet, junctionReach, laneWidth, roadSections, stopDistance, streetPoint,
+  type compileNetwork, type Road,
+} from './network.js';
 import type { Point } from './world.js';
 
 type Network = ReturnType<typeof compileNetwork>;
@@ -69,6 +72,56 @@ function rectangle(p: Point, d: Point, back: number, front: number, left: number
 export function vehicleBody(p: Point, heading: Point, vehicle: Vehicle) {
   return rectangle(p, heading, -vehicle.rear, vehicle.wheelbase + vehicle.front,
     -vehicle.width / 2, vehicle.width / 2);
+}
+
+// The street editor checks both directions between the stop bars. Sample
+// every 25 cm of the chord, using the tangent at the centred rear axle.
+export function bendConflicts(road: Road): string[] {
+  if (!road.bend) return [];
+  const half = road.length / 2 - stopDistance, steps = Math.ceil(2 * half / .25);
+  const reach = laneWidth / 2 + Math.max(...vehicles.map(v =>
+    Math.hypot(Math.max(v.wheelbase + v.front, v.rear), v.width / 2)));
+  const widest = Math.max(...vehicles.map(v => v.width));
+  const issues = new Set<string>();
+  for (const side of [-1, 1]) {
+    const opposite = roadSections(road, 0, -side * laneWidth);
+    const pavement = roadSections(road, side * laneWidth, side * halfStreet);
+    const tiles = [...opposite, ...pavement].map(tile => ({
+      tile, points: corners(tile),
+      low: road.axis === 'x' ? tile.minX : tile.minZ,
+      high: road.axis === 'x' ? tile.maxX : tile.maxZ,
+    })).sort((a, b) => a.low - b.low);
+
+    // Scan in increasing station order even in the reverse lane. Only
+    // tiles within reach of a vehicle need a local clearance check.
+    let first = 0;
+    for (let i = 0; i <= steps; i++) {
+      const u = half * (2 * i / steps - 1), along = road[road.axis] + u;
+      const centre = streetPoint(road, u, 0), normal = streetPoint(road, u, side);
+      const d = { x: normal.z - centre.z, z: centre.x - normal.x };
+      const p = offset(centre, d, 0, laneWidth / 2);
+      while (first < tiles.length && tiles[first].high < along - reach) first++;
+      for (let k = first; k < tiles.length && tiles[k].low <= along + reach; k++) {
+        const { tile, points } = tiles[k];
+        // Project the tile once for the fleet. Run the same polygon test
+        // as the inspector for any body these two axes cannot rule out.
+        let left = Infinity, right = -Infinity, back = Infinity, front = -Infinity;
+        for (const a of points) {
+          const dx = a.x - p.x, dz = a.z - p.z;
+          const lateral = dz * d.x - dx * d.z, forward = dx * d.x + dz * d.z;
+          left = Math.min(left, lateral); right = Math.max(right, lateral);
+          back = Math.min(back, forward); front = Math.max(front, forward);
+        }
+        if (left >= widest / 2 || right <= -widest / 2) continue;
+        for (const v of vehicles) {
+          if (left >= v.width / 2 || right <= -v.width / 2 ||
+              back >= v.wheelbase + v.front || front <= -v.rear || issues.has(v.name)) continue;
+          if (overlaps(vehicleBody(p, d, v), tile)) issues.add(v.name);
+        }
+      }
+    }
+  }
+  return vehicles.filter(v => issues.has(v.name)).map(v => v.name);
 }
 
 // Choose the connector from the whole body's centred sweep. The outer

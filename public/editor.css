@@ -135,3 +135,37 @@
   #editor .map-actions span { width: auto; flex: 1; margin: 0; font-size: 12px }
   #editor .map-bar button, #editor .map-head button { padding-block: 4px }
 }
+
+/* Street construction */
+#editor .street-shape, #editor #curve-settings {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#editor .street-shape { background: #0d151d; padding: 3px; gap: 2px; border-radius: 9px }
+#editor #street-size button { font-size: 13px; padding: 6px 10px }
+#editor .street-shape button { border-color: transparent; background: transparent }
+#editor .street-shape button[aria-pressed=true] { background: #1d3a38; border-color: #437965 }
+#editor #street-snap { margin: 0; accent-color: var(--mint); width: 15px; height: 15px }
+#editor #street-step { color: #c1d2df; font-size: 13px }
+#editor #street-readout {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 250px);
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: #0c1824ee;
+  box-shadow: 0 2px 10px #0003;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mint);
+  pointer-events: none;
+}
+#editor #street-readout.caution { color: var(--gold) }
+#editor [data-action="place"]:enabled { color: #0c302a; background: var(--mint) }
+@media (max-width: 780px) {
+  #editor #street-size button { padding: 5px 7px; font-size: 12px }
+  #editor #street-step { font-size: 12px; width: 100% }
+  #editor #street-readout { top: 46px; left: 6px; max-width: calc(100% - 12px); font-size: 12px }
+}

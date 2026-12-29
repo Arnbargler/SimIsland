@@ -4,13 +4,15 @@ import {
   type IslandMap, type Lot, type Road,
 } from './map.js';
 import { corners, polygon } from './geometry.js';
-import { compileNetwork, maxBend, pavementPoint, roadSections, streetProfiles } from './network.js';
+import { compileNetwork, maxBend, pavementPoint, roadSections } from './network.js';
+import { curveBend, snapRadius, streetPlacement, streetSpan, streetTarget, type Span, type Target } from './streetDraft.js';
+import { bendConflicts } from './turns.js';
 import { createTurnPanel } from './turnPanel.js';
 import type { Point, Rect } from './world.js';
 
 const guides = {
   pan: 'Drag to pan. Choose a tool to change the map.',
-  street: 'Click two points (40–800 m). Extend straight ends or join curve tips.',
+  street: 'Choose a start point. Circles mark open street ends.',
   lot: 'Click near the lot centre. A walkway connects to the sidewalk automatically.',
   crossing: 'Click to place the mid-block crossing. Junction crossings are fixed.',
   turn: 'Click a junction to inspect its turns. Choose District to zoom out.',
@@ -20,10 +22,9 @@ type Tool = keyof typeof guides;
 type Network = ReturnType<typeof compileNetwork>;
 type Preview = {
   map: IslandMap; label: string; area: Rect; erase?: boolean;
-  ends?: Point[]; crossingRoad?: number; warning?: string; network?: Network;
+  street?: Road; span?: Span; crossingRoad?: number; warning?: string; network?: Network;
 };
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
-const snap = (n: number) => 2 * Math.round(n / 2);
 const halfMetre = (n: number) => Math.round(n * 2) / 2;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function mapSummary(map: IslandMap, network = compileNetwork(map.roads)) {
@@ -65,77 +66,6 @@ function streetArea(road: Road, crossing = false): Rect {
   return polygon([...left, ...right.reverse()]);
 }
 const reason = (e: unknown) => e instanceof Error ? e.message : 'Invalid map.';
-
-// A join is measured against the actual centreline. At the tip of a
-// street, snap both coordinates so drawing a corner works in either order.
-function streetSnap(map: IslandMap, p: Point, direction?: Road['axis']) {
-  let best: { point: Point; road: Road; end: boolean } | undefined;
-  let distance = Infinity;
-  for (const road of map.roads) {
-    if (road.axis === direction) continue;
-    const along = road.axis, across = along === 'x' ? 'z' : 'x';
-    const d = Math.abs(p[across] - road[across]);
-    const offset = p[along] - road[along], half = road.length / 2;
-    if (d > halfStreet || d >= distance || Math.abs(offset) > half + halfStreet) continue;
-    const end = Math.abs(offset) >= half - halfStreet;
-    if (road.bend && !end) continue;
-    distance = d;
-    const point = { x: snap(p.x), z: snap(p.z) };
-    point[across] = road[across];
-    if (end) point[along] = road[along] + Math.sign(offset) * half;
-    best = { point, road, end };
-  }
-  return best;
-}
-
-function streetPreview(map: IslandMap, from: Point, to: Point, bend: number): Preview {
-  const axis = Math.abs(to.x - from.x) >= Math.abs(to.z - from.z) ? 'x' : 'z';
-  const across = axis === 'x' ? 'z' : 'x';
-  const tip = streetSnap(map, from, across);
-  if (tip?.end && !tip.road.bend && !bend) {
-    const { point, road } = tip;
-    const sign = Math.sign(point[axis] - road[axis]);
-    const hit = streetSnap(map, { ...point, [axis]: to[axis] }, axis);
-    const delta = hit ? hit.point[axis] - point[axis] : snap(to[axis] - point[axis]);
-    if (sign * delta > 0) {
-      // Keep all world-space positions fixed when the street centre moves.
-      const shift = delta / 2;
-      const longer = { ...road, [axis]: road[axis] + shift, length: road.length + Math.abs(delta),
-        crossing: road.crossing - shift };
-      const roads = map.roads.map(r => r === road ? longer : r);
-      const lots = map.lots.map(l => l.road === road.id ? { ...l, offset: l.offset - shift } : l);
-      return { map: { ...map, roads, lots }, area: streetArea(longer),
-        ends: [point, { ...point, [axis]: point[axis] + delta }],
-        label: `Extend street ${road.id} by ${Math.abs(delta)} m · ${longer.length} m total`,
-        warning: Number.isInteger(shift) ? undefined : 'This join would put the street centre between metres.' };
-    }
-  }
-  const a = streetSnap(map, from, axis);
-  const start = { x: snap(from.x), z: snap(from.z) };
-  if (a) start[axis] = a.point[axis];
-  if (a?.end) start[across] = a.point[across];
-  const b = streetSnap(map, { ...start, [axis]: to[axis] }, axis);
-  if (b?.end && !a?.end) start[across] = b.point[across];
-  // The centre must be integral even when an imported road is on an odd metre.
-  if (b && !a) start[axis] = b.point[axis] + snap(from[axis] - b.point[axis]);
-  const finish = { ...start };
-  finish[axis] = b ? b.point[axis] : start[axis] + snap(to[axis] - start[axis]);
-  const length = Math.abs(finish[axis] - start[axis]);
-  const limit = maxBend(length);
-  const road: Road = { id: nextId(map.roads), axis, length, crossing: 0,
-    x: (start.x + finish.x) / 2, z: (start.z + finish.z) / 2 };
-  if (bend) road.bend = clamp(bend, -limit, limit);
-  const snaps = [a, b].flatMap(hit => hit ? [hit.road.id] : []);
-  let warning;
-  if (length < 40 || length > 800) warning = 'Choose endpoints 40–800 m apart.';
-  else if (Math.abs(bend) > limit) warning = `Maximum bend for ${length} m is ${limit} m. Lengthen the street or reduce the bend.`;
-  else if (!Number.isInteger(road.x) || !Number.isInteger(road.z)) {
-    warning = 'This join would put the centre between metres. Change an endpoint.';
-  }
-  return { map: { ...map, roads: [...map.roads, road] }, area: streetArea(road),
-    ends: [start, finish], warning,
-    label: `${length} m` + (snaps.length ? ' · Snapped to street ' + snaps.join(' and ') : '') };
-}
 
 function lotPreview(map: IslandMap, p: Point, width: number, depth: number, setback: number, driveway: boolean): Preview | undefined {
   const id = nextId(map.lots);
@@ -237,9 +167,17 @@ export function createEditor(apply: (map: IslandMap) => void) {
     </div>
     <div class="map-options">
       <div id="street-size" hidden>
-        <label>Bend (m) <input id="street-bend" type="number" min="-80" max="80" value="0" required></label>
-        <span>0 straight · + south or east · − north or west</span>
-        <span>${streetProfiles.map(p => `${p.lanes} lanes${p.enabled ? '' : ' (planned)'}`).join(' · ')} · Both with sidewalks</span>
+        <div class="street-shape" role="group" aria-label="Street shape">
+          <button data-shape="straight" aria-pressed="true">${icon('M3 18L21 6')}Straight</button>
+          <button data-shape="curved" aria-pressed="false">${icon('M2 18C9 18 8 6 15 6H22')}Curved</button>
+        </div>
+        <label><input id="street-snap" type="checkbox" checked>Snap</label>
+        <div id="curve-settings" hidden>
+          <label>Bend (m) <input id="street-bend" type="number" step="1" required disabled></label>
+          <button data-action="flip" disabled>Flip</button>
+          <button data-action="place" disabled>Place curve</button>
+        </div>
+        <span id="street-step"></span>
       </div>
       <div id="lot-size" hidden>
         <label>Frontage (m) <input id="lot-width" type="number" min="6" max="500" step="0.5" value="36" required></label>
@@ -251,6 +189,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
     </div>
     <div class="map-canvas">
       <canvas aria-label="Island map. Click to edit, drag to pan and scroll to zoom."></canvas>
+      <div id="street-readout" hidden></div>
       <div class="map-zoom">
         <button data-action="district">District</button><button data-action="island">Island</button>
         <button data-action="out" aria-label="Zoom out">−</button><button data-action="in" aria-label="Zoom in">+</button>
@@ -270,6 +209,11 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const message = dialog.querySelector<HTMLOutputElement>('.map-help output')!;
   const action = (name: string) => dialog.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
   const file = dialog.querySelector<HTMLInputElement>('[type=file]')!;
+  const shapes = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-shape]'));
+  const snapField = dialog.querySelector<HTMLInputElement>('#street-snap')!;
+  const curveSettings = dialog.querySelector<HTMLElement>('#curve-settings')!;
+  const step = dialog.querySelector<HTMLElement>('#street-step')!;
+  const readout = dialog.querySelector<HTMLElement>('#street-readout')!;
   const bendField = dialog.querySelector<HTMLInputElement>('#street-bend')!;
   const widthField = dialog.querySelector<HTMLInputElement>('#lot-width')!;
   const depthField = dialog.querySelector<HTMLInputElement>('#lot-depth')!;
@@ -282,7 +226,10 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const undo: IslandMap[] = [], redo: IslandMap[] = [];
   let draft: IslandMap, network: Network;
   let tool: Tool = 'pan';
-  let anchor: Point | undefined, hover: Point | undefined;
+  let hover: Point | undefined;
+  let anchor: Target | undefined, locked: Span | undefined;
+  let curved = false;
+  const radius = () => snapField.checked ? snapRadius(zoom) : 0;
   let frame: Rect | undefined;
   let x = 0, z = 0, zoom = 1, scale = 1;
   let loading = 0;
@@ -312,7 +259,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
   }
 
   function proposalAt(p: Point): Preview | undefined {
-    if (tool === 'street' && anchor && bendField.validity.valid) return streetPreview(draft, anchor, p, bendField.valueAsNumber);
+    if (tool === 'street' && anchor) {
+      const span = locked ?? streetSpan(network, anchor, p, radius());
+      const bend = locked ? bendField.valueAsNumber : curved ? initialBend(span) : undefined;
+      const change = streetPlacement(draft, span, bend);
+      return { ...change, area: streetArea(change.road), street: change.road, span };
+    }
     if (tool === 'lot' && lotFields.every(f => f.validity.valid)) {
       return lotPreview(draft, p, widthField.valueAsNumber, depthField.valueAsNumber,
         setbackField.valueAsNumber, drivewayField.checked);
@@ -335,9 +287,13 @@ export function createEditor(apply: (map: IslandMap) => void) {
       if (change.crossingRoad && !next.crossings.some(c => c.road === change.crossingRoad && !c.automatic)) {
         change.warning = 'Leave 10 m between crossing edges. Junction crossings are fixed.';
       }
-      if (change.ends) {
-        const added = next.junctions.length - network.junctions.length;
-        change.label += ' · ' + plural(added, 'new junction');
+      if (change.street) {
+        const joins = next.junctions.filter(j => !network.junctions.some(old => old.id === j.id && old.kind === j.kind));
+        for (const kind of ['corner', 'T', 'four-way']) {
+          const count = joins.filter(j => j.kind === kind).length;
+          if (count) change.label += ' · ' + plural(count, kind === 'T' ? 'T-junction' : kind);
+        }
+        if (next.continuations.length > network.continuations.length) change.label += ' · End to end';
       }
     } catch (e) { change.warning = reason(e); }
     return change;
@@ -345,7 +301,8 @@ export function createEditor(apply: (map: IslandMap) => void) {
 
   function draw() {
     if (!dialog.open || !w() || !h()) return;
-    const proposal = hover && preview(hover);
+    const cursor = locked?.finish.point ?? hover;
+    const proposal = cursor && preview(cursor);
     const warning = proposal?.warning;
     const show = proposal && !proposal.erase && !warning ? proposal : undefined;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -364,16 +321,9 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.fill();
       ctx.stroke();
     }
-    const cursor = anchor ?? hover;
-    const snapTo = tool === 'street' && cursor ? streetSnap(draft, cursor) : undefined;
-    if (tool === 'street' && cursor) {
-      const point = snapTo?.point ?? { x: snap(cursor.x), z: snap(cursor.z) };
-      for (const p of proposal?.ends ?? [point]) {
-        ctx.fillStyle = '#ffe0ad';
-        ctx.beginPath();
-        ctx.arc(p.x, p.z, 5 / zoom, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    const target = tool === 'street' && !anchor && hover ? streetTarget(network, hover, radius()) : undefined;
+    if (tool === 'street') {
+      paintTargets(ctx, network, zoom, snapField.checked, anchor ?? target, proposal?.span, proposal?.street, !!warning);
     }
     ctx.restore();
     const metres = [1, 2, 5, 10, 20, 50, 100, 200, 500].filter(n => n * zoom < w() * .25).pop() ?? 1;
@@ -390,14 +340,61 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.textAlign = 'right';
       ctx.fillText(`X ${Math.round(hover.x)}   Z ${Math.round(hover.z)} m`, w() - 16, h() - 14);
     }
-    const help = anchor ? 'Click an end point. Esc cancels this street.' :
-      snapTo ? `Snap to street ${snapTo.road.id}${snapTo.end ? ' end' : ''}` : guides[tool];
+    const help = target?.road ? `Snap to street ${target.road.id}${target.end ? ' end' : ''}` :
+      tool === 'street' && !anchor && !snapField.checked ? 'Choose a start point. Snap is off.' :
+      anchor ? 'Choose the other end. Right-click to cancel.' : guides[tool];
     hint(warning || proposal?.label || help, !!warning);
+    readout.hidden = tool !== 'street' || !proposal?.street;
+    if (tool === 'street') {
+      step.textContent = locked ? '3 / 3 · Move sideways and click, or enter a bend' :
+        (anchor ? '2 / ' : '1 / ') + (curved ? '3' : '2') + (anchor ? ' · Set end' : ' · Set start') +
+        (curved ? ' · 89–800 m' : ' · 40–800 m');
+      action('place').disabled = !locked || !!warning;
+      action('flip').disabled = !locked || !bendField.validity.valid || !bendField.valueAsNumber;
+      if (proposal?.street && proposal.span) {
+        const { street, span } = proposal;
+        const length = span.length + ' m';
+        const conflicts = street.bend && !warning ? bendConflicts(street) : [];
+        const clearance = conflicts.length ? 'Lane conflict · ' + conflicts.join(', ') : 'All vehicles clear at lane centre';
+        const amount = street.bend ? Math.abs(street.bend) + ' m ' +
+          (street.axis === 'x' ? street.bend > 0 ? 'south' : 'north' : street.bend > 0 ? 'east' : 'west') : '';
+        readout.classList.toggle('caution', !!warning || !!conflicts.length);
+        readout.textContent = [length, amount, !warning && amount && clearance].filter(Boolean).join(' · ');
+      }
+    }
   }
+
+  function initialBend(span: Span) {
+    // Start gently enough for a long front overhang wherever space allows.
+    const gentle = Math.min(maxBend(span.length, 45), Math.round(span.length * .08));
+    return Math.min(span.limit, Math.max(1, gentle));
+  }
+  function resetStreet() {
+    anchor = locked = undefined;
+    bendField.value = '';
+    bendField.disabled = true;
+    snapField.disabled = false;
+  }
+  function shape(value: boolean) {
+    curved = value;
+    for (const button of shapes) button.setAttribute('aria-pressed', String((button.dataset.shape === 'curved') === curved));
+    curveSettings.hidden = !curved;
+    resetStreet();
+    draw();
+  }
+  for (const button of shapes) button.onclick = () => shape(button.dataset.shape === 'curved');
+  snapField.onchange = draw;
+  bendField.oninput = draw;
+  bendField.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); action('place').click(); }
+  };
+  action('flip').onclick = () => { bendField.valueAsNumber *= -1; draw(); };
+  action('place').onclick = () => { if (locked) place(locked.finish.point, true); };
 
   function choose(value: Tool) {
     tool = value;
-    anchor = hover = undefined;
+    resetStreet();
+    hover = undefined;
     canvas.style.cursor = value === 'pan' ? 'grab' : 'crosshair';
     for (const button of tools) button.setAttribute('aria-pressed', String(button.dataset.tool === value));
     dialog.querySelector<HTMLElement>('#street-size')!.hidden = value !== 'street';
@@ -493,7 +490,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
     return { x: x + (e.clientX - box.left - box.width / 2) / zoom,
       z: z + (e.clientY - box.top - box.height / 2) / zoom };
   }
-  function place(p: Point) {
+  function place(p: Point, numeric = false) {
     if (dialog.inert || tool === 'pan') return;
     if (tool === 'turn') {
       const junction = turns.select(p);
@@ -501,12 +498,28 @@ export function createEditor(apply: (map: IslandMap) => void) {
       fit({ minX: junction.x - 36, maxX: junction.x + 36, minZ: junction.z - 36, maxZ: junction.z + 36 }, 0);
       return;
     }
-    if (tool === 'street' && !bendField.reportValidity()) return;
-    if (tool === 'street' && !anchor) {
-      if (!contains(bounds, p)) return hint('Choose a point inside the island.', true);
-      anchor = p;
-      hover = undefined;
-      return draw();
+    if (tool === 'street') {
+      if (!anchor) {
+        if (!contains(bounds, p)) return hint('Choose a point inside the island.', true);
+        anchor = streetTarget(network, p, radius());
+        hover = undefined;
+        return draw();
+      }
+      if (curved && !locked) {
+        const span = streetSpan(network, anchor, p, radius());
+        const change = streetPlacement(draft, span, initialBend(span));
+        if (change.warning) return hint(change.warning, true);
+        // The opposite bend may clear a lot even if the suggested one
+        // cannot. Only the final curve needs to pass footprint checks.
+        locked = span;
+        snapField.disabled = true;
+        bendField.disabled = false;
+        bendField.min = String(-span.limit);
+        bendField.max = String(span.limit);
+        bendField.valueAsNumber = initialBend(span);
+        return draw();
+      }
+      if (locked && !numeric) bendField.valueAsNumber = curveBend(locked, p);
     }
     if (tool === 'lot' && !lotFields.every(f => f.reportValidity())) return;
     const proposal = preview(p);
@@ -515,7 +528,23 @@ export function createEditor(apply: (map: IslandMap) => void) {
     commit(proposal.map);
     if (!draft.roads.length) hint('Draw a street to start a new map, or undo to restore the previous street.');
   }
-  function cancel() { choose(anchor ? tool : 'pan'); }
+  function cancel() {
+    if (!locked) return choose(anchor ? tool : 'pan');
+    locked = undefined;
+    snapField.disabled = false;
+    bendField.disabled = true;
+    bendField.value = '';
+    hover = undefined;
+    draw();
+  }
+  // Repeated Esc can produce a non-cancelable native close request.
+  // Consume each editing step before the browser tries to close the draft.
+  window.addEventListener('keydown', event => {
+    if (dialog.open && event.key === 'Escape' && (dialog.inert || tool !== 'pan')) {
+      event.preventDefault();
+      if (!event.repeat && !dialog.inert) cancel();
+    }
+  });
   dialog.addEventListener('cancel', event => {
     if (dialog.inert) return event.preventDefault();
     if (anchor || tool !== 'pan') { event.preventDefault(); cancel(); }
@@ -550,7 +579,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       x = clamp(x + dx, bounds.minX, bounds.maxX);
       z = clamp(z + dz, bounds.minZ, bounds.maxZ);
       hover = undefined;
-    }
+    } else if (locked) bendField.valueAsNumber = curveBend(locked, hover);
     draw();
   };
   canvas.onpointerup = e => {
@@ -576,6 +605,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       submitting(false);
       undo.length = redo.length = 0;
       tool = 'pan';
+      shape(false);
       dialog.showModal();
       update(validateMap(map));
       resize();
@@ -655,5 +685,43 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, 
           (pad.maxX - pad.minX) * .85);
       }
     }
+  }
+}
+
+// All markers stay the same size in screen pixels, even at island scale.
+function paintTargets(ctx: CanvasRenderingContext2D, network: Network, zoom: number, snap: boolean,
+                      target?: Target, span?: Span, road?: Road, invalid = false) {
+  const colour = invalid ? '#ff927c' : '#72ffcf';
+  function mark(p: Point, r: number, edge: string, fill: string) {
+    ctx.lineWidth = 1.8 / zoom;
+    ctx.strokeStyle = edge;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.arc(p.x, p.z, r / zoom, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  }
+  if (snap) for (const { road, openStart, openEnd } of network.passages) {
+    const half = road.length / 2;
+    if (openStart) mark(streetPoint(road, -half, 0), 4, '#90d8df', '#13333c');
+    if (openEnd) mark(streetPoint(road, half, 0), 4, '#90d8df', '#13333c');
+  }
+  if (span && road?.bend) {
+    const mid = streetPoint(road, 0, 0);
+    ctx.setLineDash([5 / zoom, 4 / zoom]);
+    ctx.lineWidth = 1.5 / zoom;
+    ctx.strokeStyle = '#e9f4ffc9';
+    ctx.beginPath();
+    ctx.moveTo(span.start.point.x, span.start.point.z);
+    ctx.lineTo(span.finish.point.x, span.finish.point.z);
+    ctx.moveTo(road.x, road.z);
+    ctx.lineTo(mid.x, mid.z);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    mark(mid, 5, '#112c37', '#ffe0ad');
+  }
+  for (const hit of span ? [span.start, span.finish] : target ? [target] : []) {
+    if (hit.road && snap) mark(hit.point, 10, colour, '#142a34bb');
+    mark(hit.point, 5, '#122730', hit.road ? colour : '#ffe0ad');
   }
 }

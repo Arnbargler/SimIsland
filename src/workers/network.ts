@@ -20,6 +20,7 @@ const files = new Map([
   ['/turnPanel.js', 'dist/src/turnPanel.js'],
   ['/map.js', 'dist/src/map.js'],
   ['/editor.js', 'dist/src/editor.js'],
+  ['/streetDraft.js', 'dist/src/streetDraft.js'],
   ['/editor.css', 'public/editor.css'],
   ['/client.js', 'dist/src/client.js'],
   ['/scene.js', 'dist/src/scene.js'],
