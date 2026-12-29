@@ -1,8 +1,8 @@
 # SimIsland
 
-**Stage 2.0 is ready for LAN testing.** Colossus runs 1,000 moving shapes on a 1 × 1 km island. Thinker opens on two blocks with a residential street, sidewalks, a crosswalk and 12 numbered lots. Press **E** to edit the map.
+**Stage 2.0.1 is ready for LAN testing.** Colossus runs 1,000 walkers on a 1 × 1 km island. Thinker still opens on the 12-lot starter district. Press **E** and choose **Crossing test** to load the two-street layout where the crowd jammed during Stage 2.0.
 
-**Functional before pretty.** The blue rectangles are solid building pads. This stage tests whether a street or lot you draw changes where a walker can go. Homes, jobs and daily routines come later. See the [Stage 2.0 handoff](STAGE-2.0.md) for the editor limits, routing and measurements.
+**Functional before pretty.** The blue rectangles are solid building pads. This build tests whether walkers can keep passing each other at kerbs and crossings for 25 minutes. See the [Stage 2.0.1 results](STAGE-2.0.1.md) and the [map editor guide](STAGE-2.0.md#map-editor).
 
 ## Start on Colossus
 
@@ -24,11 +24,11 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Refresh Thinker and confirm **Island district**, **1 street**, **12 lots**, **Seed 42** and **1,000 shapes**. Use **Whole island** to see the boundaries and **District** to return. Watch **Shapes with arrivals** for about two minutes. On the untouched starter map it should reach 1,000. Export the replay before restarting.
-2. Choose a shape near the middle of the street. Shift-click the opposite sidewalk. Check the route through the stripes. Try a destination inside a pad or on unmarked asphalt. The existing trip should continue.
-3. Press **E**. Select **Crosswalk** and click farther along the street. Erase a lot, choose a smaller frontage and replace it. Try an overlap, then undo and redo a valid change. **Save map** downloads a JSON file to Thinker.
-4. Choose **Starter map**, then **Load map** and open the downloaded file. Check that the crossing and replacement lot return. **Apply & restart** starts a fresh simulation for every browser. Repeat the crossing test. Walkers may also go around either end of a street.
-5. Export a second replay. Each island replay includes its own map plus server and browser readings. Watch for persistent queues, clipping or an apparent gap between a route and the visible map. Aim for 60 Hz simulation, 30 Hz received and 60 FPS at 1920 × 1080.
+1. Refresh Thinker. Check **Stage 2.0.1**, **Seed 42** and **1,000 shapes**. Use **G** to restore those settings if needed. Export any run you want to keep before restarting.
+2. Press **E** → **Crossing test**. Check for **2 streets** and **23 lots**, then click **Apply & restart**. This resets the shared run for everyone. The preset includes the original placements, so you can leave the old replay on disk.
+3. Let the run reach **tick 90,000** (about 25 minutes) without redirecting walkers. Watch both directions on the lower crosswalk. Click **Longest current wait** to inspect the walker, and use **District** to zoom back out. **All completed trips** should keep climbing even after **Shapes with arrivals** reaches 1,000.
+4. Press **B** to show performance if hidden. Check for 60 Hz simulation, 30 Hz received and 60 FPS at 1920 × 1080. Choose **Export replay** before making changes. The file includes the map, inputs and performance samples from both machines.
+5. For a second test, move the lower crossing or try a Shift-click across the street with a walker selected. Watch for queues that keep growing, clipping or a route that misses the stripes. Save a separate replay if anything looks odd. Use **Save map** and **Load map** in the editor to keep and restore custom layouts.
 
 Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing reconnects to the current run. Restarting Colossus starts the default district again, so save custom maps on Thinker.
 
@@ -50,10 +50,10 @@ Selection, camera and overlays belong to the individual browser. The server shar
 Copy the downloaded file to the SimIsland directory on Colossus. Use the actual filename in place of this example.
 
 ```bash
-npm run replay -- simisland-island-42-tick-3600.json
+npm run replay -- simisland-island-42-tick-90000.json
 ```
 
-The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for crowd runs. A mismatch reports the first differing checkpoint and a nonzero exit code. Use the recorded commit and Node version. Steering changes affect the checkpoints. Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
+The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for crowd runs. A mismatch reports the first differing checkpoint and a nonzero exit code. Use the recorded commit and Node version. Steering changes affect the checkpoints. Verify older island recordings on [Stage 2.0](https://github.com/Arnbargler/SimIsland/commit/191150b9a0ed61a57c40cba59f6af71cfa6f6fb0). Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
 
 ## Repeatable checks on Colossus
 
@@ -61,12 +61,15 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 |---|---|
 | `npm test` | Map validation and rotation, clearance, swept collision, replay, metrics, multi-client controls and Stage 0 compatibility |
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
-| `npm run benchmark` | All three layouts with two and four loopback clients, 18 seconds per case. Verify the recording and detect an altered command. |
+| `npm run test:district` | Recreate the 23-lot run through tick 89,891. Check every step, exact arrivals, traffic in both directions and all replay checkpoints. |
+| `BENCH_LAYOUT=crossing npm run benchmark` | Two and four loopback clients on the 23-lot map, with a manual redirect and replay checks. |
+| `npm run benchmark` | Starter, open space and crowded passage with two and four loopback clients, 18 seconds per case. Verify the recording and detect an altered command. |
 | `BENCH_LAYOUT=island BENCH_CLIENTS=4 BENCH_SECONDS=60 npm run benchmark` | One minute of district traffic with four clients |
 | `NAV_DELAY_MS=100 npm run benchmark` | Add a 100 ms navigation wait for the commanded move and check replay again. |
 
 ## Project notes
 
+- [Stage 2.0.1 crossing regression](STAGE-2.0.1.md)
 - [Stage 2.0 map editor and district routing](STAGE-2.0.md)
 - [Stage 1.2 crossing traffic and route repairs](STAGE-1.2.md)
 - [Stage 1.1 steering results and test instructions](STAGE-1.1.md)

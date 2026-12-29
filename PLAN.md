@@ -2,9 +2,9 @@
 
 **Functional before pretty.** Prove movement and replay with simple shapes. Then build one neighbourhood that works for an entire day and see if the same rules can run a city for a week. A fast city where nobody eats fails.
 
-[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](STAGE-2.0.md)
+[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](STAGE-2.0.1.md)
 
-**Stage 2.0 is awaiting LAN review.** Stage 1.2 passed the Thinker check. Test the starter district, one edited map and both replay exports using the [Thinker checklist](README.md#thinker-checklist). Review route choices, corner waits and performance before moving indoors.
+**Stage 2.0.1 is awaiting LAN review.** The Stage 2.0 replay showed how a district could reach 1,000 first arrivals and then grind to a halt. Repeat the [Thinker checklist](README.md#thinker-checklist) on the two-street preset and review late arrivals, waits and delivery before moving indoors.
 
 ## What starts fresh
 
@@ -33,6 +33,7 @@ Each row describes a proposed phase with a review point. Later rows set directio
 | 1.1 · Steering | Score safe movement against the intended direction, smooth turns and allow slowing or waiting. Preserve real queues. | Repeat the seed-42 runs. Check arrivals for every ID, reversals, distance without progress, clearance, replay and timing. |
 | 1.2 · Crossing traffic | Yield to nearby crossing streams. Allow safe deviations and repair obstructed legs while keeping the destination. | Recreate the three redirects. Verify the selected shape reaches its exact goal, trips continue late in the run, every step is safe and the new recording matches. Keep the sealed queue test. |
 | 2.0 · District and map editor | One square kilometre, two blocks, a two-lane residential street, sidewalks, a movable crossing and numbered lots. Save, reload and apply a draft to a new 1,000-shape run. | Check matching starter and loaded worlds. Move a crossing and rotate a street with its lots. Validate real route clearance, atomic replacement, stale controls, arrivals and standalone replay. |
+| 2.0.1 · Crossing traffic | Let walkers slide along clear kerbs and spread out when passing in opposite directions. Recreate the 23-lot layout in the editor and tests. | Complete 89,891 ticks. Check every walker still arrives in the final five minutes, both directions keep flowing, all steps have clearance and replay matches. |
 | 2 · Remaining world work | Place whole buildings with entrances, floors, stairs, a basement and a roof. Define car and bus turning clearances. | Save, reload and rotate a lot. Compare matching generated and edited layouts. Reject blocked entrances without damaging the valid map. A map revision invalidates an obsolete route. Verify signed heights end to end. |
 | 3 · A day in 24 lives | The [first neighbourhood](#first-playable-neighbourhood), daily routines, local knowledge, real food and object contents, N, controlled scenarios and incident replay. | Follow wake-up through bedtime. Reproduce the first three incidents below. Trace a home meal from ingredients to washed dishes. Account for missed meals, sleep, shifts and unfinished journeys. |
 | 4 · Reuse and transport | A second mixed-use layout, elevator, a few purpose-driven cars with parking, one bus route, actual passengers and V. | Add a rotated café with flats using catalogue data and reusable parts. Check tall-floor trips, parking, boarding, departures, right of way and the bus incident. Distinguish impact events from clipping. |
