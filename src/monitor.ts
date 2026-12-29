@@ -1,4 +1,5 @@
 import type { Session } from './session.js';
+import { Traffic } from './traffic.js';
 import { Fleet } from './fleet.js';
 import { HISTORY, type Inspection, type Stats, type VisitStatus } from './protocol.js';
 import { round, timings } from './telemetry.js';
@@ -53,7 +54,13 @@ export class Monitor {
       meanMs: time.meanMs, p95Ms: time.p95Ms, p99Ms: time.p99Ms, maxStepMs: time.maxMs,
     };
     const rates = previous && !commit ? previous : current;
-    const pedestrians = crowd instanceof Fleet ? undefined : crowd.pedestrianStats();
+    const people = crowd instanceof Traffic ? crowd.crowd : crowd;
+    const pedestrians = people instanceof Fleet ? undefined : people.pedestrianStats();
+    if (pedestrians?.progress && crowd instanceof Traffic) {
+      const p = pedestrians.progress;
+      if (p.longestStallId) p.longestStallId += crowd.vehicleCount;
+      if (p.peakStallId) p.peakStallId += crowd.vehicleCount;
+    }
     const latest: Stats = {
       tick: crowd.tick, elapsedMs: Math.round(now - this.start), paused,
       hz: rates.hz, sentHz: rates.sentHz, meanMs: rates.meanMs, p95Ms: rates.p95Ms,
@@ -65,6 +72,7 @@ export class Monitor {
       moving: crowd.moving, completed: crowd.completed, distinctArrivals, blocked, longestWaitTicks, longestWaitId,
       ...(pedestrians && { pedestrians }),
       ...(crowd instanceof Fleet && { vehicles: crowd.stats() }),
+      ...(crowd instanceof Traffic && { vehicles: crowd.fleet.stats(), traffic: crowd.stats() }),
     };
     if (commit) {
       this.samples.push(latest);
@@ -79,6 +87,11 @@ export class Monitor {
 
 export function visitStatus(crowd: Session['actors'], entity: number): VisitStatus {
   if (crowd instanceof Fleet) return { vehicle: crowd.status(entity) };
+  if (crowd instanceof Traffic) {
+    const n = crowd.vehicleCount, yieldingTo = crowd.yieldingTo[entity - 1];
+    return { ...(entity <= n ? { vehicle: crowd.fleet.status(entity) } : visitStatus(crowd.crowd, entity - n)),
+      ...(yieldingTo && { yieldingTo }) };
+  }
   const { visits, progress } = crowd;
   if (!visits) return {};
   return { destinationLot: visits.destination[entity - 1], visitingTicks: visits.remaining[entity - 1],
@@ -97,10 +110,12 @@ export function inspect(crowd: Session['actors'], focus: number) {
       ...visitStatus(crowd, entity),
     };
   }
-  const longest = (ticks: Uint32Array) => Array.from(ticks.keys())
+  const longest = (ticks: Uint32Array, offset = 0) => Array.from(ticks.keys())
     .filter(i => ticks[i] > 0)
     .sort((a, b) => ticks[b] - ticks[a] || a - b)
-    .slice(0, 10).map(i => describe(i + 1));
+    .slice(0, 10).map(i => describe(i + 1 + offset));
+  const people = crowd instanceof Traffic ? crowd.crowd : crowd;
+  const progress = people instanceof Fleet ? undefined : people.progress;
   return { selected: describe(focus), longestWaits: longest(crowd.waitTicks),
-    ...(!(crowd instanceof Fleet) && crowd.progress && { longestStalls: longest(crowd.progress.stallTicks) }) };
+    ...(progress && { longestStalls: longest(progress.stallTicks, crowd instanceof Traffic ? crowd.vehicleCount : 0) }) };
 }

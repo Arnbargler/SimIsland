@@ -4,7 +4,7 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**[Stage 2.2](STAGE-2.2.md) is ready for Thinker.** Follow a mixed fleet around a two-lane circuit. Check the 6 m minibus and fire engine on both turns, compare measured stops and export a replay. The [pedestrian scenarios](STAGE-2.1.8.md) remain available separately. Review the driving test before Stage 2.3 puts walkers and vehicles on the same clock.
+**[Stage 2.3](STAGE-2.3.md) is ready for Thinker.** Pedestrians and vehicles now share the 2D map and clock. Check both sides of a wait, watch safe passage at empty crossings and export the result. The six-minute seed-42 test on the eight-road map had 701 lot arrivals, 105 vehicle checkpoints and zero impacts or overlaps. Stage 2.4 will address general intersection priority and blocked exits after LAN review.
 
 **Stage 2.1 passed its LAN replay check.** The five-street recording reached tick 88,692 with 92,064 completed trips, two redirects and all 1,482 checkpoints matching. All 1,000 walkers finished a trip in the final five minutes. All 21 crossings carried traffic in both directions. Keep the [original network](STAGE-2.1.md) available in the editor.
 

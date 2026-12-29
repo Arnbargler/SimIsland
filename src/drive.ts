@@ -8,6 +8,7 @@ import { vehicleBody, vehicles } from './turns.js';
 export interface DriveOptions {
   profile: number; // -1 cycles through the catalogue.
   speed: number; // km/h
+  stops?: boolean; // Opt in to the brake test with scheduled two-second dwells.
   direction: 1 | -1 | 0; // Clockwise, counterclockwise, alternating.
 }
 
@@ -20,6 +21,7 @@ export interface TripPlan {
   course: DriveCourse;
   start: number;
   destination: number;
+  stops: boolean;
   conflicts: Conflict[];
   cruise: number;
   acceleration: number;
@@ -62,23 +64,27 @@ function sharedTurns(plans: TripPlan[]) {
   }
 }
 
-export function compileDrive(s: Scenario): Arena {
+export function compileDrive(s: Scenario, legacyStops = false): Arena {
   if (s.layout !== 'island' || s.count > 12) throw new Error('Choose an island and 1–12 vehicles.');
   const { profile, direction, speed } = s.drive ?? { profile: -1, direction: 0, speed: 40 };
+  if (s.drive?.stops !== undefined && typeof s.drive.stops !== 'boolean') {
+    throw new Error('Expected a boolean test-stop setting.');
+  }
   if (!Number.isInteger(profile) || profile < -1 || profile >= vehicles.length ||
       ![-1, 0, 1].includes(direction) || !Number.isInteger(speed) || speed < 10 || speed > 60) {
     throw new Error('Choose a vehicle, travel direction and a speed of 10–60 km/h.');
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
-  const drive = { profile, direction, speed };
+  const stops = legacyStops || s.drive?.stops === true;
+  const drive = { profile, direction, speed, ...(!legacyStops && { stops }) };
   const { count, seed } = s;
   const scenario: Scenario = { version: 2, layout: 'island', count, seed, travel: 'vehicles', drive, map };
-  const revision = 'v2-drive-' + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
+  const revision = (legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
   const fleet: TripPlan[] = [];
   for (let i = 0; i < count; i++) {
     const model = profile === -1 ? i % vehicles.length : profile;
     const sign = direction || (i % 2 ? -1 : 1);
-    const course = compileDriveCourse(map, model, sign, seed, i + 1);
+    const course = compileDriveCourse(map, model, sign, seed, i + 1, stops);
     const [acceleration, deceleration, lateral] = dynamics[model];
     const inLane = direction ? count : Math.ceil((count - i % 2) / 2);
     if (course.length < 22 * inLane) throw new Error('This loop is too short. Try fewer vehicles.');
@@ -87,7 +93,7 @@ export function compileDrive(s: Scenario): Arena {
     const slot = direction ? i : Math.floor(i / 2);
     const origin = (course.turns[0]?.start ?? 0) - 45;
     const start = ((origin + slot * course.length / inLane) % course.length + course.length) % course.length;
-    fleet.push({ profile: model, direction: sign, course, start, destination: 0, conflicts: [],
+    fleet.push({ profile: model, direction: sign, course, start, destination: 0, stops, conflicts: [],
       cruise: speed / 3.6, acceleration, deceleration, lateral });
   }
   sharedTurns(fleet);

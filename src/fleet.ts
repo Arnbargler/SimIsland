@@ -1,11 +1,20 @@
 import type { Hash } from 'node:crypto';
-import { ahead, type TripPlan } from './drive.js';
+import { ahead, footprint, type TripPlan } from './drive.js';
 import { sampleCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
 import { HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
 import { vehicleBody, vehicles } from './turns.js';
+import type { Rect } from './world.js';
+
+export interface FleetTraffic {
+  // Input is a zero-based driver index. Blockers use shared, one-based IDs.
+  obstacle(i: number): { gap: number; entity: number } | undefined;
+  sweep(i: number, body: Rect): number;
+  yielding?(i: number, entity: number): void;
+}
 
 const dt = 1 / HZ;
+const emergency = 8; // m/s²
 const degrees = 180 / Math.PI;
 const stopping = (speed: number, deceleration: number) => speed ** 2 / (2 * deceleration);
 
@@ -64,9 +73,11 @@ function motion(d: Driver, speed: number, blocker: number, stopLine = Infinity) 
   const left = remaining(d);
   // A final braking step may use only part of the tick. Integrating
   // through the whole tick would creep past an occupied turn's entry.
-  const distance = Math.min(left, stopLine, (speed + d.speed) * .5 * dt);
-  const arrived = !d.dwell && left - distance < 1e-8 && speed < 1e-5;
-  const pose = sampleCourse(course, arrived ? course.stops[d.destination] : d.pose.distance + distance);
+  const distance = Math.min(d.plan.stops ? left : Infinity, stopLine, (speed + d.speed) * .5 * dt);
+  const arrived = d.plan.stops ? !d.dwell && left - distance < 1e-8 && speed < 1e-5
+    : distance > 0 && distance >= left;
+  const stop = d.plan.stops && arrived;
+  const pose = sampleCourse(course, stop ? course.stops[d.destination] : d.pose.distance + distance);
   const { samples } = course;
   let i = d.segment, clearance = samples[i].clearance, curve = Math.abs(samples[i].curvature);
   // Include every crossed interval, even at the fastest cruise setting.
@@ -82,7 +93,7 @@ function motion(d: Driver, speed: number, blocker: number, stopLine = Infinity) 
   const heading = { x: Math.cos(d.pose.heading), z: Math.sin(d.pose.heading) };
   const sweep = vehicleBody(d.pose, heading, { ...v, width: v.width + 2 * padding,
     front: v.front + distance + padding, rear: v.rear + padding });
-  return { pose, segment: i, speed: arrived ? 0 : speed, distance, blocker, arrived, clearance, sweep };
+  return { pose, segment: i, speed: stop ? 0 : speed, distance, blocker, arrived, clearance, sweep };
 }
 
 export class Fleet {
@@ -113,7 +124,7 @@ export class Fleet {
     this.minClearance = Math.min(...this.drivers.map(d => d.pose.clearance));
   }
 
-  private propose(d: Driver, i: number) {
+  private propose(d: Driver, i: number, traffic?: FleetTraffic) {
     if (d.dwell) return motion(d, 0, 0);
     const { plan, pose, speed, caps } = d;
     const { course, deceleration } = plan;
@@ -124,7 +135,8 @@ export class Fleet {
     while (course.samples[j + 1].distance <= next || course.samples[j].distance > next) j = (j + 1) % caps.length;
     const fraction = (next - course.samples[j].distance) / (course.samples[j + 1].distance - course.samples[j].distance);
     const bend = Math.sqrt(caps[j] * (1 - fraction) + caps[(j + 1) % caps.length] * fraction);
-    let target = Math.min(free, bend, approachSpeed(speed, remaining(d), deceleration));
+    let target = Math.min(free, bend);
+    if (plan.stops) target = Math.min(target, approachSpeed(speed, remaining(d), deceleration));
     let blocker = 0, stopLine = Infinity;
     const constrain = (limit: number, other: number) => {
       if (limit <= target) { target = Math.max(0, limit); blocker = other + 1; }
@@ -156,11 +168,28 @@ export class Fleet {
         constrain(approachSpeed(speed, gap, deceleration), other);
       }
     }
-    return motion(d, Math.max(0, speed - deceleration * dt, target), blocker, stopLine);
+    let nextSpeed = Math.max(0, speed - deceleration * dt, target);
+    const obstacle = traffic?.obstacle(i);
+    if (obstacle) {
+      // A sudden incursion can leave too little room even for maximum
+      // braking. In that case move under braking and test the actual sweep
+      // for contact instead of snapping to the preferred stopping buffer.
+      const gap = Math.max(0, obstacle.gap);
+      const feasible = gap >= stopping(speed, emergency);
+      const rate = gap > 0 ? Math.max(deceleration, speed ** 2 / (2 * gap)) : deceleration;
+      const safe = feasible ? approachSpeed(speed, gap, rate) : Math.max(0, speed - emergency * dt);
+      if (safe <= nextSpeed) {
+        nextSpeed = safe;
+        blocker = obstacle.entity;
+        traffic?.yielding?.(i, blocker);
+      }
+      if (feasible) stopLine = Math.min(stopLine, gap);
+    }
+    return motion(d, nextSpeed, blocker, stopLine);
   }
 
-  step() {
-    const proposals = this.drivers.map((d, i) => this.propose(d, i));
+  step(traffic?: FleetTraffic) {
+    const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
     // Last physical check. A rejected step keeps the original pose. A
     // stationary box is a subset of its sweep, so no retry order is needed.
     for (let i = 0; i < proposals.length; i++) {
@@ -175,11 +204,20 @@ export class Fleet {
         }
       }
     }
+    if (traffic) for (const [i, p] of proposals.entries()) {
+      const d = this.drivers[i];
+      const entity = traffic.sweep(i, p.distance ? p.sweep : footprint(d.pose, d.plan.profile));
+      if (!entity || !p.distance) continue;
+      if (!this.blockedBy[i]) this.safetyStops++;
+      Object.assign(p, { pose: d.pose, segment: d.segment, distance: 0, speed: 0,
+        arrived: false, blocker: entity, clearance: d.pose.clearance });
+    }
     this.tick++;
     this.moving = 0;
     for (const [i, d] of this.drivers.entries()) {
       const p = proposals[i];
-      const braking = p.speed < d.speed - 1e-7;
+      const trafficStop = !d.plan.stops && d.speed > 0 && p.speed === 0;
+      const braking = trafficStop || p.speed < d.speed - 1e-7;
       if (braking && !this.braking[i]) {
         d.brakeAt = d.odometer;
         d.brakeSpeed = d.speed;
@@ -197,11 +235,14 @@ export class Fleet {
       this.minClearance = Math.min(this.minClearance, p.clearance);
       this.maxSpeed = Math.max(this.maxSpeed, d.speed);
       if (d.speed > 0) this.moving++;
+      if (trafficStop || (p.arrived && d.plan.stops)) {
+        d.lastStop = { speed: d.brakeSpeed * 3.6, distance: d.odometer - d.brakeAt };
+      }
       if (d.dwell) {
         if (--d.dwell === 0) d.destination = (d.destination + 1) % d.plan.course.stops.length;
       } else if (p.arrived) {
-        d.dwell = 2 * HZ;
-        d.lastStop = { speed: d.brakeSpeed * 3.6, distance: d.odometer - d.brakeAt };
+        if (d.plan.stops) d.dwell = 2 * HZ;
+        else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         this.trips[i]++;
         this.completed++;
       }

@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { generateArena } from '../src/arena.js';
+import { engineeringMap } from '../src/map.js';
+import { HZ } from '../src/protocol.js';
+import { Session, verifyIncident } from '../src/session.js';
+import { Traffic } from '../src/traffic.js';
+import { vehicles } from '../src/turns.js';
+
+// An optional previous island recording supplies just the map and seed.
+// Keep the input outside Git. Exercise the current movement revision.
+const source = process.env.SIMISLAND_REPLAY;
+const { map, seed } = source ? JSON.parse(readFileSync(source, 'utf8')).scenario : { map: engineeringMap(), seed: 42 };
+const seconds = Number(process.env.MIXED_SECONDS ?? 180);
+
+test('mixed traffic • every pedestrian against every vehicle, progress and replay', t => {
+  assert.ok(map?.roads && Number.isInteger(seed));
+  assert.ok(Number.isInteger(seconds) && seconds >= 60 && seconds <= 3600);
+  const world = generateArena({ version: 2, layout: 'island', map, seed, count: 1000, travel: 'mixed',
+    vehicleCount: 6, drive: { profile: -1, speed: 40, direction: 0 } });
+  const run = new Session(world), a = run.actors;
+  assert.ok(a instanceof Traffic);
+  const { fleet, crowd } = a;
+  const x = a.x.slice(), z = a.z.slice(), angles = fleet.headings.slice();
+  let nearest = Infinity, vehicleWait = 0, walkerWait = 0;
+  const yielding = new Set<number>(), waiting = new Set<number>();
+  for (let tick = 1; tick <= HZ * seconds; tick++) {
+    run.step();
+    assert.equal(crowd.tick, fleet.tick);
+    assert.equal(a.x.length, 1006);
+    // Independently project walker centres onto the two axes of each
+    // vehicle, using the two actual poses and a halfway sample. Broad
+    // rejection covers a 10.15 m engine's full reach from its rear axle.
+    for (const [i, driver] of fleet.drivers.entries()) {
+      const v = vehicles[driver.plan.profile];
+      const angle = fleet.headings[i] - angles[i];
+      const half = angles[i] + Math.atan2(Math.sin(angle), Math.cos(angle)) / 2;
+      const headings = [angles[i], half, fleet.headings[i]];
+      const cos = headings.map(Math.cos), sin = headings.map(Math.sin);
+      for (let j: number = a.vehicleCount; j < a.x.length; j++) {
+        const dx = a.x[j] - a.x[i], dz = a.z[j] - a.z[i];
+        if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue;
+        for (let k = 0; k < 3; k++) {
+          const u = (x[j] - x[i]) * (1 - k / 2) + dx * k / 2;
+          const w = (z[j] - z[i]) * (1 - k / 2) + dz * k / 2;
+          const longitudinal = u * cos[k] + w * sin[k];
+          const transverse = Math.abs(w * cos[k] - u * sin[k]);
+          const gap = Math.hypot(Math.max(0, -v.rear - longitudinal, longitudinal - v.wheelbase - v.front),
+            Math.max(0, transverse - v.width / 2)) - world.radius;
+          if (gap < -1e-6) throw new Error(`Vehicle #${i + 1} and walker #${j + 1} overlap by ${-gap} m at tick ${tick}`);
+          nearest = Math.min(nearest, gap);
+        }
+      }
+      if (a.yieldingTo[i]) yielding.add(i);
+      vehicleWait = Math.max(vehicleWait, a.waitTicks[i]);
+    }
+    for (let j: number = a.vehicleCount; j < a.x.length; j++) {
+      if (a.yieldingTo[j]) waiting.add(j);
+      walkerWait = Math.max(walkerWait, a.waitTicks[j]);
+    }
+    x.set(a.x); z.set(a.z); angles.set(fleet.headings);
+  }
+  const stats = a.stats(), p = crowd.pedestrianStats()!;
+  t.diagnostic(`Seed ${seed}, ${seconds} s, ${world.scenario.map!.roads.length} roads, ${fleet.completed} vehicle checkpoints, ` +
+    `${p.arrivals} lot arrivals, ${p.crossings} marked and ${p.unmarkedCrossings} unmarked crossings`);
+  t.diagnostic(`${stats.yields} yields, ${stats.resumes} releases, ${yielding.size} drivers yielded, ${waiting.size} walkers waited, ` +
+    `longest waits ${(vehicleWait / HZ).toFixed(2)} s driving and ${(walkerWait / HZ).toFixed(2)} s walking`);
+  t.diagnostic(`Minimum independent gap ${nearest.toFixed(4)} m, ${stats.impacts} impacts, ${stats.overlaps} overlaps, ` +
+    `${fleet.stats().safetyStops} safety stops, vehicle checkpoints ${Array.from(fleet.trips)}`);
+  assert.ok(fleet.trips.every(n => n > 0));
+  assert.ok(p.arrivals && p.crossings && stats.yields && stats.resumes && waiting.size);
+  assert.equal(stats.overlaps, 0);
+  assert.equal(stats.impacts, 0);
+  assert.equal(stats.yields, stats.resumes + stats.yieldingVehicles);
+  const result = verifyIncident(JSON.parse(JSON.stringify(run.capture())));
+  assert.equal(result.digest, run.checkpoint().digest);
+  assert.equal(result.completed, a.completed);
+  t.diagnostic(`MATCH at all ${result.checkpoints} checkpoints`);
+});

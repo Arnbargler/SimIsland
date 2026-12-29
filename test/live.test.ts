@@ -16,7 +16,7 @@ function connect(port: number, signal: AbortSignal, browser = false) {
     headers: { Host: host }, origin: `http://${host}`,
   } : {});
   // Buffer from connection time so simultaneous acknowledgements and poses survive.
-  let driving = false;
+  let driving = 0;
   const incoming = on(socket, 'message', { signal, close: ['close'] });
   return {
     close: () => socket.terminate(),
@@ -29,7 +29,7 @@ function connect(port: number, signal: AbortSignal, browser = false) {
         if (binary && type !== 'pose') continue;
         const body = binary ? { type: 'pose', ...decodePose(new Uint8Array(raw).buffer, driving) }
           : JSON.parse(raw.toString());
-        if (body.type === 'init') driving = !!body.world.vehicles;
+        if (body.type === 'init') driving = body.world.vehicles?.length ?? 0;
         if (body.type === 'error' && type !== 'error') assert.fail(body.message);
         if (body.type === type && (body.tick ?? 0) >= minTick) return body;
       }
@@ -416,7 +416,7 @@ test('vehicle run shares poses, survives an invalid map and exports the selected
   });
   const start = await driver.next('init');
   await observer.next('init');
-  const drive = { profile: -1, speed: 40, direction: 0 } as const;
+  const drive = { profile: -1, speed: 40, direction: 0, stops: false } as const;
   driver.send({ type: 'reset', runId: start.runId, scenario: {
     version: 2, layout: 'island', travel: 'vehicles', seed: 42, count: 5, map: engineeringMap(), drive } });
   const { runId, world } = await driver.next('init');
@@ -459,4 +459,48 @@ test('vehicle run shares poses, survives an invalid map and exports the selected
   observer.send({ type: 'reset', runId: updated.runId, scenario: start.scenario });
   assert.equal((await driver.next('init')).world.vehicles, undefined);
   assert.equal((await driver.next('pose')).headings, undefined);
+});
+
+test('two observers share one mixed frame, select either population and replay a paused step', {
+  timeout: 15_000,
+}, async t => {
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0,
+    scenario: { version: 2, layout: 'island', travel: 'mixed', count: 32, vehicleCount: 3, seed: 42 } });
+  const first = connect(app.port, t.signal, true), other = connect(app.port, t.signal);
+  t.after(async () => {
+    first.close();
+    other.close();
+    await app.close();
+  });
+  const { runId, world } = await first.next('init');
+  assert.deepEqual(world.vehicles, [0, 1, 2]);
+  await other.next('init');
+  first.send({ type: 'pause', runId });
+  const paused = await first.next('state');
+  await other.next('state');
+  other.send({ type: 'select', runId, entity: 35 });
+  const walker = await other.next('focus');
+  assert.equal(walker.entity, 35);
+  assert.ok(walker.destinationLot);
+  first.send({ type: 'step', runId });
+  const a = await first.next('pose', paused.tick + 1), b = await other.next('pose', paused.tick + 1);
+  assert.equal(a.headings?.length, 3);
+  assert.equal(a.positions.length, 70);
+  assert.deepEqual(a, b);
+  other.send({ type: 'export', runId });
+  const { recording } = await other.next('recording');
+  assert.equal(recording.focus, 35);
+  assert.ok(recording.inspection.selected.destinationLot);
+  assert.ok(recording.trafficEvents);
+  const stats = recording.performance.server.latest;
+  assert.ok(stats.traffic && stats.vehicles && stats.pedestrians);
+  assert.equal(stats.vehicles.sweptChecks, 3 * a.tick);
+  assert.equal(verify(recording).digest, recording.checks.at(-1)!.digest);
+  first.send({ type: 'select', runId, entity: 36 });
+  assert.match((await first.next('error')).message, /Unknown/);
+  first.send({ type: 'applyMap', map: networkMap() });
+  const updated = await first.next('init');
+  assert.equal(updated.scenario.travel, 'mixed');
+  assert.equal(updated.scenario.count, 32);
+  assert.equal(updated.scenario.vehicleCount, 3);
 });

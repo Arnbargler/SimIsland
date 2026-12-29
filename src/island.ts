@@ -67,7 +67,7 @@ function sites(arena: Arena, regions: Rect[], asphalt: Rect[], sample: Sample) {
 export function compileIsland(s: Scenario, sample: Sample, legacyLotReplay = false): Arena {
   let map = validateMap(s.map === undefined ? engineeringMap() : s.map);
 
-  const visiting = s.travel === 'lots' && map.lots.length >= 2;
+  const visiting = (s.travel === 'lots' || s.travel === 'mixed') && map.lots.length >= 2;
   if (s.travel) map = editableMap(map); // Freeze the stripes in historical presets.
   const network = compileNetwork(map.roads);
   const { barriers, passages, surfaces, guides } = network;

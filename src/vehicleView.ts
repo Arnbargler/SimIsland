@@ -121,16 +121,22 @@ export function vehicleLayer(scene: THREE.Scene, profiles: number[]) {
   }
 
   return {
-    pick(point: Point, px: number) {
+    centre(id: number) {
+      const { mesh, length, v } = cars[id - 1];
+      const mid = length / 2 - v.rear, angle = -mesh.rotation.y;
+      return { x: mesh.position.x + mid * Math.cos(angle), z: mesh.position.z + mid * Math.sin(angle) };
+    },
+    pick(point: Point, px: number, pins: boolean) {
       let best = Infinity, id = 0;
       cars.forEach(({ v, length, mesh }, i) => {
         const dx = point.x - mesh.position.x, dz = point.z - mesh.position.z;
         const c = Math.cos(-mesh.rotation.y), s = Math.sin(-mesh.rotation.y);
         const x = dx * c + dz * s + v.rear - length / 2, z = dz * c - dx * s;
-        const distance = Math.hypot(Math.max(0, Math.abs(x) - length / 2), Math.max(0, Math.abs(z) - v.width / 2));
+        const box = Math.hypot(Math.max(0, Math.abs(x) - length / 2), Math.max(0, Math.abs(z) - v.width / 2));
+        const distance = pins && Math.hypot(x, z) <= 3 * px ? 0 : box;
         if (distance <= px * 5 && distance < best) { id = i + 1; best = distance; }
       });
-      return id;
+      return { id, distance: best };
     },
     render(positions: Float32Array, headings: Float32Array, braking: Uint8Array | undefined,
            blocked: Int16Array, selected: number, collision: boolean, px: number) {
@@ -147,12 +153,14 @@ export function vehicleLayer(scene: THREE.Scene, profiles: number[]) {
         const c = Math.cos(angle), s = Math.sin(angle);
         const at = (u: number, v: number) => ({ x: x + c * u - s * v, z: z + s * u + c * v });
         const front = v.wheelbase + v.front, back = -v.rear, w = v.width / 2;
-        if (active && !collision && px < .25) {
-          const gap = Math.max(.16, px * 3);
+        const blocker = blocked[selected - 1] === i + 1;
+        const brackets = collision ? blocker : active;
+        if (brackets && px < .25) {
+          const gap = Math.max(.16, px * 3), color = collision ? red : amber;
           for (const side of [-1, 1]) for (const end of [-1, 1]) {
             const u = (end < 0 ? back : front) + end * gap, v = side * (w + gap);
-            segment(at(u, v), at(u - end * .65, v), amber);
-            segment(at(u, v), at(u, v - side * .55), amber);
+            segment(at(u, v), at(u - end * .65, v), color);
+            segment(at(u, v), at(u, v - side * .55), color);
           }
         }
         if (!collision) return;
@@ -168,15 +176,12 @@ export function vehicleLayer(scene: THREE.Scene, profiles: number[]) {
           if (gap >= .65) trace.push(body);
           if (trace.length > history) trace.shift();
         }
-        const color = blocked[i] > 0 ? red : active ? amber : white;
+        const color = blocker || blocked[i] > 0 ? red : active ? amber : white;
         for (let j = 0; j < 4; j++) segment(body[j], body[(j + 1) % 4], color);
         for (const u of [0, v.wheelbase]) segment(at(u, -w), at(u, w), color);
       });
       lines.setDrawRange(0, n);
       points.needsUpdate = colors.needsUpdate = true;
-      const { mesh, length, v } = cars[selected - 1];
-      const mid = length / 2 - v.rear, angle = headings[selected - 1];
-      return { x: mesh.position.x + mid * Math.cos(angle), z: mesh.position.z + mid * Math.sin(angle) };
     },
     dispose() {
       for (const { mesh } of cars) {

@@ -112,14 +112,18 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
                             select: (id: number) => void, move?: (point: Point | null) => void,
                             followingChanged?: (following: boolean) => void) {
   const { bounds: b, walls, map, vehicles } = world;
-  // Cars use rectangular bodies. Their unit circles are overview pins only.
-  const r = vehicles ? 1 : world.radius;
+  // Vehicle IDs come first on the wire. The remaining IDs are circular
+  // pedestrians and must retain their physical radius in a mixed run.
+  const drivers = vehicles?.length ?? 0, walkers = count - drivers;
+  const r = walkers ? world.radius : 1;
   const width = b.maxX - b.minX, depth = b.maxZ - b.minZ;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
-  canvas.setAttribute('aria-label', vehicles ? 'Select a vehicle to follow, scroll to zoom or drag to detach' : move ?
+  canvas.setAttribute('aria-label', drivers ? (walkers
+    ? 'Select a vehicle or pedestrian to follow, scroll to zoom or drag to detach'
+    : 'Select a vehicle to follow, scroll to zoom or drag to detach') : move ?
     'Select a shape, click open ground to redirect, scroll to zoom or drag to pan' :
     'Select a pedestrian to inspect their route, scroll to zoom or drag to pan');
   host.replaceChildren(canvas);
@@ -202,8 +206,8 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     new THREE.MeshBasicMaterial({ depthTest: false, transparent: true }), count);
   bodies.visible = outlines.visible = radii.visible = !fleet;
   radii.renderOrder = 2;
-  const palette = (vehicles ? vehicles.map(i => liveries[i]) :
-    ['#60e7bd', '#70cfeb', '#51cfca', '#8abdf5', '#81e9d6']).map(c => new THREE.Color(c));
+  const palette = ['#60e7bd', '#70cfeb', '#51cfca', '#8abdf5', '#81e9d6'].map(c => new THREE.Color(c));
+  const pins = vehicles?.map(i => new THREE.Color(liveries[i]));
   const amber = new THREE.Color('#ffb54f'), coral = new THREE.Color('#ff6a61');
   const pale = new THREE.Color('#d7f2ff'), lilac = new THREE.Color('#dfb1ff');
   let showPath = true, showCollision = false;
@@ -313,16 +317,20 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
       z: z + (event.clientY - rect.top - rect.height / 2) * px,
     };
   }
+  function showPins() { return px >= .55 && !showCollision; }
   function pick(point: Point) {
     if (!last) return 0;
-    if (fleet) return fleet.pick(point, px);
+    // Keep large vehicles easy to pick at overview scale, but never
+    // let their extra click tolerance swallow a nearby pedestrian.
+    const car = fleet?.pick(point, px, showPins());
+    if (car?.distance === 0) return car.id;
     let best = Math.max(r, px * 5) ** 2, id = 0;
-    for (let i = 0; i < count; i++) {
+    for (let i = drivers; i < count; i++) {
       const dx = point.x - last[2 * i], dz = point.z - last[2 * i + 1];
       const distance = dx * dx + dz * dz;
       if (distance < best) { best = distance; id = i + 1; }
     }
-    return id;
+    return car?.id && (!id || car.distance < Math.sqrt(best) - r) ? car.id : id;
   }
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
@@ -373,12 +381,12 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     if (id && last && !fleet) focus({ x: last[2 * id - 2], z: last[2 * id - 1] });
   });
 
-  function path(sx: number, sz: number, route: Point[]) {
+  function path(sx: number, sz: number, route: Point[], driving: boolean) {
     goal.visible = dashes.visible = showPath && route.length > 0;
     if (!goal.visible) return;
     const end = route[route.length - 1];
     goal.position.set(end.x, .05, end.z);
-    goal.scale.setScalar(Math.max(fleet ? .45 : r, px * 6));
+    goal.scale.setScalar(Math.max(driving ? .45 : r, px * 6));
     let total = 0;
     for (let i = 0; i < route.length; i++) {
       total += Math.hypot(route[i].x - (i ? route[i - 1].x : sx), route[i].z - (i ? route[i - 1].z : sz));
@@ -413,62 +421,64 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
       last = positions;
       clearance.visible = showCollision && walls.length > 0;
       const sx = positions[2 * selected - 2], sz = positions[2 * selected - 1];
-      if (fleet && headings) {
-        const centre = fleet.render(positions, headings, braking, blocked, selected, showCollision, px);
-        if (following) {
-          x = centre.x; z = centre.z;
-          camera.position.set(x, width * 2, z);
-        }
-        bodies.visible = outlines.visible = px >= .55 && !showCollision;
-        if (bodies.visible) {
-          for (let i = 0; i < count; i++) {
-            mat.makeScale(px * 3, 1, px * 3);
-            bodies.setMatrixAt(i, mat.setPosition(positions[2 * i], .2, positions[2 * i + 1]));
-            bodies.setColorAt(i, i === selected - 1 ? amber : palette[i]);
-            outlines.setMatrixAt(i, mat.setPosition(positions[2 * i], .1, positions[2 * i + 1]));
-          }
-          bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
-          bodies.instanceColor!.needsUpdate = true;
-        }
-        active.visible = px >= .25;
-        active.position.set(centre.x, .25, centre.z);
-        active.scale.setScalar(px * 12);
-        blocker.visible = false;
-        path(sx, sz, route);
-        renderer.render(scene, camera);
-        return;
+      if (fleet && headings) fleet.render(positions, headings, braking, blocked, selected, showCollision, px);
+      const driving = selected <= drivers;
+      const centre = driving ? fleet!.centre(selected) : { x: sx, z: sz };
+      if (following) {
+        x = centre.x; z = centre.z;
+        camera.position.set(x, width * 2, z);
       }
-      radii.visible = showCollision;
-      // Use a minimum screen size at district and island zoom. The collision
-      // ring always shows the physical radius, even at overview scale.
+      // Pack walker dots first in the instance buffers. Append car pins
+      // only at overview zoom, without changing the entity IDs on the wire.
+      const pinCount = showPins() ? drivers : 0;
+      bodies.count = outlines.count = walkers + pinCount;
+      bodies.visible = outlines.visible = bodies.count > 0;
+      radii.visible = showCollision && walkers > 0;
+      radii.count = walkers;
       const scale = Math.max(1, px * 1.65 / r);
-      for (let i = 0; i < count; i++) {
-        const sx = positions[i * 2], sz = positions[i * 2 + 1];
+      for (let k = 0; k < walkers; k++) {
+        const i = drivers + k;
+        const wx = positions[i * 2], wz = positions[i * 2 + 1];
         const visiting = blocked[i] === VISITING;
         const obstructed = !visiting && blocked[i] !== 0;
-        const color = visiting ? lilac : showCollision && obstructed ? coral : palette[i % palette.length];
+        const color = visiting ? lilac : showCollision && obstructed ? coral : palette[k % palette.length];
         mat.makeScale(scale, 1, scale);
-        bodies.setMatrixAt(i, mat.setPosition(sx, i === selected - 1 ? r * 2 : r, sz));
-        bodies.setColorAt(i, i === selected - 1 ? amber : color);
-        outlines.setMatrixAt(i, mat.setPosition(sx, .022, sz));
+        bodies.setMatrixAt(k, mat.setPosition(wx, i === selected - 1 ? r * 2 : r, wz));
+        bodies.setColorAt(k, i === selected - 1 ? amber : color);
+        outlines.setMatrixAt(k, mat.setPosition(wx, .022, wz));
         if (showCollision) {
-          radii.setMatrixAt(i, mat.makeTranslation(sx, .03, sz));
-          radii.setColorAt(i, obstructed ? coral : pale);
+          radii.setMatrixAt(k, mat.makeTranslation(wx, .03, wz));
+          radii.setColorAt(k, obstructed ? coral : pale);
         }
       }
-      bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
-      bodies.instanceColor!.needsUpdate = true;
-      if (showCollision) radii.instanceMatrix.needsUpdate = radii.instanceColor!.needsUpdate = true;
-      const size = Math.max(r * 1.8, px * 10);
-      active.position.set(sx, r, sz);
-      active.scale.setScalar(size);
-      const other = blocked[selected - 1];
-      blocker.visible = showCollision && other > 0;
-      if (blocker.visible) {
-        blocker.position.set(positions[other * 2 - 2], r, positions[other * 2 - 1]);
-        blocker.scale.setScalar(size * .85);
+      if (pinCount && fleet && pins) {
+        for (let i = 0; i < drivers; i++) {
+          const p = fleet.centre(i + 1);
+          mat.makeScale(px * 3 / r, 1, px * 3 / r);
+          bodies.setMatrixAt(walkers + i, mat.setPosition(p.x, .8, p.z));
+          bodies.setColorAt(walkers + i, i === selected - 1 ? amber : pins[i]);
+          outlines.setMatrixAt(walkers + i, mat.setPosition(p.x, .7, p.z));
+        }
       }
-      path(sx, sz, other === VISITING ? [] : route);
+      if (bodies.visible) {
+        bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
+        bodies.instanceColor!.needsUpdate = true;
+      }
+      if (radii.visible) radii.instanceMatrix.needsUpdate = radii.instanceColor!.needsUpdate = true;
+      const size = Math.max(r * 1.8, px * 10);
+      active.visible = !driving || px >= .25;
+      active.position.set(centre.x, .25, centre.z);
+      active.scale.setScalar(driving ? px * 12 : size);
+      const other = blocked[selected - 1];
+      // Nearby blocking vehicles get red brackets around the actual box.
+      // Use rings for pedestrians and for distant, sub-pixel vehicles.
+      blocker.visible = showCollision && other > 0 && (other > drivers || px >= .25);
+      if (blocker.visible) {
+        const car = other <= drivers ? fleet!.centre(other) : undefined;
+        blocker.position.set(car?.x ?? positions[other * 2 - 2], .25, car?.z ?? positions[other * 2 - 1]);
+        blocker.scale.setScalar(car ? px * 10 : size * .85);
+      }
+      path(sx, sz, other === VISITING ? [] : route, driving);
       renderer.render(scene, camera);
     },
     dispose() {

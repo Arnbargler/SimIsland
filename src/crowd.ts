@@ -27,7 +27,16 @@ const headings = [0, 25, -25, 50, -50, 72, -72, 90, -90, 115, -115, 145, -145, 1
   return { c: Math.cos(angle), s: Math.sin(angle) };
 });
 
+// Vehicle obstacles use negative codes below -1 inside the pedestrian solver.
+// The mixed session translates these to stable, shared IDs for observers.
+export interface RoadTraffic {
+  obstruction(i: number, dx: number, dz: number): number;
+}
+
 export class Crowd {
+  private traffic?: RoadTraffic;
+  displacement(i: number) { return { x: this.dx[i], z: this.dz[i] }; }
+
   tick = 0;
   moving = 0;
   completed = 0;
@@ -141,6 +150,10 @@ export class Crowd {
   private blocker(i: number, count: number, dx: number, dz: number) {
     const x = this.x[i], z = this.z[i];
     if (!clearSegment(this.arena, x, z, x + dx, z + dz)) return -1;
+    if (this.traffic) {
+      const vehicle = this.traffic.obstruction(i, dx, dz);
+      if (vehicle) return -1 - vehicle;
+    }
     for (let k = 0; k < count; k++) {
       const j = this.nearby[k];
       if (sweptContact(x - this.x[j], z - this.z[j],
@@ -414,7 +427,8 @@ export class Crowd {
     }
   }
 
-  step(override?: Override) {
+  step(override?: Override, traffic?: RoadTraffic) {
+    this.traffic = traffic;
     const n = this.x.length;
     if (override) {
       if (this.visits) throw new Error('Lot trips cannot be redirected.');

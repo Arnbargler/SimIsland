@@ -1,4 +1,5 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
+import { Traffic } from '../traffic.js';
 import { Fleet } from '../fleet.js';
 import { Session } from '../session.js';
 import { inspect, Monitor, visitStatus } from '../monitor.js';
@@ -60,6 +61,7 @@ function publish(id: number | null = null) {
   const actors = session.actors;
   const { tick, x, z, blockedBy } = actors;
   const body = actors instanceof Fleet ? encodePose(runId, tick, x, z, blockedBy, undefined, actors)
+    : actors instanceof Traffic ? encodePose(runId, tick, x, z, blockedBy, actors.visitingTicks, actors.fleet)
     : encodePose(runId, tick, x, z, blockedBy, actors.visits?.remaining);
   net.postMessage({ id, body, replaceable: !paused }, [body]);
   if (id !== null) focus(id, observers.get(id)!);
@@ -77,8 +79,8 @@ async function reset(scenario: Scenario, mapAuthor?: number): Promise<string | u
   if ('error' in built) return built.error;
   const { world, generationMs } = built;
   const start = performance.now();
-  const result = world.fleet ? { routes: [] }
-    : await request<{ routes: Waypoint[][] } | { error: string }>(nav, { world });
+  const result = world.scenario.travel === 'vehicles' ? { routes: [] }
+    : await request<{ routes: Waypoint[][] } | { error: string }>(nav, { world: world.fleet ? { ...world, fleet: undefined } : world });
   if ('error' in result) return result.error;
   const { routes } = result;
   const routeMs = performance.now() - start;
@@ -142,15 +144,16 @@ async function control(event: NetworkEvent) {
   // Apply in queue order using the active settings, even if another
   // browser restarted the simulation while this draft was being edited.
   if (event.type === 'applyMap') {
-    const { seed, count, drive } = session.world.scenario;
+    const { seed, count, drive, vehicleCount } = session.world.scenario;
     const { map } = event;
     const error = await reset({ version: 2, layout: 'island', seed, count, map,
-      ...(drive ? { travel: 'vehicles', drive } : { travel: map.lots.length >= 2 ? 'lots' : 'free' }) }, id);
+      ...(vehicleCount ? { travel: 'mixed', drive, vehicleCount }
+        : drive ? { travel: 'vehicles', drive } : { travel: map.lots.length >= 2 ? 'lots' : 'free' }) }, id);
     if (error) reject(id, error);
     return;
   }
   if (!('runId' in event) || event.runId !== runId) return reject(id, 'Run changed. Please try again.');
-  if ('entity' in event && (event.entity < 1 || event.entity > session.world.scenario.count)) {
+  if ('entity' in event && (event.entity < 1 || event.entity > session.actors.x.length)) {
     return reject(id, 'Unknown shape ID.');
   }
 
@@ -159,7 +162,7 @@ async function control(event: NetworkEvent) {
       observers.set(id, event.entity);
       return focus(id, event.entity);
     case 'move':
-      if (session.world.fleet) return reject(id, 'Drivers follow the circuit. Select a vehicle to inspect it.');
+      if (session.world.fleet) return reject(id, 'Drivers follow the circuit. Select an actor to inspect it.');
       if (session.world.walks) {
         return reject(id, 'Pedestrians choose their own lots. Switch to free roam to redirect a dot.');
       }
@@ -170,9 +173,15 @@ async function control(event: NetworkEvent) {
       return;
     case 'export': {
       const selected = observers.get(id) ?? 1;
+      const actors = session.actors;
+      const congestion = actors instanceof Fleet ? undefined : session.crowd.progress?.locations();
+      if (congestion && actors instanceof Traffic) {
+        for (const place of congestion) if (place.peakStallId) place.peakStallId += actors.vehicleCount;
+      }
       send(id, { type: 'recording', recording: {
         ...session.capture(), ...info, focus: selected,
-        ...(!session.world.fleet && session.crowd.progress && { congestion: session.crowd.progress.locations() }),
+        ...(congestion && { congestion }),
+        ...(actors instanceof Traffic && { trafficEvents: actors.events }),
         inspection: inspect(session.actors, selected), performance: { server: readings() },
       } });
       return;

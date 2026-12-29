@@ -34,6 +34,9 @@ let runId = 0, selected = 1, arrival = 0, hintTimer = 0;
 let paused = false;
 let lotTrips = false, waiting = 0, visiting = 0, stalled = 0;
 let drive: DriveOptions | undefined;
+let mixed = false, activeVehicles = 0, lastVehicle = 1, lastWalker = 1;
+let yieldingTo = 0;
+const selectedVehicle = () => selected <= activeVehicles;
 let vehicle: VehicleStatus | undefined;
 let current: ReturnType<typeof decodePose> | undefined;
 let previous: typeof current;
@@ -71,7 +74,7 @@ function select(entity: number, zoom = false) {
     selected = entity;
     route = [];
     waiting = visiting = stalled = 0;
-    if (drive) clearInstruments();
+    resetInspector();
     el('goal').title = '';
     show('goal', '—');
     show('trips', '—');
@@ -100,8 +103,8 @@ function status() {
   show('status', visiting ? 'Visiting ' + wait(visiting) :
     stalled ? 'Stalled ' + wait(stalled) :
     paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) :
-    vehicle?.dwellTicks ? 'Stopped ' + wait(vehicle.dwellTicks) : vehicle?.braking ? 'Braking' :
-    drive ? 'Driving' : lotTrips ? 'Walking' : 'Moving');
+    vehicle?.dwellTicks ? 'Stopped ' + wait(vehicle.dwellTicks) : yieldingTo ? 'Yielding' : vehicle?.braking ? 'Braking' :
+    selectedVehicle() ? 'Driving' : mixed || lotTrips ? 'Walking' : 'Moving');
 }
 
 function setPaused(value: boolean) {
@@ -121,6 +124,8 @@ el('find').onsubmit = event => {
 };
 show('stall-label', `Stalled ≥${STALL_TICKS / HZ} s`);
 el('stall-label').title = `Less than ${PROGRESS_METRES} m of forward progress in ${STALL_TICKS / HZ} seconds. Visits excluded.`;
+button('pick-vehicle').onclick = () => select(lastVehicle, true);
+button('pick-walker').onclick = () => select(lastWalker, true);
 button('pause').onclick = () => send(paused ? 'resume' : 'pause');
 button('step').onclick = () => send('step');
 button('export').onclick = () => send('export');
@@ -138,14 +143,25 @@ function courseHelp() {
 function travelOptions() {
   const island = layout.value === 'island';
   el('travel-setting').hidden = !island;
-  const driving = island && travel.value === 'vehicles';
-  const wasDriving = !driveSettings.hidden;
-  if (wasDriving !== driving) {
-    input('population').value = String(driving ? fleetCount : walkerCount);
+  const together = island && travel.value === 'mixed';
+  const carsOnly = island && travel.value === 'vehicles';
+  // In a vehicle-only run the main count is the fleet. Preserve the
+  // separate walker and vehicle inputs when switching between modes.
+  if ((input('population').max === '12') !== carsOnly) {
+    if (carsOnly) {
+      input('population').dataset.walkers = input('population').value;
+      input('population').value = input('vehicle-count').value;
+    } else {
+      input('vehicle-count').value = input('population').value;
+      input('population').value = input('population').dataset.walkers ?? String(walkerCount);
+    }
   }
-  driveSettings.hidden = driveSettings.disabled = !driving;
-  show('population-label', driving ? 'Vehicles · 1 to 12' : 'Population · 1 to 1,000');
-  input('population').max = driving ? '12' : '1000';
+  driveSettings.hidden = driveSettings.disabled = !(carsOnly || together);
+  el('run-settings').classList.toggle('together', together);
+  el('vehicle-count-field').hidden = input('vehicle-count').disabled = !together;
+  el('test-stops-field').hidden = input('test-stops').disabled = !carsOnly;
+  show('population-label', carsOnly ? 'Vehicles · 1 to 12' : together ? 'Walkers · 1 to 1,000' : 'Population · 1 to 1,000');
+  input('population').max = carsOnly ? '12' : '1000';
   courseHelp();
 }
 layout.onchange = travel.onchange = travelOptions;
@@ -155,24 +171,28 @@ function starting(pending: boolean) {
   show('restart', pending ? 'Starting…' : 'Start new run');
 }
 
-function settings(quickDrive: boolean) {
-  layout.value = quickDrive ? 'island' : activeLayout;
+function settings(mode?: 'vehicles' | 'mixed') {
+  layout.value = mode ? 'island' : activeLayout;
   const canVisit = islandMap.lots.length >= 2;
   (el('lots-option') as HTMLOptionElement).disabled = !canVisit;
-  travel.value = quickDrive || drive ? 'vehicles' : canVisit && (lotTrips || activeLayout !== 'island') ? 'lots' : 'free';
-  course.value = quickDrive && !drive ? 'lab' : 'current';
+  travel.value = mode ?? (mixed ? 'mixed' : drive ? 'vehicles' : canVisit && (lotTrips || activeLayout !== 'island') ? 'lots' : 'free');
+  course.value = 'current';
   profile.value = String(drive?.profile ?? -1);
   direction.value = String(drive?.direction ?? 0);
   input('cruise').value = String(drive?.speed ?? 40);
-  input('population').value = String(quickDrive || drive ? fleetCount : walkerCount);
+  input('test-stops').checked = !!drive?.stops;
+  input('population').max = '1000';
+  input('population').value = String(walkerCount);
+  input('vehicle-count').value = String(fleetCount);
   travelOptions();
   input('seed').value = String(seed);
   el('settings-error').hidden = true;
   starting(false);
   dialog.showModal();
 }
-button('settings').onclick = () => settings(false);
-button('vehicles').onclick = () => settings(true);
+button('settings').onclick = () => settings();
+button('vehicles').onclick = () => settings('vehicles');
+button('mixed').onclick = () => settings('mixed');
 button('cancel').onclick = () => dialog.close();
 dialog.oncancel = event => { if (button('restart').disabled) event.preventDefault(); };
 el('configure').oninput = () => { el('settings-error').hidden = true; };
@@ -186,9 +206,16 @@ el('configure').onsubmit = event => {
   send('reset', { scenario: { version: 2, layout: layout.value,
     map: layout.value === 'island' ? map : undefined,
     travel: layout.value === 'island' ? travel.value : undefined,
+    vehicleCount: !input('vehicle-count').disabled ? input('vehicle-count').valueAsNumber : undefined,
     drive: driving ? { profile: Number(profile.value), speed: input('cruise').valueAsNumber,
-      direction: Number(direction.value) } : undefined,
+      direction: Number(direction.value), stops: travel.value === 'vehicles' && input('test-stops').checked } : undefined,
     seed: input('seed').valueAsNumber, count: input('population').valueAsNumber } });
+};
+button('expand-stats').onclick = () => {
+  const control = button('expand-stats');
+  const expand = control.getAttribute('aria-expanded') !== 'true';
+  control.setAttribute('aria-expanded', String(expand));
+  control.textContent = expand ? 'Fewer traffic stats' : 'More traffic stats';
 };
 button('toggle').onclick = () => {
   const panel = el('performance');
@@ -216,10 +243,21 @@ function delay(id: string, entity: number, ticks: number) {
   show(id, entity ? `#${entity} · ${wait(ticks)}` : '—');
 }
 
-function clearInstruments() {
+function resetInspector() {
+  const driving = selectedVehicle();
+  if (driving) lastVehicle = selected;
+  else lastWalker = selected;
   vehicle = undefined;
+  yieldingTo = 0;
+  button('pick-vehicle').setAttribute('aria-pressed', String(driving));
+  button('pick-walker').setAttribute('aria-pressed', String(!driving));
   el('inspector').title = '';
-  show('inspector', 'Vehicle');
+  show('inspector', driving ? 'Vehicle' : mixed || lotTrips ? 'Pedestrian' : 'Shape inspector');
+  show('entity-label', mixed ? 'Traffic ID' : driving ? 'Vehicle ID' : lotTrips ? 'Walker ID' : 'Shape ID');
+  show('goal-label', driving ? (drive?.stops ? 'Distance to stop' : 'Next checkpoint') : 'Destination');
+  show('trips-label', driving && !drive?.stops ? 'Checkpoints' : 'Trips completed');
+  el('instruments').hidden = el('vehicle-details').hidden = !driving;
+  el('last-stop-row').hidden = !drive?.stops;
   for (const id of ['speed', 'steering', 'offset', 'heading', 'clearance', 'stop-distance', 'last-stop']) show(id, '—');
 }
 
@@ -237,6 +275,7 @@ function instruments(v: VehicleStatus) {
   show('clearance', v.clearance.toFixed(2) + ' m');
   show('goal', v.remaining.toFixed(1) + ' m');
   show('stop-distance', v.stoppingDistance.toFixed(1) + ' m');
+  el('last-stop-row').hidden = !drive?.stops && !v.lastStop;
   show('last-stop', v.lastStop ? `${v.lastStop.distance.toFixed(1)} m at ${v.lastStop.speed.toFixed(1)} km/h` : '—');
 }
 
@@ -245,10 +284,12 @@ function stats(s: Stats) {
   show('published', s.sentHz.toFixed(1));
   show('cost', `${s.meanMs.toFixed(2)} / ${s.p99Ms.toFixed(2)} ms`);
   show('late', fmt.format(s.late));
-  const p = s.pedestrians;
-  show('moving', fmt.format(p?.walking ?? s.moving));
+  const p = s.pedestrians, traffic = s.traffic;
+  // On a circuit without two lots walkers roam freely. Global counters
+  // include the vehicles as well, so separate their progress here.
+  show('moving', fmt.format(p?.walking ?? (s.moving - (traffic?.vehiclesMoving ?? 0))));
   show('blocked', fmt.format(s.blocked));
-  show('completed', fmt.format(p?.arrivals ?? s.completed));
+  show('completed', fmt.format(p?.arrivals ?? (s.completed - (traffic?.vehicleTrips ?? 0))));
   show('arrivals', fmt.format(s.distinctArrivals));
   el('pedestrian-stats').hidden = !p;
   el('unreachable-row').hidden = !p?.unreachableLots;
@@ -261,14 +302,27 @@ function stats(s: Stats) {
   }
   const v = s.vehicles;
   if (v) {
-    el('completed').title = `${s.distinctArrivals} of ${fleetCount} vehicles have reached a stop`;
-    show('visiting', v.stopped);
+    if (!mixed) {
+      el('completed').title = `${s.distinctArrivals} of ${fleetCount} vehicles have reached a ${drive?.stops ? 'stop' : 'checkpoint'}`;
+      show('visiting', v.stopped);
+    }
     show('braking', v.braking);
     show('max-speed', v.maxSpeed.toFixed(1) + ' km/h');
     show('min-clearance', v.minClearance.toFixed(2) + ' m');
     show('swept', fmt.format(v.sweptChecks));
     show('safety', fmt.format(v.safetyStops));
     el('safety').classList.toggle('active', v.safetyStops > 0);
+  }
+  if (traffic) {
+    show('driving', traffic.vehiclesMoving);
+    show('vehicle-trips', fmt.format(traffic.vehicleTrips));
+    show('yielding', traffic.yieldingVehicles);
+    show('waiting-walkers', fmt.format(traffic.waitingWalkers));
+    show('yields', fmt.format(traffic.yields));
+    show('resumes', fmt.format(traffic.resumes));
+    show('closest', traffic.closest === null ? '—' : traffic.closest.toFixed(3) + ' m');
+    show('impacts', fmt.format(traffic.impacts) + ' / ' + fmt.format(traffic.overlaps));
+    el('impacts').classList.toggle('active', traffic.impacts + traffic.overlaps > 0);
   }
   show('rss', Math.round(s.rssMiB) + ' MiB');
   show('clients', s.clients + (s.clients === 1 ? ' client' : ' clients'));
@@ -290,7 +344,7 @@ function stats(s: Stats) {
 }
 
 function pose(data: ArrayBuffer) {
-  const frame = decodePose(data, !!drive);
+  const frame = decodePose(data, activeVehicles || false);
   if (!scene || frame.runId !== runId) return;
   arrival = performance.now();
   meter.packet(data.byteLength, frame.tick, paused);
@@ -303,9 +357,18 @@ function pose(data: ArrayBuffer) {
 
 function updateInspector(frame: ReturnType<typeof decodePose>) {
   const i = selected - 1;
-  const blocker = frame.blocked[i];
   show('position', coords(frame.positions[i * 2], frame.positions[i * 2 + 1]));
-  show('blocker', blocker === -1 ? 'Wall' : blocker > 0 ? '#' + blocker : '—');
+  updateBlocker(frame.blocked[i]);
+}
+
+function updateBlocker(blocked: number) {
+  const id = yieldingTo || blocked;
+  const link = button('blocker');
+  const kind = mixed ? id <= activeVehicles ? 'Vehicle ' : 'Walker ' : '';
+  show('blocker-label', yieldingTo ? 'Yielding to' : 'Blocked by');
+  show('blocker', id === -1 ? 'Wall' : id > 0 ? kind + '#' + id : '—');
+  link.disabled = id <= 0;
+  link.onclick = id > 0 ? () => select(id, true) : null;
 }
 
 function frame(now: number) {
@@ -344,16 +407,20 @@ function receive(message: ServerMessage) {
   switch (message.type) {
     case 'init': {
       runId = message.runId;
-      const { count, map } = message.scenario;
+      const { map } = message.scenario;
+      mixed = message.scenario.travel === 'mixed';
+      activeVehicles = message.world.vehicles?.length ?? 0;
+      const count = message.scenario.count + (mixed ? activeVehicles : 0);
       drive = message.scenario.drive;
       const driving = !!drive;
-      lotTrips = message.scenario.travel === 'lots' && !!map && map.lots.length >= 2;
-      prompt = driving ? 'Click a vehicle to follow · Drag to detach · Scroll to zoom' :
+      lotTrips = (mixed || message.scenario.travel === 'lots') && !!map && map.lots.length >= 2;
+      prompt = mixed ? 'Click a vehicle or walker to follow · Drag to detach · Scroll to zoom' :
+        driving ? 'Click a vehicle to follow · Drag to detach · Scroll to zoom' :
         lotTrips ? 'Click a dot to see its route · Double-click to zoom · Drag to pan' :
         'Click a shape, then its destination · Scroll to zoom · Drag to pan';
       seed = message.scenario.seed;
-      if (driving) fleetCount = count;
-      else walkerCount = count;
+      if (driving) fleetCount = activeVehicles;
+      if (mixed || !driving) walkerCount = message.scenario.count;
       if (map) islandMap = map;
       // Reconnects and other clients' restarts refresh the live view only.
       // Only the submitting browser gets this acknowledgement.
@@ -368,14 +435,21 @@ function receive(message: ServerMessage) {
       waiting = visiting = stalled = 0;
       route = [];
       display = new Float32Array(2 * count);
-      angles = driving ? new Float32Array(count) : undefined;
+      angles = driving ? new Float32Array(activeVehicles) : undefined;
       input('entity').value = '1';
       input('entity').max = String(count);
-      input('population').value = String(count);
+      lastVehicle = 1;
+      lastWalker = activeVehicles + 1;
+      el('groups').hidden = !mixed;
+      if (mixed) {
+        show('pick-vehicle', 'Vehicles ' + (activeVehicles === 1 ? '1' : '1–' + activeVehicles));
+        show('pick-walker', 'Walkers ' + (walkerCount === 1 ? lastWalker : lastWalker + '–' + count));
+      }
       input('seed').value = String(seed);
       layout.value = activeLayout = message.scenario.layout;
       dialog.close();
       document.body.classList.toggle('driving', driving);
+      document.body.classList.toggle('mixed', mixed);
       input('follow').checked = driving;
       el('follow-setting').hidden = !driving;
       scene?.dispose();
@@ -389,34 +463,41 @@ function receive(message: ServerMessage) {
         return;
       }
       overlays();
-      clearInstruments();
+      resetInspector();
       el('completed').title = '';
-      show('title', driving ? 'Vehicle movement' : lotTrips ? 'Pedestrian traffic' : map ? 'Island district' : layout.selectedOptions[0].text);
-      if (!driving) show('inspector', lotTrips ? 'Pedestrian' : 'Shape inspector');
-      show('entity-label', driving ? 'Vehicle ID' : lotTrips ? 'Walker ID' : 'Shape ID');
-      show('goal-label', driving ? 'Distance to stop' : 'Destination');
-      show('group', driving ? 'Fleet' : 'Population');
-      el('activity').classList.toggle('lot-trips', lotTrips || driving);
-      show('visiting-label', driving ? 'At stop' : 'Visiting');
-      for (const id of ['instruments', 'vehicle-details', 'vehicle-stats']) el(id).hidden = !driving;
+      show('title', mixed ? 'Mixed traffic' : driving ? 'Vehicle movement' : lotTrips ? 'Pedestrian traffic' : map ? 'Island district' : layout.selectedOptions[0].text);
+      show('group', mixed ? 'Traffic' : driving ? 'Fleet' : 'Population');
+      el('activity').classList.toggle('lot-trips', lotTrips || !!drive?.stops);
+      show('visiting-label', driving && !mixed ? 'At stop' : 'Visiting');
+      el('vehicle-stats').hidden = !driving;
+      el('vehicle-trips-row').hidden = el('traffic-stats').hidden = !mixed;
+      show('clearance-label', mixed ? 'Min kerb' : 'Minimum clearance');
+      show('marked-label', mixed ? 'Marked' : 'Marked crossings');
+      show('unmarked-label', mixed ? 'Unmarked' : 'Unmarked crossings');
       el('pedestrian-stats').hidden = !lotTrips;
       el('unreachable-row').hidden = true;
-      show('moving-label', lotTrips ? 'Walking' : 'Moving');
+      show('moving-label', mixed || lotTrips ? 'Walking' : 'Moving');
       show('arrivals-label', lotTrips ? 'Walkers with arrivals' : 'Shapes with arrivals');
-      show('completed-label', lotTrips ? 'Lot arrivals' : 'All completed trips');
+      show('completed-label', lotTrips ? 'Lot arrivals' : mixed ? 'Walker trips' :
+        driving && !drive?.stops ? 'Checkpoints passed' : 'All completed trips');
       const size = map ? mapSummary(map) : `${maxX - minX} × ${maxZ - minZ} m`;
-      if (drive) direction.value = String(count === 1 && drive.direction === 0 ? 1 : drive.direction);
+      if (drive) direction.value = String(activeVehicles === 1 && drive.direction === 0 ? 1 : drive.direction);
       const detail = drive ? `${drive.speed} km/h cruise · ${direction.selectedOptions[0].text}` : size;
       show('scenario', `${detail} · Seed ${seed}`);
       el('scenario').title = size;
-      show('count', fmt.format(count) + (driving ? ' vehicle' : lotTrips ? ' walker' : ' shape') + (count === 1 ? '' : 's'));
+      const population = (n: number, unit: string) => fmt.format(n) + ' ' + unit + (n === 1 ? '' : 's');
+      show('count', mixed ? population(activeVehicles, 'vehicle') + ' · ' + population(walkerCount, 'walker') :
+        population(count, driving ? 'vehicle' : lotTrips ? 'walker' : 'shape'));
       show('build', `${message.build} · Node ${message.runtime}`);
-      for (const id of ['pause', 'export', 'settings', 'edit', 'vehicles']) button(id).disabled = false;
+      for (const id of ['pause', 'export', 'settings', 'edit', 'vehicles', 'mixed', 'pick-vehicle', 'pick-walker']) button(id).disabled = false;
       el('delays').classList.remove('tracking');
       for (const id of ['longest', 'current-stall', 'peak-stall']) delay(id, 0, 0);
       el('goal').title = '';
       for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
-        'blocked', 'goal', 'trips', 'position', 'blocker', 'braking', 'max-speed', 'min-clearance', 'swept', 'safety']) show(id, '—');
+        'blocked', 'goal', 'trips', 'position', 'blocker', 'braking', 'max-speed', 'min-clearance', 'swept', 'safety',
+        'driving', 'vehicle-trips', 'yielding', 'waiting-walkers', 'yields', 'resumes', 'closest', 'impacts']) show(id, '—');
+      updateBlocker(0);
+      el('impacts').classList.remove('active');
       setPaused(message.paused);
       document.body.classList.add('live');
       hint(prompt);
@@ -436,6 +517,8 @@ function receive(message: ServerMessage) {
       visiting = message.visitingTicks ?? 0;
       stalled = message.stallTicks ?? 0;
       const point = coords(message.goal.x, message.goal.z);
+      yieldingTo = message.yieldingTo ?? 0;
+      if (current) updateBlocker(current.blocked[selected - 1]);
       vehicle = message.vehicle;
       if (vehicle) instruments(vehicle);
       else show('goal', message.destinationLot ? 'Lot ' + String(message.destinationLot).padStart(2, '0') : point);
@@ -460,7 +543,7 @@ function receive(message: ServerMessage) {
       const { recording } = message;
       recording.performance.client = meter.report(recording.stopTick, paused);
       const link = document.createElement('a');
-      const mode = recording.scenario.drive ? 'vehicles' : recording.scenario.layout;
+      const mode = recording.scenario.drive ? recording.scenario.travel : recording.scenario.layout;
       link.download = `simisland-${mode}-${recording.scenario.seed}-tick-${recording.stopTick}.json`;
       link.href = URL.createObjectURL(new Blob([JSON.stringify(recording, null, 2)], { type: 'application/json' }));
       link.click();
@@ -485,7 +568,7 @@ function connect() {
     editor.setConnected(false);
     current = previous = undefined;
     dialog.close();
-    for (const id of ['settings', 'vehicles', 'edit', 'step', 'pause', 'export', 'focus', 'longest', 'current-stall', 'peak-stall']) button(id).disabled = true;
+    for (const id of ['settings', 'vehicles', 'mixed', 'edit', 'step', 'pause', 'export', 'focus', 'longest', 'current-stall', 'peak-stall', 'blocker', 'pick-vehicle', 'pick-walker']) button(id).disabled = true;
     document.body.classList.remove('live');
     show('connection', 'Offline');
     el('status').classList.remove('visiting', 'stalled', 'braking');

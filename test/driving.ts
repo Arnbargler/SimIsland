@@ -13,7 +13,7 @@ const settings = { version: 2, layout: 'island', travel: 'vehicles', seed: 42 } 
 
 test('measure service stops from three cruise speeds on the same straight', t => {
   for (const speed of [20, 40, 60]) {
-    const world = generateArena({ ...settings, count: 1, drive: { direction: 1, profile: 0, speed } });
+    const world = generateArena({ ...settings, count: 1, drive: { direction: 1, profile: 0, speed, stops: true } });
     const plan = world.fleet![0];
     // Use the uninterrupted top road, through the middle junction.
     const f = new Fleet([{ ...plan, start: plan.course.stops[0], destination: 1 }]);
@@ -96,7 +96,7 @@ for (const [name, map, count, profile] of [
     const recording = JSON.parse(JSON.stringify(run.capture()));
     const match = verifyIncident(recording);
     assert.equal(match.digest, run.checkpoint().digest);
-    t.diagnostic(`${match.completed} stops, ${stats.minClearance.toFixed(3)} m minimum clearance, ` +
+    t.diagnostic(`${match.completed} waypoints, ${stats.minClearance.toFixed(3)} m minimum clearance, ` +
       `${stats.sweptChecks} body sweeps, peak wait ${(peak / HZ).toFixed(2)} s, ${match.checkpoints} checkpoints matched`);
   });
 }

@@ -21,7 +21,7 @@ export interface DriveSample extends Point {
 export interface DriveCourse {
   length: number;
   samples: DriveSample[];
-  stops: number[];
+  stops: number[]; // Path stations. Only the braking test requires space to dwell.
   turns: { id: string; start: number; end: number }[];
 }
 
@@ -175,7 +175,7 @@ function roadPose(leg: Leg, at: number, offset = 0): Pose {
   return { ...p, heading: Math.atan2(centre.x - right.x, right.z - centre.z), offset };
 }
 
-export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number): DriveCourse {
+export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number, plannedStops = true): DriveCourse {
   const network = compileNetwork(map.roads), vehicle = vehicles[profile];
   const loop = circuit(network, direction);
   const maxCurve = Math.tan(vehicle.lock * Math.PI / 180) / vehicle.wheelbase;
@@ -264,8 +264,10 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
       }
       append(p);
       const score = Math.abs(u - run / 2);
-      if (score < best && u > before && run - u > after &&
-          stripes.every(o => Math.abs(start + sign * u - o) > crossingWidth / 2 + 8)) {
+      // Ordinary trips pass the middle of the link at road speed. Only
+      // scheduled test stops need room away from crossings and junctions.
+      if (score < best && (!plannedStops || (u > before && run - u > after &&
+          stripes.every(o => Math.abs(start + sign * u - o) > crossingWidth / 2 + 8)))) {
         best = score;
         stop = length;
       }

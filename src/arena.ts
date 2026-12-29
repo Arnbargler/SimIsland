@@ -15,7 +15,8 @@ export interface Scenario {
   seed: number;
   count: number;
   map?: IslandMap;
-  travel?: 'lots' | 'free' | 'vehicles';
+  travel?: 'lots' | 'free' | 'vehicles' | 'mixed';
+  vehicleCount?: number; // Mixed runs use count for the pedestrian population.
   drive?: DriveOptions;
 }
 export interface Arena {
@@ -59,13 +60,27 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
     z: reflect(from.z + Math.sin(angle) * distance, 49) };
 }
 
-export function generateArena(s: Scenario, legacyLotReplay = false): Arena {
+export function generateArena(s: Scenario, legacyLotReplay = false, legacyDrive = false): Arena {
   if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage' && s.layout !== 'island') ||
       !Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff ||
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
     throw new Error('Expected open, passage or island v2 with uint32 seed and 1–1000 entities');
   }
-  if (s.travel === 'vehicles') return compileDrive(s);
+  if (s.travel === 'mixed') {
+    const n = s.vehicleCount;
+    if (s.layout !== 'island' || !n || !Number.isInteger(n) || n < 1 || n > 12 || s.drive?.stops) {
+      throw new Error('Choose an island, 1–12 vehicles and continuous driving for mixed traffic.');
+    }
+    const road = compileDrive({ ...s, travel: 'vehicles', count: n });
+    const arena = compileIsland({ ...s, map: road.scenario.map }, sample);
+    if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
+    arena.scenario = { ...arena.scenario, travel: 'mixed', vehicleCount: n, drive: road.scenario.drive };
+    arena.revision = 'v2-mixed-' + arena.revision + '-' + road.revision;
+    arena.fleet = road.fleet;
+    return arena;
+  }
+  if (s.vehicleCount !== undefined) throw new Error('Separate vehicle count requires mixed traffic.');
+  if (s.travel === 'vehicles') return compileDrive(s, legacyDrive);
   if (s.drive !== undefined) throw new Error('Driving settings require vehicle travel.');
   if (s.travel !== undefined && ((s.travel !== 'lots' && s.travel !== 'free') || s.layout !== 'island')) {
     throw new Error('Lot travel requires an island.');
@@ -140,7 +155,7 @@ export function rejoin(arena: Arena, from: Point, target: Point, previous: Point
 }
 
 export function plan(arena: Arena, from: Point, to: Point, circulating = false, entity = 1): Waypoint[] | null {
-  if (arena.walks || arena.fleet) return null; // Autonomous trips have their own destinations.
+  if (arena.walks || arena.scenario.travel === 'vehicles') return null; // Autonomous trips have their own destinations.
   if (!validGoal(arena, from) || !validGoal(arena, to)) return null;
   if (arena.district) {
     const direct = clearSegment(arena, from.x, from.z, to.x, to.z);
@@ -174,7 +189,7 @@ export function plan(arena: Arena, from: Point, to: Point, circulating = false, 
 }
 
 export function initialRoutes(arena: Arena): Waypoint[][] {
-  if (arena.fleet) return []; // Generation already compiled complete vehicle paths.
+  if (arena.scenario.travel === 'vehicles') return []; // Generation already compiled complete vehicle paths.
   return arena.starts.map((from, i) => {
     if (arena.walks) return walkRoute(arena.walks, from, arena.walks.origins[i], arena.walks.destinations[i],
       arena.goals[i], arena.scenario.seed, i + 1);

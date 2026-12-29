@@ -115,8 +115,9 @@ function parse(text: string): Request | null {
     case 'reset':
       if (scenario?.version !== 2) break;
       const { count, layout, seed, travel } = scenario;
-      if (travel !== undefined && (layout !== 'island' || (travel !== 'lots' && travel !== 'free' && travel !== 'vehicles'))) break;
-      if (scenario.drive !== undefined && travel !== 'vehicles') break;
+      if (travel !== undefined && (layout !== 'island' || (travel !== 'lots' && travel !== 'free' && travel !== 'vehicles' && travel !== 'mixed'))) break;
+      if (scenario.drive !== undefined && travel !== 'vehicles' && travel !== 'mixed') break;
+      if (travel === 'mixed' ? !Number.isInteger(scenario.vehicleCount) : scenario.vehicleCount !== undefined) break;
       if (Number.isInteger(count) && count > 0 && count <= 1000 &&
           Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff &&
           (layout === 'open' || layout === 'passage' || layout === 'island')) {
@@ -125,9 +126,11 @@ function parse(text: string): Request | null {
             const map = validateMap(scenario.map);
             const drive = scenario.drive;
             if (drive !== undefined && (!Number.isInteger(drive?.profile) || !Number.isInteger(drive?.speed) ||
-                !Number.isInteger(drive?.direction))) break;
+                !Number.isInteger(drive?.direction) || (drive.stops !== undefined && typeof drive.stops !== 'boolean'))) break;
             return { type, runId, scenario: { version: 2, count, layout, seed, map, ...(travel && { travel }),
-              ...(drive && { drive: { profile: drive.profile, speed: drive.speed, direction: drive.direction } }) } };
+              ...(travel === 'mixed' && { vehicleCount: scenario.vehicleCount }),
+              ...(drive && { drive: { profile: drive.profile, speed: drive.speed, direction: drive.direction,
+                stops: drive.stops ?? false } }) } };
           } catch { break; }
         }
         return { type, runId, scenario: { version: 2, count, layout, seed } };

@@ -60,7 +60,7 @@ h2 { font-size: 18px }
 #status.stalled { color: var(--gold); background: #412f23 }
 #status.braking { color: #ffb4a6; background: #472b2c }
 #activity:not(.lot-trips) :is(.visiting, #visiting) { display: none }
-#delays:not(.tracking) :is(#stall-label, #stalled), #delays:not(.tracking) ~ #stall-stats { display: none }
+#delays:not(.tracking) :is(#stall-label, #stalled), #delays:not(.tracking) ~ #traffic-extra #stall-stats { display: none }
 #activity.lot-trips, #delays.tracking { justify-content: start; gap: 9px }
 #activity.lot-trips span::before {
   content: ''; display: inline-block; background: var(--mint); width: 8px; height: 8px;
@@ -163,8 +163,7 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .driving aside section { padding-block: 5px }
   .driving .section-title { margin-bottom: 4px }
 }
-#edit, #vehicles { color: var(--mint); border-color: #3c736b }
-.driving #vehicles { background: #1d3a38 }
+#edit, #vehicles, #mixed { color: var(--mint); border-color: #3c736b }
 @media (min-width: 761px) and (max-width: 1400px) {
   .driving .tools { gap: 10px; left: 14px; right: 14px }
   .driving #hint { font-size: 12px }
@@ -200,16 +199,10 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   #build { width: 100%; margin-left: 0 }
 }
 @media (max-width: 543px) {
-  #connection { margin-right: 0; flex: 1; text-align: right }
-  header::after { content: ""; flex-basis: 100%; order: 1; height: 0; margin-bottom: -7px }
-  header button { order: 2 }
   .tools { left: 6px; right: 6px; font-size: 12px; gap: 7px }
-  #export { margin-left: auto }
 }
 
 @media (min-width: 761px) and (max-width: 940px) {
-  header { padding-inline: 14px; gap: 6px }
-  header button { padding-inline: 10px }
   #connection { margin-right: 0 }
 }
 @media (max-width: 590px) {
@@ -220,22 +213,17 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   #viewport { height: calc(58vw + 204px) }
 }
 @media (max-width: 420px) {
-  header button svg { display: none }
   .tools { gap: 5px; font-size: 12px }
   #fit, #island { padding-inline: 6px }
   .tools label { gap: 2px }
   .tools input { margin-inline: 1px }
 }
 @media (min-width: 761px) and (max-width: 865px) {
-  header button svg { display: none }
-  header button { padding-inline: 8px }
   .driving .tools { gap: 6px; font-size: 12px }
   .driving :is(#fit, #island) { padding-inline: 6px }
   .heading { top: 10px; max-width: calc(100% - 210px) }
 }
 @media (max-width: 460px) {
-  #export span { display: none }
-  #export svg { display: block }
   header { gap: 5px }
   #options { padding: 18px }
   .settings-pair { grid-template-columns: 1fr }
@@ -247,4 +235,72 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   h1 { font-size: 17px }
   .driving #board { inset: 97px 0 134px }
   .driving #viewport { height: calc(58vw + 232px) }
+}
+
+.driving:not(.mixed) #vehicles, .mixed #mixed, #groups [aria-pressed=true] { background: #1d3a38 }
+#groups { display: flex; gap: 5px; margin-bottom: 8px }
+#groups button { flex: 1; white-space: nowrap; font-size: 12px; padding: 6px }
+#groups button + button { flex: 1.2 }
+#test-stops-field { grid-column: 1 / -1; display: flex; align-items: center; cursor: pointer }
+#test-stops { width: 15px; margin: 0 2px 0 0 }
+#run-settings.together { grid-template-columns: 1.25fr 1fr 1fr; column-gap: 12px }
+.mixed .pair { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 7px }
+.mixed .pair .row { gap: 6px }
+.mixed #traffic-stats { border-block: 1px solid var(--line); margin-block: 4px; padding-block: 4px }
+.mixed #delays :is(#stalled, #stall-label) { display: none }
+#expand-stats { display: none; background: transparent; border: 0; padding: 4px 0 1px; font-size: 12px; color: var(--mint) }
+@media (min-width: 761px) and (max-height: 855px) {
+  .mixed #expand-stats { display: flex }
+  .mixed #expand-stats[aria-expanded=false] + #traffic-extra { display: none }
+}
+#impacts.active { color: var(--gold) }
+@media (min-width: 761px) {
+  .mixed aside section { padding-block: clamp(6px, calc(2.5vh - 17px), 16px) }
+  .mixed .row { padding-block: clamp(1px, calc(1vh - 8.4px), 3px) }
+  .mixed .section-title { margin-bottom: 6px }
+  .mixed #instruments { padding-block: 5px; margin-block: 5px }
+  .mixed .metrics { grid-template-columns: repeat(4, 1fr); gap: 4px; padding-bottom: 5px; margin-bottom: 4px }
+  .mixed .metrics b { font-size: 17px }
+}
+@media (min-width: 761px) and (max-height: 910px) {
+  .mixed .row, .mixed output, .mixed .locate { font-size: 12px }
+  .mixed .row { padding-block: .5px }
+  .mixed aside section { padding: 6px 14px }
+  .mixed .section-title, .mixed #groups, .mixed #find { margin-bottom: 4px }
+  .mixed #instruments { padding-block: 3px; margin-block: 4px }
+}
+@media (min-width: 761px) and (max-height: 740px) {
+  .mixed aside section { padding-block: 4px }
+  .mixed .row { padding-block: 0 }
+  .mixed #traffic-stats { padding-block: 2px; margin-block: 2px }
+}
+@media (min-width: 761px) and (max-width: 1320px) {
+  header { gap: 6px; padding-inline: 14px }
+  header button { padding-inline: 10px }
+}
+@media (min-width: 761px) and (max-width: 1010px) {
+  header button svg { display: none }
+  header button { padding-inline: 8px }
+}
+@media (min-width: 761px) and (max-width: 854px) {
+  #export span { display: none }
+  #export svg { display: block }
+  header button { font-size: 12px; padding-inline: 7px }
+}
+@media (max-width: 760px) {
+  #connection { flex: 1; text-align: right; margin-right: 0 }
+  header::after { content: ""; flex-basis: 100%; order: 1; height: 0; margin-bottom: -7px }
+  header button { order: 2 }
+  #export { margin-left: auto }
+}
+@media (max-width: 620px) {
+  header button svg, #export span { display: none }
+  #export svg { display: block }
+  header button { padding-inline: 6px }
+}
+@media (max-width: 470px) {
+  #run-settings.together { grid-template-columns: 1fr }
+  header button { flex: 1 0 27%; padding: 7px 2px }
+  #export svg { display: none }
+  #export span { display: initial }
 }

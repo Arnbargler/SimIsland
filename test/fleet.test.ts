@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena, type Scenario } from '../src/arena.js';
-import { Fleet } from '../src/fleet.js';
+import { Fleet, type FleetTraffic } from '../src/fleet.js';
+import { sampleCourse } from '../src/driveCourse.js';
+import { HZ } from '../src/protocol.js';
 import { type IslandMap } from '../src/map.js';
 import { decodePose, encodePose } from '../src/poses.js';
 import { Session, verifyIncident } from '../src/session.js';
@@ -61,4 +63,84 @@ test('an overloaded short loop retains its queue and reports the actual blockers
   assert.deepEqual(f.waitTicks, waits.map(ticks => ticks + 300));
   assert.equal(f.stats().safetyStops, 0);
   assert.equal(verifyIncident(run.capture()).digest, run.checkpoint().digest);
+});
+
+test('Stage 2.2 minibus recording retains the original full stop and playback digest', () => {
+  const run = new Session(generateArena({ ...scenario, drive }, false, true));
+  while (run.tick < 1332) run.step();
+  assert.ok(run.actors instanceof Fleet);
+  assert.equal(run.actors.status(1).dwellTicks, 2 * HZ);
+  // Recorded at the first destination on e568f36c160d, seed 42.
+  const digest = 'ed7a69fd68f766efd6c83fb55c08ea8c3dfc23e219790c2f06648f5805cd8008';
+  assert.equal(run.checkpoint().digest, digest);
+  assert.equal(verifyIncident(run.capture()).digest, digest);
+});
+
+function straight(crossings: number[], direction: 1 | -1) {
+  const map: IslandMap = { version: 1, roads: [
+    { id: 1, axis: 'x', x: 0, z: -80, length: 320, crossing: 0, crossings },
+    { id: 2, axis: 'x', x: 0, z: 80, length: 320, crossing: 0, crossings: [] },
+    { id: 3, axis: 'z', x: -160, z: 0, length: 160, crossing: 0, crossings: [] },
+    { id: 4, axis: 'z', x: 160, z: 0, length: 160, crossing: 0, crossings: [] },
+  ], lots: [] };
+  const plan = generateArena({ ...scenario, map, drive: { ...drive, direction } }).fleet![0];
+  const { course } = plan;
+  const destination = course.stops.findIndex(station => {
+    const p = sampleCourse(course, station);
+    return Math.abs(p.x) < 1 && p.z < -70;
+  });
+  assert.ok(destination >= 0);
+  return new Fleet([{ ...plan, start: course.stops[destination] - 90, destination }]);
+}
+
+test('a mid-block crosswalk with no pedestrians leaves both directions at full road speed', () => {
+  for (const direction of [1, -1] as const) {
+    const marked = straight([0], direction), bare = straight([], direction);
+    for (let tick = 0; tick < HZ * 14; tick++) {
+      marked.step();
+      bare.step();
+      assert.equal(marked.x[0], bare.x[0]);
+      assert.equal(marked.z[0], bare.z[0]);
+      assert.equal(marked.drivers[0].speed, bare.drivers[0].speed);
+      if (Math.abs(marked.x[0]) < 15) {
+        assert.equal(marked.status(1).speed, 40);
+        assert.equal(marked.braking[0], 0);
+      }
+    }
+    assert.equal(marked.completed, 1);
+    assert.ok(marked.x[0] * direction > 25);
+    assert.equal(marked.status(1).lastStop, undefined);
+  }
+});
+
+test('a late incursion triggers bounded braking before the swept-body veto, with no timed dwell', () => {
+  const fleet = straight([0], 1);
+  for (let tick = 0; tick < HZ * 7; tick++) fleet.step();
+  let yields = 0, contact = false;
+  const traffic: FleetTraffic = {
+    obstacle: () => ({ gap: 0, entity: 21 }),
+    yielding: (i, id) => { assert.equal(i, 0); assert.equal(id, 21); yields++; },
+    sweep: () => contact ? 21 : 0,
+  };
+  const previous = fleet.drivers[0].speed;
+  fleet.step(traffic);
+  assert.ok(Math.abs(previous - fleet.drivers[0].speed - 8 / HZ) < 1e-8);
+  assert.equal(fleet.braking[0], 1);
+  const x = fleet.x[0], z = fleet.z[0];
+  contact = true;
+  fleet.step(traffic);
+  contact = false;
+  fleet.step(traffic);
+  assert.equal(yields, 3);
+  assert.equal(fleet.x[0], x);
+  assert.equal(fleet.z[0], z);
+  assert.equal(fleet.blockedBy[0], 21);
+  assert.equal(fleet.waitTicks[0], 2);
+  assert.equal(fleet.stats().safetyStops, 1);
+  assert.equal(fleet.status(1).dwellTicks, 0);
+  assert.equal(fleet.status(1).lastStop?.speed, 40);
+  assert.equal(fleet.completed, 0);
+  fleet.step();
+  assert.ok(fleet.x[0] > x);
+  assert.equal(fleet.blockedBy[0], 0);
 });

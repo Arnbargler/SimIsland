@@ -1,8 +1,8 @@
 # SimIsland
 
-**[Stage 2.2](STAGE-2.2.md) is ready for LAN testing.** Choose **Vehicles → Start new run** to follow the six-vehicle Road lab fleet. Switch on **Collision** to see the corners of the fire engine sweep around a bend.
+**[Stage 2.3](STAGE-2.3.md) is ready for LAN testing.** Choose **Mixed traffic → Start new run** for 1,000 walkers and six vehicles sharing one island. Drivers can pass empty crosswalks at road speed. Follow a vehicle or walker to see who yields and when they get moving again.
 
-**Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 visible pedestrians. Walking and driving are separate scenarios until Stage 2.3. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
+**Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
 ## Start on Colossus
 
@@ -24,10 +24,10 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.2**. Choose **Vehicles → Start new run**. Starting a preset replaces the shared map.
-2. Try **ID 4 → Locate** for the 6 m minibus and **ID 5** for the fire engine in the default fleet. Turn on **Collision** to see axles and corner traces. Drag to stop following, or click another vehicle to follow it.
-3. Use **G → Vehicles** in the Travel menu to choose **Current island**. To reuse a saved layout, load a map or an island replay with **E → Load map → Apply & restart**. Driving requires a closed circuit with room for the selected vehicles. A rejected map leaves the previous run intact.
-4. Compare **Clockwise** and **Counterclockwise**, then try a single small car at 20, 40 and 60 km/h. Watch the speed entering bends, the lane offset and the measured **Last stop**. **Export replay** includes the selected vehicle, blockers, clearances, performance and playback checks.
+1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.3**. Choose **Mixed traffic → Start new run**. It keeps the current island and seed. For a saved layout, use **E → Load map** with a map or island replay and choose **Apply & restart**. Set the seed separately in **G**.
+2. With the default fleet, **ID 4** is the 6 m minibus and **ID 5** is the fire engine. The walkers have IDs **7–1006**. Click a vehicle or walker to follow it. Click the blocker ID in the inspector to see the other side of a wait. Turn on **Collision** to compare vehicle corners and pedestrian bodies.
+3. Watch a clear crosswalk, then a busy one. A driver can brake for a person anywhere on the road. A walker arriving too late can wait for a safe gap. The amber checkpoint flag moves on as the vehicle passes it. The optional **Stop at checkpoints for braking tests** setting is available in **Vehicles** only.
+4. Check **Yields**, **Resumes**, **Closest gap** and **Hits / overlaps**. Expand **More traffic stats** on short displays. **Export replay** captures the mixed run, recent interactions and server/browser performance. See [how to read a mixed replay](STAGE-2.3.md#replay-and-diagnostics).
 
 ### Pedestrian checks
 
@@ -48,12 +48,12 @@ Keep the editor open if the server restarts or another browser changes the run. 
 | Control | Effect |
 |---|---|
 | Click a shape or enter its ID and use **Locate** | Inspect its position, goal, trips, wait and blocker. Locate also zooms in. |
-| Click open ground or Shift-click through another shape | Redirect the selected ID in free roaming, open space or passage mode. Lot trips are autonomous. |
+| Click open ground or Shift-click through another shape | Redirect the selected ID in free roaming, open space or passage mode. Lot visits and mixed trips are autonomous. |
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
 | **E** or **Map editor** | Draw roads, place crosswalks, fit lots or save and load maps. See the [road editor guide](STAGE-2.1.5.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
 | **B** or **Stats** | Toggle stall details and performance readings. Recording continues while hidden. |
-| **Vehicles**, **Follow** | Set up a driving run. Follow keeps the selected vehicle centred while you zoom. |
+| **Mixed traffic**, **Vehicles**, **Follow** | Set up a mixed or vehicle-only run. Follow keeps the selected vehicle centred while you zoom. |
 | **G** or **Scenario** | Change layout, travel mode, seed and population (1–1,000 walkers or 1–12 vehicles). **Start new run** resets the world and recording for everyone. |
 | **Pause** / **Resume**, **Step** | Freeze or advance the shared simulation. Space toggles pause and period steps once when paused. |
 
@@ -64,7 +64,7 @@ Selection, camera and overlays belong to the individual browser. The server shar
 Copy the downloaded file to the SimIsland directory on Colossus. Use the actual filename in place of this example.
 
 ```bash
-npm run replay -- simisland-vehicles-42-tick-21600.json
+npm run replay -- simisland-mixed-42-tick-21600.json
 ```
 
 The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for walker and vehicle runs. A mismatch reports the first differing checkpoint and a nonzero exit code. The verifier still supports Stage 2.1.7 lot recordings using the original steering. In general, use the recorded commit and Node version. Steering and kerb changes affect the checkpoints. Use [Stage 2.1.1](https://github.com/Arnbargler/SimIsland/commit/212cc9d632495376a56d7721d15e50274e733351) for the wider sidewalks and 12 m bus. Use [Stage 2.1](https://github.com/Arnbargler/SimIsland/commit/81fcdca6da3d4533d6bdcc1f77c3cc1ed4113b4e) for its original network replays. The [Stage 2.0.1](https://github.com/Arnbargler/SimIsland/commit/a17e61f8efb52986c0f897734d133e9e53bc488b) two-street recording also matches Stage 2.1. Check original Stage 2.0 recordings on [Stage 2.0](https://github.com/Arnbargler/SimIsland/commit/191150b9a0ed61a57c40cba59f6af71cfa6f6fb0). Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
@@ -77,6 +77,8 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
 | `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. Stress two doors with 220 walkers and check ongoing throughput. |
 | `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
+| `npm run test:mixed` | Run 1,000 walkers and six vehicles on Road lab for three simulated minutes. Check body separation and replay. |
+| `BENCH_LAYOUT=mixed npm run benchmark` | Check both populations with two and four local observers. |
 | `npm run test:vehicles` | Sweep all five profiles through 40 movements, check the bends, measure braking and run two 200-second driving tests with replay. |
 | `BENCH_LAYOUT=vehicles npm run benchmark` | Check a 12-vehicle run with two and four local observers, including delivery, timing and replay. |
 | `npm run test:editor` | Replay the seven-piece loop for ten minutes, then a ten-road map with all six tools and four manual crosswalks for five minutes. Check every pedestrian step. |
@@ -92,6 +94,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.3 mixed traffic, continuous driving and the seed-42 test](STAGE-2.3.md)
 - [Stage 2.2 vehicle movement, turning clearance and braking](STAGE-2.2.md)
 - [Stage 2.1.8 doorway passing, stall tracking and replay maps](STAGE-2.1.8.md)
 - [Stage 2.1.7 sidewalks, visible lot visits and congestion tests](STAGE-2.1.7.md)

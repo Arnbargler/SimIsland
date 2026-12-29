@@ -105,6 +105,29 @@ export interface VehicleStatus {
   lastStop?: { speed: number; distance: number };
 }
 
+export interface TrafficStats {
+  vehiclesMoving: number;
+  vehicleTrips: number;
+  yieldingVehicles: number;
+  waitingWalkers: number;
+  yields: number;
+  resumes: number;
+  closest: number | null;
+  impacts: number;
+  overlaps: number;
+}
+
+export interface TrafficEvent {
+  tick: number;
+  type: 'brake' | 'resume' | 'wait' | 'cross' | 'impact' | 'overlap';
+  vehicle: number;
+  walker: number;
+  speed: number;
+  gap: number;
+  steering: number;
+  position: Point;
+}
+
 export interface Stats {
   tick: number;
   paused: boolean;
@@ -134,6 +157,7 @@ export interface Stats {
   longestWaitId: number;
   pedestrians?: PedestrianStats;
   vehicles?: VehicleStats;
+  traffic?: TrafficStats;
 }
 
 export interface ClientSample {
@@ -173,6 +197,7 @@ export interface Incident extends Capture {
     longestStalls?: Inspection[];
   };
   congestion?: CongestionLocation[];
+  trafficEvents?: TrafficEvent[];
   performance: {
     server: { latest: Stats; samples: Stats[]; partial: Stats };
     client?: ClientReport;
@@ -181,6 +206,7 @@ export interface Incident extends Capture {
 
 export interface VisitStatus {
   vehicle?: VehicleStatus;
+  yieldingTo?: number;
   destinationLot?: number;
   visitingTicks?: number;
   stallTicks?: number;
