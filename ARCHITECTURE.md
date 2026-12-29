@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. The [Stage 1 handoff](STAGE-1.md) distinguishes the implemented movement benchmark from the longer-term designs below.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. The [Stage 2.0 handoff](STAGE-2.0.md) covers the current district, editor and movement tests. The designs below also cover later stages.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -57,6 +57,10 @@ Periodically digest canonical state in stable ID order, including timers, random
 Fresh starts and reproducible replays work together. Later automatic saves will need a versioned checkpoint of all state needed to resume, including pending actions, scheduled events and random streams. Test restart against an uninterrupted run before enabling persistent worlds.
 
 ## World data and live changes
+
+Stage 2.0 uses a two-dimensional placement file in metres. The [shared map definitions](src/map.ts) generate footprints, sidewalks, crossings, building pads and access points. The server compiles collision rectangles, a spatial index and routes. The browser renders from those placements and shows server collision data. Drafts stay local to the browser. Applying a validated draft resets the run for everyone and discards the previous routes. Save a replay before applying.
+
+The following requirements cover multi-level buildings and later edits to an occupied world.
 
 Use metres, stable IDs and a signed vertical coordinate with an explicit unit and range in the wire format. Round-trip a basement, a rooftop and a tall tower in tests. Preserve local positions and floor connections when rotating a building. Partition spatial queries into cells so a larger island need not scan every lot.
 
