@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.1](STAGE-2.1.1.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -66,6 +66,8 @@ Fresh starts and reproducible replays work together. Later automatic saves will 
 
 The [street compiler](src/network.ts) builds the same two-dimensional geometry from [map placements](src/map.ts) on the server and in the browser. It splits streets into links at perpendicular corners, T-junctions and four-way intersections. Rounded kerbs, stripes and inbound stop lines belong to the junction approaches. Bends use fixed stations along the road. A crossing can move without changing the pavement edge. Curves join at their straight ends.
 
+A 9 m kerb radius and 3 m sidewalk width give two concentric arcs of 9 m and 6 m. Their shared centre is 13 m from both street centrelines. The compiler uses the same tiles for rendering, walking clearance, footprint validation and vehicle sweeps. A diagonal sidewalk guide helps pedestrians see the next crossing around the corner. A missing arm gets a continuous straight sidewalk.
+
 The [lot compiler](src/lots.ts) takes independent width, depth, setback, side and entrance settings for each design. It finds the outermost sidewalk edge beneath the frontage. The lot stays rectangular and the two entrances follow the street at their far ends. Test the lot, walk and optional drive against other lots, access paths and streets. Preserve legal edge contact. A driveway crosses its own sidewalk but has to clear marked crossings.
 
 [Navigation](src/navigation.ts) uses a grid for short steps and a bounding box tree for long sight lines. A final sweep against each expanded convex tile protects the unmarked asphalt and solid pads. The collision overlay clips to those same planes. Sparse sidewalk points keep route graph size independent of the number of tiles in a bend. A crossing uses its local direction to separate the two walking streams.
@@ -74,8 +76,9 @@ Drafts stay local to the browser. Applying a validated draft resets the run for 
 
 ### Traffic in plan view
 
-Stage 2.1.1 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
+Stage 2.1.2 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
 
+- **Turn geometry.** Use a circular rear axle path when the centred outer front corner fits. For longer overhangs, join a tight initial arc to a wider exit arc with matching headings. Select the path from vehicle dimensions before applying a lane offset. Check the actual oriented body and the steering limit at sampled poses. The [vehicle tests](test/vehicles.ts) also sweep both curved roads from stop line to stop line.
 - **Vehicle movement.** Give each vehicle a position, heading, footprint, speed, braking limits and turning radius. Test the whole footprint through a turn, including a bus's rear wheels and overhang. A route through a junction still needs physical clearance.
 - **Shared space.** Walkers, cars and buses use the same locations and times for crossings, turns, driveways and stops. Distinguish who has priority from who currently occupies the space. Account for the driver or passenger through parking, boarding and alighting.
 - **Diagnostics.** Record the intended movement, blocker and progress. Inspect both directions, late arrivals and the full chain of waits. A legitimate queue may persist. No watchdog can move a traveller, release an occupied space or count a blocked trip as complete.
@@ -120,7 +123,7 @@ Track the number of Sims and cost per level. If the server falls behind, expose 
 
 ## Developer mode
 
-Build tools alongside the systems they inspect. In Stage 2.1.1, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
+Build tools alongside the systems they inspect. In Stage 2.1.2, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
 
 Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 

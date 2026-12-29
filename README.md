@@ -1,8 +1,8 @@
 # SimIsland
 
-**Stage 2.1.1 is ready for LAN testing.** Colossus runs the 1 km² island with 1,000 pedestrians. Thinker opens on the 2D **Road lab**. Press **E → Turns**, then click a junction to compare a sedan, pickup, bus or fire engine. Use **Lot** to try different building sizes and driveway connections on either bend.
+**Stage 2.1.2 is ready for LAN testing.** Colossus runs the 1 km² island with 1,000 pedestrians. Thinker opens on the 2D **Road lab**. Press **E → Turns**, click a T-junction and try the nine-passenger **Minibus**. The panel shows how each vehicle compares with a 4 m lane and a 3 m sidewalk. Use **Lot** to try different building sizes and driveway connections on either bend.
 
-**Functional before pretty.** The blue rectangles are solid building pads. Cars are clearance previews for now. See the [road lab guide and results](STAGE-2.1.1.md) and [traffic roadmap](PLAN.md#build-sequence-and-acceptance-checks). Vehicle movement starts in Stage 2.2. Stay in 2D until pedestrian and vehicle traffic pass review together.
+**Functional before pretty.** The blue rectangles are solid building pads. Cars are clearance previews for now. See the [road lab guide and results](STAGE-2.1.2.md) and [traffic roadmap](PLAN.md#build-sequence-and-acceptance-checks). Vehicle movement starts in Stage 2.2. Stay in 2D until pedestrian and vehicle traffic pass review together.
 
 ## Start on Colossus
 
@@ -18,17 +18,17 @@ npm run start:lan
 
 For a first install, start in your home directory and replace the first two commands with `git clone https://github.com/Arnbargler/SimIsland.git` followed by `cd SimIsland`. Keep the terminal running. The simulation continues when the browser disconnects. Each server start begins a fresh run.
 
-Open **[http://colossus.local:8090](http://colossus.local:8090)** on Thinker and refresh any old tab. Use Colossus's LAN IPv4 address if its hostname does not resolve. If 8090 is busy, use `PORT=8091 npm run start:lan` and adjust the browser address.
+Open **[http://colossus.local:8090](http://colossus.local:8090)** on Thinker and press **Ctrl+Shift+R** to refresh any old tab. Use Colossus's LAN IPv4 address if its hostname does not resolve. If 8090 is busy, use `PORT=8091 npm run start:lan` and adjust the browser address.
 
 The LAN command listens on all IPv4 interfaces by default. Use it on a trusted network. All connected browsers can control the shared run without a login. Set `HOST` to a particular interface address if needed. Plain `npm start` defaults to loopback.
 
 ## Thinker checklist
 
-1. Refresh Thinker and check **Stage 2.1.1**, five streets, six junctions, 22 lots, seed 42 and 1,000 shapes. **E → Road lab → Apply & restart** restores the test map. A restart affects every browser.
-2. Press **E → Turns** and click the upper four-way junction. Choose **W → S · Right**. Compare **Sedan**, **Pickup** and **Bus** at zero offset. Move the pickup 0.20 m toward the kerb. Check the warning clears. Choose **District** to inspect another junction, then **Cancel** to return to the live run.
+1. Refresh Thinker and check **Stage 2.1.2**, five streets, six junctions, 22 lots, seed 42 and 1,000 shapes. **E → Road lab → Apply & restart** restores the test map. A restart affects every browser.
+2. Press **E → Turns**, then click the top-left T-junction. Choose **Minibus**. All six routes should read **Clear** with the offset at **0.00 m**. On **W → S · Right**, move the slider to **−0.50 m** to see an opposing lane warning. Return it to zero, then compare the **Fire engine**. Use **District** to inspect another junction and **Cancel** to return to the live run.
 3. Zoom in on a bend. Check **Collision** follows the curved kerbs and leaves the stripes open. Shift-click across a street to redirect a walker. Check **Longest current wait** and completed trips. Use **B** to check the 60 Hz simulation, 30 Hz delivery and 60 FPS targets. Export a replay before applying edits. For the longer test, run to tick 90,000 (25 minutes).
 4. Press **E → Lot**. Try a 17.5 × 18 m lot with **7.5 m** setback and a driveway just inside the eastern bend, below its crossing. Check both paths reach the street. Try overlapping an existing lot. Use **Undo**, **Redo**, **Save map**, **Clear map** and **Load map**.
-5. Choose **Apply & restart**. Confirm the browser returns to the edited map with the same entrances. **Export replay** if anything looks wrong. The [editor guide](STAGE-2.1.1.md#build-a-street) covers new streets, extensions and curve limits.
+5. Choose **Apply & restart**. Confirm the browser returns to the edited map with the same entrances. **Export replay** if anything looks wrong. The [road guide](STAGE-2.1.2.md#placement-and-existing-maps) covers the new corner and crossing clearances.
 
 Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing reconnects to the current run. Restarting Colossus restores the five-street network, so save custom maps on Thinker.
 
@@ -37,7 +37,7 @@ Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing r
 | Click a shape or enter its ID and use **Locate** | Inspect its position, goal, trips, wait and blocker. Locate also zooms in. |
 | Click open ground or Shift-click through another shape | Set a new destination for the selected ID. |
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
-| **E** or **Map editor** | Draw or extend streets, fit lots, inspect turns, move a crossing or save and load maps. See [Road lab](STAGE-2.1.1.md). |
+| **E** or **Map editor** | Draw or extend streets, fit lots, inspect turns, move a crossing or save and load maps. See [Road lab](STAGE-2.1.2.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
 | **B** or **Stats** | Toggle performance readings. Recording continues while hidden. |
 | **G** or **Scenario** | Change layout, seed and population from 1 to 1,000. **Start new run** resets the world and recording for everyone. |
@@ -53,7 +53,7 @@ Copy the downloaded file to the SimIsland directory on Colossus. Use the actual 
 npm run replay -- simisland-island-42-tick-90000.json
 ```
 
-The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for crowd runs. A mismatch reports the first differing checkpoint and a nonzero exit code. Use the recorded commit and Node version. Steering and kerb changes affect the checkpoints. Use [Stage 2.1](https://github.com/Arnbargler/SimIsland/commit/81fcdca6da3d4533d6bdcc1f77c3cc1ed4113b4e) for its original network replays. The [Stage 2.0.1](https://github.com/Arnbargler/SimIsland/commit/a17e61f8efb52986c0f897734d133e9e53bc488b) two-street recording also matches Stage 2.1. Check original Stage 2.0 recordings on [Stage 2.0](https://github.com/Arnbargler/SimIsland/commit/191150b9a0ed61a57c40cba59f6af71cfa6f6fb0). Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
+The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for crowd runs. A mismatch reports the first differing checkpoint and a nonzero exit code. Use the recorded commit and Node version. Steering and kerb changes affect the checkpoints. Use [Stage 2.1.1](https://github.com/Arnbargler/SimIsland/commit/212cc9d632495376a56d7721d15e50274e733351) for the wider sidewalks and 12 m bus. Use [Stage 2.1](https://github.com/Arnbargler/SimIsland/commit/81fcdca6da3d4533d6bdcc1f77c3cc1ed4113b4e) for its original network replays. The [Stage 2.0.1](https://github.com/Arnbargler/SimIsland/commit/a17e61f8efb52986c0f897734d133e9e53bc488b) two-street recording also matches Stage 2.1. Check original Stage 2.0 recordings on [Stage 2.0](https://github.com/Arnbargler/SimIsland/commit/191150b9a0ed61a57c40cba59f6af71cfa6f6fb0). Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
 
 ## Repeatable checks on Colossus
 
@@ -61,7 +61,8 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 |---|---|
 | `npm test` | Map validation and rotation, clearance, swept collision, replay, metrics, multi-client controls and Stage 0 compatibility |
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
-| `npm run test:engineering` | Simulate five minutes on Road lab. Check 18 million steps, both crossing directions, exact arrivals and replay. |
+| `npm run test:vehicles` | Sweep all five vehicles through 40 movements at every allowed offset, then check both bends in both directions. |
+| `npm run test:engineering` | Simulate 25 minutes on Road lab. Check 90 million steps, both crossing directions, exact arrivals and replay. |
 | `BENCH_LAYOUT=engineering npm run benchmark` | Measure delivery and replay on Road lab with two and four local clients. |
 | `npm run test:network` | Check the 25-minute network run, including speed, clearance, exact arrivals, both directions on all 21 crossings and replay. |
 | `BENCH_LAYOUT=network npm run benchmark` | Test the straight network with two and four loopback clients, one redirect and replay verification. |
@@ -73,6 +74,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.1.2 minibus, sidewalks and clearance results](STAGE-2.1.2.md)
 - [Stage 2.1.1 road geometry, turning clearance and variable lots](STAGE-2.1.1.md)
 - [Stage 2.1 street network and editor](STAGE-2.1.md)
 - [Stage 2.0.1 crossing regression](STAGE-2.0.1.md)

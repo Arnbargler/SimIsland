@@ -2,9 +2,9 @@
 
 **Functional before pretty.** Keep the island in 2D until pedestrians and vehicles work together under load. Build roads, traffic, parking, buses and indoor access in that order. Keep the 2D view permanently for engineering and debugging when 3D arrives.
 
-[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](STAGE-2.1.1.md)
+[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](STAGE-2.1.2.md)
 
-**Stage 2.1.1 is ready for LAN review.** Follow the [Thinker checklist](README.md#thinker-checklist) to inspect turning room and fit buildings to curved streets. Test the two-lane street first. Both planned road types have sidewalks.
+**Stage 2.1.2 is ready for LAN review.** Follow the [Thinker checklist](README.md#thinker-checklist) to inspect the 6 m minibus and the other four vehicle types. Check the revised corners and 3 m sidewalks with 1,000 walkers. Keep real queues observable.
 
 **Stage 2.1 passed its LAN replay check.** The five-street recording reached tick 88,692 with 92,064 completed trips, two redirects and all 1,482 checkpoints matching. All 1,000 walkers finished a trip in the final five minutes. All 21 crossings carried traffic in both directions. Keep the [original network](STAGE-2.1.md) available in the editor.
 
@@ -40,6 +40,7 @@ The 2D traffic sequence below supersedes the earlier proposal to build interiors
 | 2.0.1 · Crossing traffic | Let walkers slide along clear kerbs and spread out when passing in opposite directions. Recreate the 23-lot layout in the editor and tests. | Complete 89,891 ticks. Check every walker still arrives in the final five minutes, both directions keep flowing, all steps have clearance and replay matches. |
 | 2.1 · Road networks | Connect perpendicular streets at corners, T-junctions and four-way intersections. Join sidewalks and mark crossings on the approaches. | Draw, save, reload and apply a network. Check routes and clearance on both axes, through successive crossings and around corners. Reject illegal edits. Measure sustained foot traffic and verify replay. |
 | 2.1.1 · Road engineering | Fit curved two-lane streets, round junction corners, connect variable lots and test legal turns for five vehicle sizes. | Move a crosswalk without moving a building. Check sidewalks and driveways, reject overlap, inspect stop lines and compare vehicle sweeps at different lateral positions. Verify pedestrian trips and replay on the new layout. |
+| 2.1.2 · Street scale | Use a nine-passenger minibus, 3 m sidewalks and an independent kerb radius. Fit long vehicles using tangent arcs. | Check every vehicle on each junction movement and both bends. Vary the lane position and retain warnings for unsafe offsets. Repeat the walking and replay tests. |
 | 2.2 · Vehicle movement | Give vehicles physical footprints, destinations, steering, acceleration, turning radii and braking. Vary position smoothly within the lane by driver and situation. | Drive a turn in both directions. Measure the swept footprint, clearance and stopping distance at several speeds. Repeat the recorded trip. Review long vehicle turns before testing the four-lane street. |
 | 2.3 · Mixed traffic | Put pedestrians and vehicles on the same map and clock. | Test an occupied crossing, an approaching car and a turning vehicle. Trace braking, clearance, waits and resumed travel for both modes. Distinguish impacts from clipping. |
 | 2.4 · Intersections and right of way | Resolve conflicts between through traffic, turns and pedestrians. Show who is waiting for whom in the vehicle inspector (V). | Replay different arrival orders and simultaneous approaches. Check priority, committed movements and blocked exits. Preserve a genuine gridlock for inspection. |
