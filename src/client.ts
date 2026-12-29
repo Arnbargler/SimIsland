@@ -1,5 +1,5 @@
 import { createEditor, mapSummary } from './editor.js';
-import { networkMap, type IslandMap } from './map.js';
+import { engineeringMap, type IslandMap } from './map.js';
 import { createScene } from './scene.js';
 import { decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
@@ -30,7 +30,7 @@ let previous: typeof current;
 let display: Float32Array = new Float32Array(0);
 let route: Point[] = [];
 let meter = new BrowserMeter();
-let islandMap = networkMap();
+let islandMap = engineeringMap();
 let activeLayout = 'island';
 let seed = 42, population = 1000, draftRun = 0;
 let applying: IslandMap | undefined;

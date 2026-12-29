@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
-import { crossingTestMap, networkMap, starterMap } from './map.js';
+import { crossingTestMap, engineeringMap, networkMap, starterMap } from './map.js';
 import type { Layout } from './arena.js';
 import { decodePose } from './poses.js';
 import { EVERY, type ServerMessage } from './protocol.js';
@@ -10,14 +10,14 @@ import { startServer } from './supervisor.js';
 
 const seconds = Number(process.env.BENCH_SECONDS ?? 18);
 const navDelay = Number(process.env.NAV_DELAY_MS ?? 0);
-const fixtures = { island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap };
+const fixtures = { island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap, engineering: engineeringMap };
 type Fixture = keyof typeof fixtures;
 const layout = process.env.BENCH_LAYOUT;
 const clients = process.env.BENCH_CLIENTS;
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
 assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
 assert.ok(!layout || Object.hasOwn(fixtures, layout),
-  'BENCH_LAYOUT must be open, passage, island, crossing or network');
+  'BENCH_LAYOUT must be open, passage, island, crossing, network or engineering');
 assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
 
 async function measure(fixture: Fixture, count: number) {

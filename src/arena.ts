@@ -1,7 +1,7 @@
 import { throughCrossings } from './crossings.js';
 import { compileIsland, islandGoal, type District } from './island.js';
 import type { IslandMap } from './map.js';
-import { clearSegment, routeAcross, turnMargin, type indexWalls, type Waypoint } from './navigation.js';
+import { clearSegment, routeAcross, type indexWalls, type Waypoint } from './navigation.js';
 export { clearSegment } from './navigation.js';
 import type { Point, Rect } from './world.js';
 
@@ -101,8 +101,17 @@ export function rejoin(arena: Arena, from: Point, target: Point, previous: Point
   // Use the same turning clearance as the district graph. Rejoining at
   // minimum clearance steers both directions into a single point beside
   // the pad, where neither walker can get past the other.
-  const r = arena.district ? turnMargin : arena.radius;
+  const r = arena.radius;
   let via = previous, shortest = Infinity;
+  if (arena.district) {
+    for (const p of arena.district.graph.nodes) {
+      if (!clearSegment(arena, from.x, from.z, p.x, p.z) ||
+          !clearSegment(arena, p.x, p.z, target.x, target.z)) continue;
+      const distance = Math.hypot(p.x - from.x, p.z - from.z) + Math.hypot(target.x - p.x, target.z - p.z);
+      if (distance < shortest) { shortest = distance; via = p; }
+    }
+    return via;
+  }
   for (const wall of arena.walls) {
     for (const x of [wall.minX - r, wall.maxX + r]) {
       for (const z of [wall.minZ - r, wall.maxZ + r]) {

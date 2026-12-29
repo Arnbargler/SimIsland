@@ -1,3 +1,4 @@
+import { planes } from './geometry.js';
 import type { Point, Rect } from './world.js';
 
 // A guide may narrow the distance from which a walker can round a turn.
@@ -7,6 +8,25 @@ export interface Waypoint extends Point { passRadius?: number }
 const tile = 16;
 export const turnMargin = 2.5;
 interface Geometry { bounds: Rect; radius: number; walls: Rect[]; index?: ReturnType<typeof indexWalls> }
+
+// Keep long look-ahead checks local even when a bend is made of many tiles.
+interface Branch extends Rect { left?: Branch; right?: Branch; leaves?: Rect[] }
+function tree(boxes: Rect[]): Branch {
+  const node: Branch = {
+    minX: Math.min(...boxes.map(b => b.minX)), maxX: Math.max(...boxes.map(b => b.maxX)),
+    minZ: Math.min(...boxes.map(b => b.minZ)), maxZ: Math.max(...boxes.map(b => b.maxZ)),
+  };
+  if (boxes.length <= 6) node.leaves = boxes;
+  else {
+    const splitX = node.maxX - node.minX >= node.maxZ - node.minZ;
+    const middle = (b: Rect) => splitX ? b.minX + b.maxX : b.minZ + b.maxZ;
+    boxes.sort((a, b) => middle(a) - middle(b));
+    const mid = boxes.length >> 1;
+    node.left = tree(boxes.slice(0, mid));
+    node.right = tree(boxes.slice(mid));
+  }
+  return node;
+}
 
 export function indexWalls(bounds: Rect, walls: Rect[], radius: number) {
   const stride = Math.ceil((bounds.maxX - bounds.minX) / tile);
@@ -22,19 +42,31 @@ export function indexWalls(bounds: Rect, walls: Rect[], radius: number) {
       for (let x = x0; x <= x1; x++) bins[x + z * stride].push(wall);
     }
   }
-  return { bins, stride };
+  return { bins, stride, root: tree(walls.slice()) };
 }
 
-// Sweep a disc conservatively against each expanded rectangle. The bounds
+// Sweep a disc conservatively against each expanded convex tile. The bounds
 // are convex so an in-bounds start and end imply a contained segment.
 export function clearSegment(arena: Geometry, x: number, z: number, tx: number, tz: number) {
   const { bounds: b, radius: r, walls } = arena;
   if (tx < b.minX + r || tx > b.maxX - r || tz < b.minZ + r || tz > b.maxZ - r) return false;
   // Most checks span a single movement step. Each cell includes the
-  // clearance of nearby solids. Long rays use the complete geometry.
-  const candidates = arena.index && Math.abs(tx - x) <= 3 && Math.abs(tz - z) <= 3
-    ? arena.index.bins[Math.floor((tx - b.minX) / tile) + arena.index.stride * Math.floor((tz - b.minZ) / tile)]
-    : walls;
+  // clearance of nearby solids. Long rays traverse a bounding box tree.
+  const index = arena.index;
+  if (!index) return clearTiles(walls, x, z, tx, tz, r);
+  if (Math.abs(tx - x) > 3 || Math.abs(tz - z) > 3) return clearBranch(index.root, x, z, tx, tz, r);
+  const bin = Math.floor((tx - b.minX) / tile) + index.stride * Math.floor((tz - b.minZ) / tile);
+  return clearTiles(index.bins[bin], x, z, tx, tz, r);
+}
+
+function clearBranch(node: Branch, x: number, z: number, tx: number, tz: number, r: number): boolean {
+  if (Math.max(x, tx) <= node.minX - r || Math.min(x, tx) >= node.maxX + r ||
+      Math.max(z, tz) <= node.minZ - r || Math.min(z, tz) >= node.maxZ + r) return true;
+  if (node.leaves) return clearTiles(node.leaves, x, z, tx, tz, r);
+  return clearBranch(node.left!, x, z, tx, tz, r) && clearBranch(node.right!, x, z, tx, tz, r);
+}
+
+function clearTiles(candidates: Rect[], x: number, z: number, tx: number, tz: number, r: number) {
   for (let k = 0; k < candidates.length; k++) {
     const box = candidates[k];
     const x0 = box.minX - r, x1 = box.maxX + r;
@@ -52,6 +84,16 @@ export function clearSegment(arena: Geometry, x: number, z: number, tx: number, 
       enter = Math.max(enter, Math.min(a, b));
       exit = Math.min(exit, Math.max(a, b));
     }
+    if (enter >= exit) continue;
+    if (!box.outline) return false;
+    for (const p of planes(box)) {
+      const delta = (tx - x) * p.x + (tz - z) * p.z;
+      const remaining = p.d + r - x * p.x - z * p.z;
+      if (delta > 0) exit = Math.min(exit, remaining / delta);
+      else if (delta < 0) enter = Math.max(enter, remaining / delta);
+      else if (remaining <= 0) exit = enter;
+      if (enter >= exit) break;
+    }
     if (enter < exit) return false;
   }
   return true;
@@ -61,19 +103,22 @@ function distance(a: Point, b: Point) {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
-// A visibility graph suits this small, static set of separated rectangular
+// A visibility graph suits this small, static set of street and building
 // footprints. Keep corners off the kerb to give moving shapes space to turn.
 // Precompute shortest paths once per map. Only the first and last connections
 // depend on a particular trip, including destinations off the street grid.
-export function visibilityGraph(area: Geometry) {
+export function visibilityGraph(area: Geometry, guides: Point[] = []) {
   const nodes: Point[] = [];
   for (const wall of area.walls) {
+    // Curved walls have their own sparse guides, independent of tile count.
+    if (wall.outline) continue;
     for (const x of [wall.minX - turnMargin, wall.maxX + turnMargin]) {
       for (const z of [wall.minZ - turnMargin, wall.maxZ + turnMargin]) {
         if (clearSegment(area, x, z, x, z)) nodes.push({ x, z });
       }
     }
   }
+  for (const p of guides) if (clearSegment(area, p.x, p.z, p.x, p.z)) nodes.push(p);
   const n = nodes.length;
   const cost = new Float64Array(n * n).fill(Infinity);
   const next = new Int32Array(n * n).fill(-1);

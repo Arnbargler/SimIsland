@@ -39,7 +39,7 @@ test('invalid files, overlaps, off-island geometry and orphan lots fail before i
     { ...map, roads: [{ ...street, z: 460 }] }, { ...map, roads: [{ ...street, x: 390 }] },
     ...[{ crossing: 105 }, { axis: 'y' }, { length: 12 }, { x: .5 }, { z: NaN }].map(change =>
       ({ ...map, roads: [{ ...street, ...change }] })),
-    ...[{ road: 2 }, { side: 0 }, { offset: 110 }, { depth: 0 }, { width: '20' }].map(change =>
+    ...[{ road: 2 }, { side: 0 }, { offset: 119 }, { depth: 0 }, { width: '20' }].map(change =>
       ({ ...map, lots: [{ ...lot, ...change }] }))]) {
     assert.throws(() => validateMap(bad));
   }

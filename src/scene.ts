@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './map.js';
+import { corners, expanded } from './geometry.js';
 import { compileNetwork } from './network.js';
 import type { Point, Rect } from './world.js';
 
@@ -10,18 +11,31 @@ export interface MapView {
   map?: IslandMap;
 }
 
+function appendFace(points: Point[], y: number, positions: number[], indices: number[]) {
+  const offset = positions.length / 3;
+  for (const p of points) positions.push(p.x, y, p.z);
+  // Kerb edges on access paths can be concave. Triangulate once at map load.
+  if (points.length > 4) {
+    const vertices = points.map(p => new THREE.Vector2(p.x, p.z));
+    for (const face of THREE.ShapeUtils.triangulateShape(vertices, [])) {
+      indices.push(offset + face[0], offset + face[1], offset + face[2]);
+    }
+  } else {
+    indices.push(offset, offset + 1, offset + 2);
+    if (points.length === 4) indices.push(offset, offset + 2, offset + 3);
+  }
+}
+
 // Batch the static map into one mesh plus a shared lot-label atlas. Metre-scale
 // markings stay crisp up close without a kilometre-wide high resolution texture.
 function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const tint = new THREE.Color();
   function fill(rect: Rect, color: number) {
-    const { minX: l, maxX: r, minZ: t, maxZ: b } = rect;
-    const i = positions.length / 3;
-    positions.push(l, .005, t, l, .005, b, r, .005, b, r, .005, t);
-    indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    const points = corners(rect);
+    appendFace(points, .005, positions, indices);
     tint.setHex(color);
-    for (let k = 0; k < 4; k++) colors.push(tint.r, tint.g, tint.b);
+    for (let k = 0; k < points.length; k++) colors.push(tint.r, tint.g, tint.b);
   }
   function inset(rect: Rect, amount: number): Rect {
     return { minX: rect.minX + amount, maxX: rect.maxX - amount,
@@ -34,6 +48,7 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   for (const surface of network.surfaces) fill(surface, 0x152531);
   for (const kerb of network.kerbs) fill(kerb, 0xb0bfc2);
   for (const dash of network.dashes) fill(dash, 0xedc177);
+  for (const line of network.stopLines) fill(line, 0xf8f4d9);
   for (const crossing of network.crossings) {
     for (const band of crossing.stripes) fill(band, 0xd7e5e5);
   }
@@ -50,22 +65,11 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   const labels: number[] = [], uv: number[] = [];
   map.lots.forEach((lot, i) => {
     const road = roads.get(lot.road)!;
-    const { footprint, pad, access } = lotGeometry(road, lot);
+    const { footprint, pad, walk, drive } = lotGeometry(road, lot);
     fill(footprint, 0x548984);
     fill(inset(footprint, .16), 0x214d4b);
-    const path = { ...footprint };
-    if (road.axis === 'x') {
-      path.minX = access.x - 1.5;
-      path.maxX = access.x + 1.5;
-      if (lot.side > 0) path.maxZ = pad.minZ;
-      else path.minZ = pad.maxZ;
-    } else {
-      path.minZ = access.z - 1.5;
-      path.maxZ = access.z + 1.5;
-      if (lot.side > 0) path.maxX = pad.minX;
-      else path.minX = pad.maxX;
-    }
-    fill(path, 0x70858d);
+    fill(walk, 0x70858d);
+    if (drive) fill(drive, 0x49616b);
     fill(pad, 0x7293a1);
     fill(inset(pad, .25), 0x456373);
     const col = i % cols, row = Math.floor(i / cols);
@@ -84,7 +88,7 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   // Paint coplanar markings in order. At kilometre scale, even a tiny depth
   // rounding difference can otherwise hide the whole crossing at some zooms.
   const plan = new THREE.Mesh(mesh, new THREE.MeshBasicMaterial({
-    vertexColors: true, depthWrite: false, depthTest: false,
+    side: THREE.DoubleSide, vertexColors: true, depthWrite: false, depthTest: false,
   }));
   plan.renderOrder = -1;
   scene.add(plan);
@@ -142,18 +146,21 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     ctx.lineTo(x, z + Math.sign(cz - z) * 4);
     ctx.stroke();
   }
-  const clearance = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: '#ff8a78', transparent: true, opacity: .55 }), walls.length);
-  scene.add(clearance);
-  walls.forEach((wall, i) => {
-    const x = (wall.minX + wall.maxX) / 2, z = (wall.minZ + wall.maxZ) / 2;
-    const w = wall.maxX - wall.minX, d = wall.maxZ - wall.minZ;
-    clearance.setMatrixAt(i, new THREE.Matrix4().makeScale(w + 2 * r, 1, d + 2 * r).setPosition(x, .025, z));
-    if (map) return;
+  const positions: number[] = [], indices: number[] = [];
+  for (const wall of walls) {
+    appendFace(expanded(wall, r), .025, positions, indices);
+    if (map) continue;
     // Give the thin divider in the passage test at least one texel.
     ctx.fillStyle = '#ced9df';
-    ctx.fillRect(wall.minX - .05, wall.minZ, w + .1, d);
-  });
+    ctx.fillRect(wall.minX - .05, wall.minZ, wall.maxX - wall.minX + .1, wall.maxZ - wall.minZ);
+  }
+  const overlay = new THREE.BufferGeometry();
+  overlay.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  overlay.setIndex(indices);
+  const clearance = new THREE.Mesh(overlay, new THREE.MeshBasicMaterial({
+    color: '#ff8a78', side: THREE.DoubleSide, transparent: true, opacity: .55, depthFunc: THREE.LessDepth,
+  }));
+  scene.add(clearance);
   const texture = new THREE.CanvasTexture(image);
   texture.colorSpace = THREE.SRGBColorSpace;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, depth),

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
-import { bounds, districtMargin, lotGeometry, roadGeometry, networkMap, validateMap } from './map.js';
+import { bounds, districtMargin, lotGeometry, roadGeometry, engineeringMap, validateMap } from './map.js';
 import { compileNetwork, type StreetPassages } from './network.js';
 import { clearSegment, indexWalls, visibilityGraph } from './navigation.js';
 import type { Point, Rect } from './world.js';
@@ -56,9 +56,9 @@ function sites(arena: Arena, regions: Rect[], asphalt: Rect[], sample: Sample) {
 }
 
 export function compileIsland(s: Scenario, sample: Sample): Arena {
-  const map = validateMap(s.map === undefined ? networkMap() : s.map);
+  const map = validateMap(s.map === undefined ? engineeringMap() : s.map);
   const roads = map.roads.map(roadGeometry);
-  const { barriers, passages, surfaces } = compileNetwork(map.roads);
+  const { barriers, passages, surfaces, guides } = compileNetwork(map.roads);
   const lots = map.lots.map(l => lotGeometry(map.roads.find(r => r.id === l.road)!, l));
   const walls = [...barriers, ...lots.map(l => l.pad)];
   const radius = .65;
@@ -71,7 +71,7 @@ export function compileIsland(s: Scenario, sample: Sample): Arena {
   };
   const pool = sites(arena, [...roads, ...lots].map(a => a.footprint), surfaces, sample);
   arena.starts = pool.slice(0, s.count);
-  arena.district = { graph: visibilityGraph(arena), sites: pool, passages };
+  arena.district = { graph: visibilityGraph(arena, guides), sites: pool, passages };
   return arena;
 }
 

@@ -1,15 +1,8 @@
 import type { Rect } from './world.js';
-import { crossingWidth, halfStreet, junctionsFor, overlaps, roadGeometry, streetPoint, strip, type Road } from './network.js';
+import { compileNetwork, crossingWidth, maxBend, roadGeometry, type Road } from './network.js';
+import { lotGeometry, validateLots, type Lot } from './lots.js';
+export { lotGeometry, type Lot } from './lots.js';
 export { crossingWidth, halfStreet, laneWidth, roadGeometry, sidewalkWidth, streetPoint, type Road } from './network.js';
-
-export interface Lot {
-  id: number;
-  road: number;
-  side: 1 | -1; // sign on the perpendicular world axis
-  offset: number;
-  width: number;
-  depth: number;
-}
 
 export interface IslandMap { version: 1; roads: Road[]; lots: Lot[] }
 
@@ -66,14 +59,36 @@ export function networkMap(): IslandMap {
   return { version: 1, roads, lots };
 }
 
-export function lotGeometry(road: Road, lot: Lot) {
-  const a = lot.offset - lot.width / 2, b = lot.offset + lot.width / 2;
-  const front = halfStreet * lot.side, back = (halfStreet + lot.depth) * lot.side;
-  return {
-    footprint: strip(road, a, b, front, back),
-    pad: strip(road, a + 4, b - 4, front + 5 * lot.side, back - 4 * lot.side),
-    access: streetPoint(road, lot.offset, front + 3 * lot.side),
-  };
+// Curved frontages, different building footprints and every junction type.
+export function engineeringMap(): IslandMap {
+  const roads: Road[] = [
+    { id: 1, axis: 'x', x: 0, z: -100, length: 460, crossing: 0 },
+    { id: 2, axis: 'x', x: 0, z: 100, length: 320, crossing: 0 },
+    { id: 3, axis: 'z', x: -160, z: 0, length: 200, crossing: 0, bend: -28 },
+    { id: 4, axis: 'z', x: 0, z: 0, length: 380, crossing: 0 },
+    { id: 5, axis: 'z', x: 160, z: 0, length: 200, crossing: 0, bend: 24 },
+  ];
+  const lots: Lot[] = [];
+  function add(road: number, side: Lot['side'], offset: number, width: number, depth: number,
+               setback = 0, driveway = false) {
+    lots.push({ id: lots.length + 1, road, side, offset, width, depth,
+      ...(setback ? { setback } : {}), ...(driveway ? { driveway } : {}) });
+  }
+  for (const sign of [-1, 1] as const) {
+    add(1, -1, sign * 46, 32, 24, 3, true);
+    add(1, -1, sign * 101, 68, 47, 0, true);
+    add(1, 1, sign * 55, 42.5, 34);
+    add(1, 1, sign * 110, 37, 40, 5, true);
+    add(2, -1, sign * 52, 37, 33, 0, true);
+    add(2, -1, sign * 104, 50, 26);
+    add(2, 1, sign * 48, 30, 22.5, 5);
+    add(2, 1, sign * 98, 56, 39, 4, true);
+    const arc = sign === -1 ? 3 : 5;
+    add(arc, sign, -43, 30, 23, 4, true);
+    add(arc, sign, 0, 33, 37);
+    add(arc, sign, 43, 28, 25, 5, true);
+  }
+  return { version: 1, roads, lots };
 }
 
 export function districtBounds(map: IslandMap): Rect {
@@ -106,6 +121,13 @@ function integer(value: unknown, label: string, min = -500, max = 500): number {
   return value === 0 ? 0 : value;
 }
 
+function metres(value: unknown, name: string, min: number, max: number) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value * 2) || value < min || value > max) {
+    throw new Error(`${name} must be ${min} to ${max} m in half-metre steps.`);
+  }
+  return value || 0;
+}
+
 // Rebuild known fields in stable ID order. File order, browser metadata and
 // transient editor selection cannot influence collision or route tie breaks.
 export function validateMap(input: unknown): IslandMap {
@@ -116,7 +138,6 @@ export function validateMap(input: unknown): IslandMap {
   }
   if (!Array.isArray(data.lots) || data.lots.length > 32) throw new Error('Expected a list of up to 32 lots.');
   const roads: Road[] = [], lots: Lot[] = [];
-  const streets: Rect[] = [], parcels: Rect[] = [];
   for (const item of data.roads) {
     const r = record(item);
     const id = integer(r.id, 'Street ID', 1, 2147483647);
@@ -127,16 +148,20 @@ export function validateMap(input: unknown): IslandMap {
     if (Math.abs(road.crossing) + crossingWidth / 2 + 10 > road.length / 2) {
       throw new Error('Leave 10 m between the crossing edge and each street end.');
     }
+    if (r.lanes !== undefined && r.lanes !== 2) throw new Error('Only two-lane streets are enabled for testing.');
+    if (r.bend !== undefined && r.bend !== 0) {
+      const limit = maxBend(road.length);
+      road.bend = integer(r.bend, 'Street bend', -limit, limit);
+    }
     const { footprint } = roadGeometry(road);
     // Leave room to walk around every end even on a boundary street.
     if (!inside(footprint, 4)) throw new Error('Keep streets and sidewalks 4 m inside the island edge.');
     roads.push(road);
-    streets.push(footprint);
   }
   roads.sort((a, b) => a.id - b.id);
-  for (const junction of junctionsFor(roads)) {
+  const network = compileNetwork(roads);
+  for (const junction of network.junctions) {
     if (!inside(junction.footprint, 4)) throw new Error('Keep junctions 4 m inside the island edge.');
-    streets.push(junction.footprint);
   }
   for (const item of data.lots) {
     const l = record(item);
@@ -145,15 +170,15 @@ export function validateMap(input: unknown): IslandMap {
     const road = roads.find(r => r.id === l.road);
     if (!road) throw new Error(`Lot ${id} needs a street.`);
     if (l.side !== -1 && l.side !== 1) throw new Error('Choose a side of the street.');
-    const lot: Lot = { id, road: road.id, side: l.side, offset: integer(l.offset, 'Lot offset'),
-      width: integer(l.width, 'Lot width', 18, 60), depth: integer(l.depth, 'Lot depth', 18, 60) };
-    if (Math.abs(lot.offset) + lot.width / 2 > road.length / 2) throw new Error('Keep the entire lot frontage on its street.');
-    const { footprint } = lotGeometry(road, lot);
-    if (!inside(footprint)) throw new Error('Keep lots inside the island.');
-    if (streets.some(box => overlaps(footprint, box))) throw new Error('Lot overlaps a street or sidewalk.');
-    if (parcels.some(box => overlaps(footprint, box))) throw new Error('Lot overlaps another lot.');
+    const lot: Lot = { id, road: road.id, side: l.side, offset: metres(l.offset, 'Lot offset', -500, 500),
+      width: metres(l.width, 'Lot width', 6, 500), depth: metres(l.depth, 'Lot depth', 6, 500) };
+    if (Math.abs(lot.offset) > road.length / 2) throw new Error('Keep the lot entrance on its street.');
+    if (l.setback !== undefined && l.setback !== 0) lot.setback = metres(l.setback, 'Lot setback', 0, 100);
+    if (l.driveway !== undefined && typeof l.driveway !== 'boolean') throw new Error('Driveway must be true or false.');
+    if (l.driveway) lot.driveway = true;
     lots.push(lot);
-    parcels.push(footprint);
   }
-  return { version: 1, roads, lots: lots.sort((a, b) => a.id - b.id) };
+  lots.sort((a, b) => a.id - b.id);
+  validateLots(roads, lots, bounds, network);
+  return { version: 1, roads, lots };
 }

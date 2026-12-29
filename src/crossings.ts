@@ -9,24 +9,36 @@ interface Traversal { t: number; entry: Point; exit: Point }
 // starts or ends on the stripes keeps its original approach to that point.
 function traversal({ road, offsets, openStart, openEnd }: StreetPassages, a: Point, b: Point, offset: number): Traversal | undefined {
   const along = road.axis, across = along === 'x' ? 'z' : 'x';
+  const half = crossingWidth / 2;
+  // A crossing on a bend has its own tangent and normal. A straight
+  // street only needs one projection, regardless of its crossing count.
+  if (road.bend) for (const center of offsets) {
+    const origin = streetPoint(road, center, 0), side = streetPoint(road, center, 1);
+    const nx = side.x - origin.x, nz = side.z - origin.z;
+    const distance = (p: Point) => (p.x - origin.x) * nx + (p.z - origin.z) * nz;
+    const start = distance(a), end = distance(b);
+    if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) continue;
+    const t = start / (start - end);
+    const dx = a.x + t * (b.x - a.x) - origin.x, dz = a.z + t * (b.z - a.z) - origin.z;
+    if (Math.abs(dx * nz - dz * nx) <= half) return guides(center, t, start, end);
+  }
   const start = a[across] - road[across], end = b[across] - road[across];
   if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) return;
   const t = start / (start - end);
   const hit = a[along] + t * (b[along] - a[along]) - road[along];
-  const half = crossingWidth / 2;
-  let center = offsets.find(at => Math.abs(hit - at) <= half);
-  if (center === undefined) {
-    // Routes around the end of a road also share a pair of graph corners.
-    // Give them the same passing space on open ground, if it fits.
-    const beyond = Math.abs(hit) - road.length / 2;
-    if (beyond < 0 || beyond > half || !(hit < 0 ? openStart : openEnd)) return;
-    center = Math.sign(hit) * (road.length / 2 + half);
+  const center = !road.bend ? offsets.find(at => Math.abs(hit - at) <= half) : undefined;
+  if (center !== undefined) return guides(center, t, start, end);
+  const beyond = Math.abs(hit) - road.length / 2;
+  if (beyond < 0 || beyond > half || !(hit < 0 ? openStart : openEnd)) return;
+  return guides(Math.sign(hit) * (road.length / 2 + half), t, start, end);
+
+  function guides(center: number, t: number, start: number, end: number) {
+    const right = Math.sign(end) * (along === 'x' ? -1 : 1);
+    const line = center + right * offset;
+    const reach = laneWidth + sidewalkWidth * 2 / 3;
+    return { t, entry: streetPoint(road, line, Math.sign(start) * Math.min(reach, Math.abs(start))),
+      exit: streetPoint(road, line, Math.sign(end) * Math.min(reach, Math.abs(end))) };
   }
-  const right = Math.sign(end) * (along === 'x' ? -1 : 1);
-  const line = center + right * offset;
-  const reach = laneWidth + sidewalkWidth * 2 / 3;
-  return { t, entry: streetPoint(road, line, Math.sign(start) * Math.min(reach, Math.abs(start))),
-    exit: streetPoint(road, line, Math.sign(end) * Math.min(reach, Math.abs(end))) };
 }
 
 // Refine the graph's choice of crossing into two sidewalk guides. A fixed

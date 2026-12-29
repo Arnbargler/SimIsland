@@ -1,5 +1,6 @@
 export interface Point { x: number; z: number }
-export interface Rect { minX: number; minZ: number; maxX: number; maxZ: number }
+// Plain boxes use the fast path. For a convex tile these limits are its broad-phase bounds.
+export interface Rect { minX: number; minZ: number; maxX: number; maxZ: number; outline?: Point[] }
 export interface Scenario { version: 1; name: string; seed: number }
 export interface World {
   revision: string;

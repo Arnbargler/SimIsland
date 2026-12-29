@@ -139,7 +139,7 @@ test('island edits preserve a rejected run and publish a replayable replacement 
     await app.close();
   });
 
-  for (const file of ['map.js', 'network.js', 'editor.js', 'editor.css']) {
+  for (const file of ['map.js', 'network.js', 'geometry.js', 'lots.js', 'turns.js', 'turnPanel.js', 'editor.js', 'editor.css']) {
     const asset = await fetch(`http://127.0.0.1:${app.port}/${file}`, { signal: t.signal });
     assert.equal(asset.status, 200, file);
     assert.match(asset.headers.get('content-type') ?? '', file.endsWith('.css') ? /css/ : /javascript/);
@@ -204,7 +204,8 @@ test('island edits preserve a rejected run and publish a replayable replacement 
 test('live network rejects a clipped junction, then applies a new arm and replays a crossing', {
   timeout: 20_000,
 }, async t => {
-  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0 });
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0,
+    scenario: { version: 2, layout: 'island', seed: 42, count: 1000, map: networkMap() } });
   const driver = connect(app.port, t.signal);
   const observer = connect(app.port, t.signal);
   t.after(async () => { driver.close(); observer.close(); await app.close(); });
