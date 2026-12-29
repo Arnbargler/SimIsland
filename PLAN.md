@@ -75,7 +75,7 @@ Repeat the chair case when adding distance-based simulation. Have two players ap
 
 ## First implementation brief
 
-**Proposed next phase — stage 0 only.** Demonstrate the whole path with one moving shape. Keep the first review small enough to see where a failure originates.
+**Stage 0 is implemented and awaiting review.** See the [test results](STAGE-0.md) and [Thinker checklist](README.md#thinker-checklist). The acceptance criteria below cover one moving shape.
 
 1. Document clean installation, start, test and headless replay commands. Serve the browser locally. Report the running build, runtime, scenario, seed and tick.
 2. Start the four workers described in [runtime and ownership](ARCHITECTURE.md#runtime-and-ownership). Generate a bounded world with one obstacle. Send a destination from the browser, plan around the obstacle, advance in fixed steps and show the movement.

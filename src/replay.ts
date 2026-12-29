@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { identify } from './build.js';
+import { Run } from './kernel.js';
+import { HZ, type Recording } from './protocol.js';
+import { generate, isValidGoal, planRoute } from './world.js';
+
+export function verify(recording: Recording) {
+  const { scenario, commands, checks, stopTick } = recording;
+  if (recording.version !== 1 || recording.hz !== HZ ||
+      typeof recording.build !== 'string' || typeof recording.runtime !== 'string' ||
+      !Array.isArray(commands) || !Array.isArray(checks) ||
+      !Number.isSafeInteger(stopTick) || stopTick < 0 ||
+      checks.length < Math.floor(stopTick / HZ) + 1) {
+    throw new Error('Invalid or incomplete Stage 0 recording');
+  }
+  const world = generate(scenario);
+  if (recording.revision !== world.revision) throw new Error('World revision mismatch');
+  const run = new Run(world);
+  let index = 0;
+  function compare() {
+    const expected = checks[index++];
+    const actual = run.checks.at(-1)!;
+    if (!expected || expected.tick !== actual.tick || expected.digest !== actual.digest) {
+      throw new Error(`Replay diverged at checkpoint tick ${actual.tick} for entity 1`);
+    }
+  }
+  compare();
+  while (run.tick < stopTick) {
+    const command = commands[run.commands.length];
+    if (command && command.tick === run.tick + 1) {
+      if (!command.point || !isValidGoal(world, command.point)) {
+        throw new Error(`Invalid destination at tick ${command.tick}`);
+      }
+      const route = planRoute(world, run.position, command.point);
+      if (!route) throw new Error(`Unreachable destination at tick ${command.tick}`);
+      run.step({ command, route });
+    } else {
+      run.step();
+    }
+    if (run.checks.length > index) compare();
+  }
+  if (run.checks.at(-1)!.tick !== stopTick) {
+    run.checks.push(run.checkpoint());
+    compare();
+  }
+  if (run.commands.length !== commands.length || index !== checks.length) {
+    throw new Error('Unexpected commands or checkpoints after playback');
+  }
+  return { tick: run.tick, commands: commands.length, checkpoints: index,
+    digest: run.checks.at(-1)!.digest, position: run.position };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const path = process.argv[2];
+    if (!path) throw new Error('Usage: npm run replay -- <recording.json>');
+    const recording: Recording = JSON.parse(readFileSync(path, 'utf8'));
+    const info = identify();
+    if (recording.build !== info.build || recording.runtime !== info.runtime) {
+      console.warn('Build or runtime differs. For a supported comparison use', recording.build, recording.runtime);
+    }
+    const result = verify(recording);
+    console.log(`MATCH  tick ${result.tick}  commands ${result.commands}  checkpoints ${result.checkpoints}\n${result.digest}`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
+}

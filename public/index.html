@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SimIsland · Crossing</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
+  <script type="module" src="/client.js"></script>
+</head>
+<body>
+  <header>
+    <svg class="logo" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
+      <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
+    </svg>
+    <strong>SimIsland</strong><span class="stage">Stage 0</span>
+    <span id="connection">Connecting</span>
+    <button id="export" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export replay</button>
+  </header>
+  <main>
+    <section id="viewport" aria-label="Live simulation">
+      <div class="heading">
+        <h1 id="title">Crossing</h1>
+        <div id="scenario">Loading scenario…</div>
+      </div>
+      <div class="tick">Tick <span id="tick">0</span></div>
+      <div id="board"></div>
+      <div id="hint" role="status">Connecting to simulation…</div>
+    </section>
+    <aside>
+      <section class="journey">
+        <div class="section-title"><h2>Journey</h2><span id="status">Waiting</span></div>
+        <div class="row"><span class="entity">Shape 01</span><output id="position">—</output></div>
+        <div class="row"><span class="target">Destination</span><output id="goal">—</output></div>
+        <div class="progress"><div id="progress"></div></div>
+        <div class="distances"><span id="distance">—</span><span id="speed">—</span></div>
+        <button id="cross" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6 3.5v17l14-8.5z"/></svg><span id="action">Run crossing</span></button>
+      </section>
+      <section class="performance">
+        <div class="section-title"><h2>Performance</h2></div>
+        <div class="metrics">
+          <div>Simulation<div><b id="hz">—</b> Hz</div></div>
+          <div>Display<div><b id="fps">—</b> FPS</div></div>
+          <div>Published<div><b id="published">—</b> Hz</div></div>
+          <div>Received<div><b id="received">—</b> Hz</div></div>
+        </div>
+        <div class="row"><span>Step mean</span><output id="mean">—</output></div>
+        <div class="row"><span>Step p99</span><output id="p99">—</output></div>
+        <div class="row"><span>Last route wait</span><output id="wait">—</output></div>
+        <div class="row"><span>Late ticks</span><output id="late">—</output></div>
+      </section>
+    </aside>
+  </main>
+  <footer>
+    <span class="worker" id="generation">Generation</span>
+    <span class="worker" id="navigation">Navigation</span>
+    <span class="worker" id="simulation">Simulation</span>
+    <span class="worker" id="network">Network</span>
+    <span id="build"></span>
+  </footer>
+</body>
+</html>
