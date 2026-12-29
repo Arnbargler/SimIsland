@@ -2,6 +2,14 @@
 
 These are the 55 choices behind the [architecture](ARCHITECTURE.md) and [build sequence](PLAN.md#build-sequence-and-acceptance-checks). The numbers and letters match the design interview. A plus combines choices. An arrow separates the initial choice from a later one. Some choices describe the finished world and will take several stages to reach.
 
+## Roadmap revision · 29 December 2026
+
+**Keep the simulation in 2D until both pedestrian and vehicle traffic pass review.** This changes the order of development while preserving the interview choices below. The [revised plan](PLAN.md#build-sequence-and-acceptance-checks) supersedes the earlier proposal to tackle buildings immediately after the two-street test.
+
+- [Stage 2.1](STAGE-2.1.md) connects streets, sidewalks and crossings. Stages 2.2–2.6 cover vehicles, mixed traffic, right of way, parking and buses. Test real footprints, turns and braking in metres. Let genuine jams persist for inspection and replay. No watchdogs.
+- Introduce interiors and doors in 2D at Stage 2.7. Keep signed elevation and explicit floor connections in the design for decisions 7, 8 and 34.
+- Review the mixed traffic stress test in Stage 2.8 before introducing 3D rendering at Stage 3.0. Keep the 2D engineering view permanently. Both renderers will share one simulation and replay system. The ground-level views and visual goals in decisions 6 and 41–46 remain longer-term work.
+
 ## Island, players and time
 
 | # | Choice | Decision |

@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.0](STAGE-2.0.md) for the district and editor and [Stage 2.0.1](STAGE-2.0.1.md) for crossing routes and movement tests. The designs below also cover later stages.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -35,6 +35,12 @@ A small Node.js supervisor starts and stops four dedicated worker threads and re
 
 Use bounded message queues and versioned data. Share immutable map data or send it once per revision. Batch work by tick where useful. Measure queue depth, round-trip time, bytes copied, worker time and delays at synchronization points. A slow browser can discard superseded poses and resynchronize from a snapshot. Keep reliable commands and their acknowledgements distinct from replaceable poses.
 
+### One simulation, two views
+
+Through Stage 2.8 the browser shows the island in 2D. Three.js already draws the orthographic district. Keep the editor, movement checks and debugging overlays in plan view while pedestrian and vehicle traffic are under development. All distances, widths, radii and clearance tests use world metres. Changing zoom, window size or display quality cannot change a physical result.
+
+Once mixed traffic passes review, Stage 3.0 adds a 3D renderer using the same map revision, entity IDs, poses and clock. Keep 2D permanently as the engineering view. Switching views must preserve the live connection, selection, run and recording. A camera change alone cannot issue movement commands or reset a traveller's progress. Verify the same replay with either view and headlessly.
+
 ## Time, ordering and replay
 
 Start at **60 fixed physical steps per simulated physical second**. At normal physical speed the budget is 16.67 ms per step. Publish a full snapshot every second step as the initial 30 Hz baseline. The browser interpolates between snapshots. Measure before adding deltas or changing publication frequency.
@@ -58,11 +64,21 @@ Fresh starts and reproducible replays work together. Later automatic saves will 
 
 ## World data and live changes
 
-Stage 2.0 uses a two-dimensional placement file in metres. The [shared map definitions](src/map.ts) generate footprints, sidewalks, crossings, building pads and access points. The server compiles collision rectangles, a spatial index and routes. The browser renders from those placements and shows server collision data. Drafts stay local to the browser. Applying a validated draft resets the run for everyone and discards the previous routes. Save a replay before applying.
+Stage 2.1 derives a [street network](src/network.ts) from the [map placements](src/map.ts). Perpendicular streets can meet at corners, T-junctions and four-way intersections. The same geometry defines continuous sidewalks, asphalt and marked crossings in the editor, the live view and the simulation. The server compiles collision rectangles, a spatial index and pedestrian routes. The unmarked road surface blocks walkers, including at the centre of an intersection. Automatic crossings belong to the junction approaches. Building pads remain solid.
 
-The following requirements cover multi-level buildings and later edits to an occupied world.
+Drafts stay local to the browser. Applying a validated draft resets the run for everyone and discards the previous routes. Save a replay before applying. A rejected draft leaves the current world intact. Rebuild the network from the recorded placements during replay.
 
-Use metres, stable IDs and a signed vertical coordinate with an explicit unit and range in the wire format. Round-trip a basement, a rooftop and a tall tower in tests. Preserve local positions and floor connections when rotating a building. Partition spatial queries into cells so a larger island need not scan every lot.
+### Traffic in plan view
+
+Stage 2.1 runs walkers only. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
+
+- **Vehicle movement.** Give each vehicle a position, heading, footprint, speed, braking limits and turning radius. Test the whole footprint through a turn, including a bus's rear wheels and overhang. A route through a junction still needs physical clearance.
+- **Shared space.** Walkers, cars and buses use the same locations and times for crossings, turns, driveways and stops. Distinguish who has priority from who currently occupies the space. Account for the driver or passenger through parking, boarding and alighting.
+- **Diagnostics.** Record the intended movement, blocker and progress. Inspect both directions, late arrivals and the full chain of waits. A legitimate queue may persist. No watchdog can move a traveller, release an occupied space or count a blocked trip as complete.
+
+### Levels and later edits
+
+The current street map uses X and Z in metres on a single level. When adding floors, use stable level IDs and a signed vertical coordinate with an explicit unit and range in the wire format. Associate walkable surfaces and occupancy with their level. Overlapping floor plans must allow separate occupants above and below one another. Connect levels through explicit routes such as stairs. Show one floor at a time in 2D. Round-trip a basement, a rooftop and a tall tower in tests. Preserve local positions and floor connections when rotating a building. Partition spatial queries into cells so a larger island need not scan every lot.
 
 A versioned scenario identifies the generator and seed or authored map, catalogue versions, population, fleet, time settings and controlled events. Server, editor, scenario creator, benchmarks and replays use this format. The compiler derives walkable surfaces, openings, crossings, collision shapes, vehicle clearances, approach and use positions, and render descriptions from the same roads, lots, spaces, access rules and modular placements. Replacing a mesh cannot move a door.
 
@@ -100,6 +116,8 @@ Track the number of Sims and cost per level. If the server falls behind, expose 
 
 ## Developer mode
 
-Build tools alongside the systems they inspect. **B** shows the build, scenario, seed, tick, live timing graphs and outcomes. **G** exposes scenarios, controls for both clocks, pause and step. **N** explains a resident's decision history, alternatives, actions, blockers and failures. **V** follows vehicle wait dependencies. Add navigation and collision overlays, object inspection, replay capture and playback, a controlled scenario creator and explicit test edits for destinations, needs and personality. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
+Build tools alongside the systems they inspect. In Stage 2.1, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
+
+Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 
 [Development plan and acceptance tests](PLAN.md) · [All design decisions](DECISIONS.md)

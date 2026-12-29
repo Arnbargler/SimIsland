@@ -1,10 +1,12 @@
 # SimIsland development plan
 
-**Functional before pretty.** Prove movement and replay with simple shapes. Then build one neighbourhood that works for an entire day and see if the same rules can run a city for a week. A fast city where nobody eats fails.
+**Functional before pretty.** Keep the island in 2D until pedestrians and vehicles work together under load. Build roads, traffic, parking, buses and indoor access in that order. Keep the 2D view permanently for engineering and debugging when 3D arrives.
 
-[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](STAGE-2.0.1.md)
+[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](STAGE-2.1.md)
 
-**Stage 2.0.1 is awaiting LAN review.** The Stage 2.0 replay showed how a district could reach 1,000 first arrivals and then grind to a halt. Repeat the [Thinker checklist](README.md#thinker-checklist) on the two-street preset and review late arrivals, waits and delivery before moving indoors.
+**Stage 2.1 is ready for LAN review.** Follow the [Thinker checklist](README.md#thinker-checklist) to test connected streets, intersections, sidewalks and crossings with 1,000 walkers. Vehicle movement starts in Stage 2.2.
+
+**Stage 2.0.1 passed the LAN test.** The 23-lot run completed 141,093 trips through tick 132,974. Every one of the 1,000 walkers completed a trip in the final five minutes. Colossus recorded zero late ticks and Thinker received all 66,488 expected updates. All 2,228 replay checkpoints matched, including ten redirects. Keep the [crossing regression](STAGE-2.0.1.md) alongside new network tests.
 
 ## What starts fresh
 
@@ -20,11 +22,11 @@ The cost of starting fresh is rebuilding roads, buildings, lighting and inspecto
 - Colossus pulls `main`, builds the project and runs the server. Thinker opens the browser client served by Colossus. Hand off runnable milestones on `main` and tag accepted builds for rollback.
 - Keep the plan current. Each handoff names the tested commit, commands, checks, measured results, remaining issues and next proposal. Resolve experimental switches by keeping a useful setting or removing the experiment.
 - Use one versioned scenario format for live runs, developer controls, tests, benchmarks and replays. Compile generated and manually placed worlds the same way.
-- Use plain, distinguishable geometry through stage 5. Permit a small visual experiment when it answers a specific engineering question. Save catalogue production and visual polish for stage 6.
+- Use plain, distinguishable geometry. Reserve catalogue production and visual polish for after the city test.
 
 ## Build sequence and acceptance checks
 
-Each row describes a proposed phase with a review point. Later rows set direction. Break large stages into separately agreed builds as the evidence comes in.
+The 2D traffic sequence below supersedes the earlier proposal to build interiors immediately after Stage 2.0.1. Review the evidence at each step. A test can expose a genuine jam. Keep the replay and explain the cause without using a watchdog to clear it.
 
 | Stage | Deliverable | Evidence for review |
 |---|---|---|
@@ -34,17 +36,29 @@ Each row describes a proposed phase with a review point. Later rows set directio
 | 1.2 · Crossing traffic | Yield to nearby crossing streams. Allow safe deviations and repair obstructed legs while keeping the destination. | Recreate the three redirects. Verify the selected shape reaches its exact goal, trips continue late in the run, every step is safe and the new recording matches. Keep the sealed queue test. |
 | 2.0 · District and map editor | One square kilometre, two blocks, a two-lane residential street, sidewalks, a movable crossing and numbered lots. Save, reload and apply a draft to a new 1,000-shape run. | Check matching starter and loaded worlds. Move a crossing and rotate a street with its lots. Validate real route clearance, atomic replacement, stale controls, arrivals and standalone replay. |
 | 2.0.1 · Crossing traffic | Let walkers slide along clear kerbs and spread out when passing in opposite directions. Recreate the 23-lot layout in the editor and tests. | Complete 89,891 ticks. Check every walker still arrives in the final five minutes, both directions keep flowing, all steps have clearance and replay matches. |
-| 2 · Remaining world work | Place whole buildings with entrances, floors, stairs, a basement and a roof. Define car and bus turning clearances. | Save, reload and rotate a lot. Compare matching generated and edited layouts. Reject blocked entrances without damaging the valid map. A map revision invalidates an obsolete route. Verify signed heights end to end. |
-| 3 · A day in 24 lives | The [first neighbourhood](#first-playable-neighbourhood), daily routines, local knowledge, real food and object contents, N, controlled scenarios and incident replay. | Follow wake-up through bedtime. Reproduce the first three incidents below. Trace a home meal from ingredients to washed dishes. Account for missed meals, sleep, shifts and unfinished journeys. |
-| 4 · Reuse and transport | A second mixed-use layout, elevator, a few purpose-driven cars with parking, one bus route, actual passengers and V. | Add a rotated café with flats using catalogue data and reusable parts. Check tall-floor trips, parking, boarding, departures, right of way and the bus incident. Distinguish impact events from clipping. |
-| 5 · City and week | Scale named residents through 100, 500 and 1,000 with representative traffic. Establish full-detail costs, then add gradual simulation levels. Run seven civil days and probe 2,000 on the way to 5,000. | Compare daily outcomes by person, worst waits, failed plans, outstanding queues, memory, delivery and rendering. Explain outliers with replay. Test overlapping and widely separated players. Report the largest population meeting the targets. |
-| 6 · Art and expansion | Add original modular assets, animation, lighting and quality settings. Expand society and transport in small, reviewed steps. | Test new geometry against the same access and movement cases. Replay representative scenarios at different quality settings. Report Thinker and integrated GPU performance separately. |
+| 2.1 · Road networks | Connect perpendicular streets at corners, T-junctions and four-way intersections. Join sidewalks and mark crossings on the approaches. | Draw, save, reload and apply a network. Check routes and clearance on both axes, through successive crossings and around corners. Reject illegal edits. Measure sustained foot traffic and verify replay. |
+| 2.2 · Vehicle movement | Give vehicles physical footprints, destinations, steering, acceleration, turning radii and braking. | Drive a turn in both directions. Measure the swept footprint, clearance and stopping distance at several speeds. Repeat the recorded trip. |
+| 2.3 · Mixed traffic | Put pedestrians and vehicles on the same map and clock. | Test an occupied crossing, an approaching car and a turning vehicle. Trace braking, clearance, waits and resumed travel for both modes. Distinguish impacts from clipping. |
+| 2.4 · Intersections and right of way | Resolve conflicts between through traffic, turns and pedestrians. Show who is waiting for whom in the vehicle inspector (V). | Replay different arrival orders and simultaneous approaches. Check priority, committed movements and blocked exits. Preserve a genuine gridlock for inspection. |
+| 2.5 · Parking and driveways | Connect street travel, driveway manoeuvres, parking and walking. Model vehicle entry and exit. | Follow a driver to an occupied space, through an alternative manoeuvre and out on foot. Verify the vehicle stays where it was parked. Check reversing across a busy sidewalk. |
+| 2.6 · Bus routes and stops | Operate a route with physical buses, stops and actual passengers. | Check turn clearance, capacity, boarding, travel, alighting and onward walking. Account for every passenger and reproduce the bus incident below. |
+| 2.7 · 2D interiors | Add a plain building with a real door. Test sidewalk access and two-way indoor traffic in plan view. Extend to floors, stairs, a basement and a roof. | Rotate, save and reload a lot. Compare generated and edited layouts. Reject blocked entrances without damaging the valid map. Verify signed heights and floor connections end to end. |
+| 2.8 · Mixed traffic stress test | Scale up walking, driving, parking and bus trips together in 2D. | Repeat long runs across seeds and layouts, including a busy network and a deliberate overload. Compare late arrivals by mode, waits, collisions, replay, server timing and client delivery. Review both pedestrian and vehicle behaviour before starting 3D. |
+| 3.0 · Introduce 3D rendering | Add a second view of the same running simulation. Keep the 2D engineering view available. | Switch views mid-trip without restarting. Check identical positions, routes, occupancy, clocks and replay outcomes. Measure rendering cost separately. |
+
+### After Stage 3.0
+
+The longer-term goals remain. Agree on stage numbers and scope as the traffic and rendering tests establish what works.
+
+- **A day in 24 lives.** Run the [first neighbourhood](#first-playable-neighbourhood) with routines, local knowledge, real food and object contents. Follow wake-up through bedtime with the resident inspector (N) and controlled scenarios. Replay the four incidents below. Trace a home meal from ingredients to washed dishes. Account for missed meals, sleep, shifts and unfinished journeys.
+- **Reuse.** Add a second mixed-use layout with a rotated café, flats and an elevator using catalogue data and reusable parts. Connect daily plans to the existing cars, parking and buses. Check tall-floor trips, transfers and access.
+- **City and week.** Scale named residents through 100, 500 and 1,000 with representative traffic. Establish full-detail costs, then add gradual simulation levels. Run seven civil days and probe 2,000 on the way to 5,000. Compare daily outcomes by person, worst waits, failed plans, outstanding queues, memory, delivery and rendering. Explain outliers with replay. Test overlapping and widely separated players. Report the largest population meeting the targets.
 
 ### Later work in smaller steps
 
 After the city test, pick one topic per review. These are proposed dependencies for the longer-term choices in [the decision record](DECISIONS.md).
 
-- **Presentation.** Start with one contemporary street at ground level and from altitude. Test interiors, light, shadows and reflections across presets before producing a catalogue. Add character variation and skeletal interactions against existing use positions.
+- **Presentation.** Start with one contemporary street at ground level and from altitude. Test interiors, light, shadows and reflections across presets before producing a catalogue. Add character variation and skeletal interactions against existing use positions. Replay the same access and movement cases at different quality settings. Report Thinker and integrated GPU performance separately.
 - **Continuity and construction.** Prove a save and restart can continue the same day. Then develop physical player ownership, live renovations, safe demolition, road changes and autonomous building. Reuse the compiler for procedural plans, a separate building designer and more varied terrain.
 - **Society.** Build from observations to memory, skill, relationships and gossip. Add households, life cycles, the economy and institutions as their resources and consequences become testable. Start AI leadership with one Boss before competing organizations.
 - **Transport.** Expand from walking, cars and buses to transfers, more intersection controls, driver behaviour and crash response. Add the remaining modes from decision 31 individually. Verify that a trip accounts for its passenger, vehicle, elapsed time and cost at each transfer.
@@ -62,7 +76,7 @@ One clock test uses **24× civil time**. At 1.5 m/s a 300 m walk takes 200 physi
 | Two hungry neighbours, one chair | Both may travel. Only a customer already inside can claim a reachable seat. One eats. The other leaves hungry, remembers the rejection and tries the café or home. | Trace entry, claim, consumption, release, departure and hunger. Reverse the arrivals. Delay a route response while holding its logical commit tick fixed. Worker timing must not change the winner. |
 | The bakery closes | Customers can leave. Staff can finish and exit. Residents reach the flats without entering the kitchen or crossing a locked shop. | Check entry and exit by role before and after closing. |
 | A nearby workplace lies across a long block | Walking distance and the available crossing affect departure. A delay remains visible. | Compare expected and actual duration, arrival, work time and the reason for any missed shift. Show how two residents can learn different things about the same place. |
-| A bus and pedestrians block one another | Occupancy and right of way govern the outcome. A genuine jam may persist. | In stage 4, trace the wait chain in V, intentions in N and replay with inspectors open and closed. |
+| A bus and pedestrians block one another | Occupancy and right of way govern the outcome. A genuine jam may persist. | Trace the wait chain in V from Stage 2.6. Repeat with resident intentions in N when available. Compare replay with inspectors open and closed. |
 
 Run a separate full-restaurant case with no reachable alternative. The resident must remain hungry and explain why. **No watchdogs.** A resident can decide to leave. A timeout alone must never grant food, clear a valid claim or move someone.
 
@@ -73,9 +87,9 @@ Repeat the chair case when adding distance-based simulation. Have two players ap
 | Measure | What to record |
 |---|---|
 | Colossus simulation | At normal physical speed, target 60 Hz with 16.67 ms per step. Report achieved rate, mean, p95 and p99 step times, late ticks, cumulative delay, worker waits, queue sizes and memory growth. |
-| LAN and Thinker | Start at 30 updates/s. Measure received updates, gaps, bytes per client and frame times. Target sustained 60 FPS at 1920 × 1080 with reasonable quality. Repeat a busy street view and a high-altitude view with the same workload. |
+| LAN and Thinker | Start at 30 updates/s. Measure received updates, gaps, bytes per client and frame times. Target sustained 60 FPS at 1920 × 1080 with reasonable quality. Compare a busy crossing with the whole island. Include 3D views from Stage 3.0. |
 | Minimum client | Test an older Intel integrated GPU such as the i5-9500T at reduced quality. Record resolution, settings, frame times and usability separately. No minimum frame rate has been established on that machine. |
-| Behaviour | Count arrivals, completed work, meals, sleep, cancellations, retries and unmet needs. Show worst cases alongside averages. Compare an adequately supplied neighbourhood with deliberately overloaded cases. |
+| Behaviour | Count distinct arrivals in the final minutes, trips per traveller, crossings by direction, queue lengths and longest waits. Later add work, meals, sleep, cancellations, retries and unmet needs. Show worst cases alongside averages. Compare an adequately supplied neighbourhood with deliberately overloaded cases. |
 | Reproduction | Record build, runtime, map, initial settings, seed and ordered inputs. Compare state digests at fixed ticks. Identify the first divergence. After an intentional rules change, compare incident outcomes. |
 | Scale | At 24× civil time one week covers seven hours of physical simulation. Run headless without real-time pacing while retaining every physical step. Benchmark live delivery separately. Report distant simplifications and compare their outcomes to full detail. |
 
