@@ -1,6 +1,7 @@
+import { throughCrossings } from './crossings.js';
 import { compileIsland, islandGoal, type District } from './island.js';
 import type { IslandMap } from './map.js';
-import { clearSegment, routeAcross, turnMargin, type indexWalls } from './navigation.js';
+import { clearSegment, routeAcross, turnMargin, type indexWalls, type Waypoint } from './navigation.js';
 export { clearSegment } from './navigation.js';
 import type { Point, Rect } from './world.js';
 
@@ -118,13 +119,19 @@ export function rejoin(arena: Arena, from: Point, target: Point, previous: Point
   return via;
 }
 
-export function plan(arena: Arena, from: Point, to: Point, circulating = false): Point[] | null {
+export function plan(arena: Arena, from: Point, to: Point, circulating = false, entity = 1): Waypoint[] | null {
   if (!validGoal(arena, from) || !validGoal(arena, to)) return null;
+  if (arena.district) {
+    const direct = clearSegment(arena, from.x, from.z, to.x, to.z);
+    if (direct && !circulating) return [to];
+    const route = direct ? [to] : routeAcross(arena, arena.district.graph, from, to);
+    if (!route) return null;
+    return throughCrossings(arena, arena.scenario.map!.roads, from, route, sample(arena.scenario.seed, entity, 0, 7));
+  }
   const circuit = arena.scenario.layout === 'passage' && circulating && from.x * to.x < 0;
   if (!arena.walls.length || (!circuit && clearSegment(arena, from.x, from.z, to.x, to.z))) {
     return [to];
   }
-  if (arena.district) return routeAcross(arena, arena.district.graph, from, to);
   // Through traffic keeps right. These are steering targets, never
   // reservations. Actual motion must still pass all collision tests.
   const dir = to.x > from.x ? 1 : -1;
@@ -145,9 +152,9 @@ export function plan(arena: Arena, from: Point, to: Point, circulating = false):
   return route;
 }
 
-export function initialRoutes(arena: Arena): Point[][] {
+export function initialRoutes(arena: Arena): Waypoint[][] {
   return arena.starts.map((from, i) => {
-    const route = plan(arena, from, arena.goals[i], true);
+    const route = plan(arena, from, arena.goals[i], true, i + 1);
     if (!route) throw new Error(`No route to the starting destination for #${i + 1}.`);
     return route;
   });

@@ -40,6 +40,21 @@ export function starterMap(): IslandMap {
   return { version: 1, roads, lots };
 }
 
+// A reproducible editor draft of the two-street congestion case. Keep the
+// same placements for browser, server and headless tests, without a recording.
+export function crossingTestMap(): IslandMap {
+  const map = starterMap();
+  map.roads[0].crossing = -90;
+  map.roads.push({ id: 2, x: 50, z: 110, axis: 'x', length: 364, crossing: 0 });
+  for (const side of [-1, 1] as const) {
+    const offsets = side < 0 ? [-160, -124, -88, -41, 19, 68, 128] : [-127, 39, 111, -47];
+    for (const offset of offsets) {
+      map.lots.push({ id: map.lots.length + 1, road: 2, side, offset, width: 36, depth: 38 });
+    }
+  }
+  return map;
+}
+
 export function streetPoint(road: Road, along: number, across: number): Point {
   return road.axis === 'x' ? { x: road.x + along, z: road.z + across }
     : { x: road.x + across, z: road.z + along };

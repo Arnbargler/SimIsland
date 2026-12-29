@@ -2,7 +2,7 @@ import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import { Session } from '../session.js';
 import { inspect, Monitor } from '../monitor.js';
 import { validGoal, type Arena, type Scenario } from '../arena.js';
-import type { Point } from '../world.js';
+import type { Waypoint } from '../navigation.js';
 import { encodePose } from '../poses.js';
 import {
   EVERY, HZ, type Build, type Move, type NetworkEvent, type ServerMessage,
@@ -72,7 +72,7 @@ async function reset(scenario: Scenario): Promise<string | undefined> {
   if ('error' in built) return built.error;
   const { world, generationMs } = built;
   const start = performance.now();
-  const result = await request<{ routes: Point[][] } | { error: string }>(nav, { world });
+  const result = await request<{ routes: Waypoint[][] } | { error: string }>(nav, { world });
   if ('error' in result) return result.error;
   const { routes } = result;
   const routeMs = performance.now() - start;
@@ -92,13 +92,13 @@ async function reset(scenario: Scenario): Promise<string | undefined> {
 async function advance() {
   const start = performance.now();
   const event = moves.shift();
-  let input: { command: Move; route: Point[] } | undefined;
+  let input: { command: Move; route: Waypoint[] } | undefined;
   if (event) {
     const { point, entity } = event;
     const { crowd, world, commands } = session;
     const command = { tick: crowd.tick + 1, seq: commands.length + 1, entity, point };
     const from = { x: crowd.x[entity - 1], z: crowd.z[entity - 1] };
-    const result = await request<Omit<Move, 'point'> & { revision: string; route: Point[] | null }>(
+    const result = await request<Omit<Move, 'point'> & { revision: string; route: Waypoint[] | null }>(
       nav, { revision: world.revision, command, from });
     monitor.route(performance.now() - start);
     if (result.revision !== world.revision || result.seq !== command.seq ||

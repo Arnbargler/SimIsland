@@ -1,9 +1,10 @@
 import type { Hash } from 'node:crypto';
+import type { Waypoint } from './navigation.js';
 import type { Point } from './world.js';
 import { HZ } from './protocol.js';
 import { type Arena, approach, clearSegment, initialRoutes, nextGoal, plan, rejoin, speed } from './arena.js';
 
-interface Override { entity: number; point: Point; route: Point[] }
+interface Override { entity: number; point: Point; route: Waypoint[] }
 
 // Closest approach in relative motion. Endpoints alone miss discs that
 // exchange sides during the tick or graze each other between samples.
@@ -31,7 +32,7 @@ export class Crowd {
   readonly blockedBy: Int32Array;
   readonly waitTicks: Uint32Array;
   readonly trips: Uint32Array;
-  private readonly paths: Point[][];
+  private readonly paths: Waypoint[][];
   private readonly distance: Float64Array;
   private readonly best: Float64Array;
   private readonly dx: Float64Array;
@@ -72,7 +73,7 @@ export class Crowd {
     this.nearby = new Int32Array(n);
   }
 
-  route(entity: number): Point[] { return this.paths[entity - 1]; }
+  route(entity: number): Waypoint[] { return this.paths[entity - 1]; }
   goal(entity: number): Point { return this.paths[entity - 1].at(-1)!; }
 
   private cell(i: number) {
@@ -128,10 +129,23 @@ export class Crowd {
       this.dz[i] = vz;
       return 0;
     }
+    // Island kerbs, pads and bounds are axis-aligned. A route-relative
+    // sample can point slightly into a wall even when a slide along it is
+    // clear. On wall contact, score the exact projections onto both axes
+    // after the usual headings. They undergo the same full sweeps.
+    const slide = reason === -1 && this.arena.district;
+    const candidates = headings.length + (slide ? 2 : 0);
     let best = 0;
-    for (let k = 0; k < headings.length; k++) {
-      const { c, s } = headings[k];
-      const hx = ux * c - uz * s, hz = ux * s + uz * c;
+    for (let k = 0; k < candidates; k++) {
+      let hx: number, hz: number;
+      if (k < headings.length) {
+        const { c, s } = headings[k];
+        hx = ux * c - uz * s;
+        hz = ux * s + uz * c;
+      } else {
+        hx = k === headings.length ? Math.sign(vx) : 0;
+        hz = k === headings.length ? 0 : Math.sign(vz);
+      }
       const speed = Math.min(this.distance[i], vx * hx + vz * hz);
       // Improvement in squared error over waiting, for a step of length d
       // along this heading, is d * (2 * speed - d).
@@ -159,7 +173,8 @@ export class Crowd {
     while (path.length > 1) {
       const ax = path[0].x - x, az = path[0].z - z;
       const passed = !this.arena.district && Math.abs(path[0].x) <= approach && ax * (path[1].x - path[0].x) < 0;
-      if ((!passed && ax * ax + az * az > 25) ||
+      const reach = path[0].passRadius ?? 5;
+      if ((!passed && ax * ax + az * az > reach * reach) ||
           !clearSegment(this.arena, x, z, path[1].x, path[1].z)) break;
       this.best[i] = Infinity;
       this.waitTicks[i] = 0;
@@ -309,7 +324,7 @@ export class Crowd {
       } else {
         this.completed++;
         const goal = nextGoal(this.arena, i + 1, ++this.trips[i], path[0]);
-        this.paths[i] = plan(this.arena, path[0], goal, true)!;
+        this.paths[i] = plan(this.arena, path[0], goal, true, i + 1)!;
       }
     }
     this.tick++;
@@ -323,7 +338,7 @@ export class Crowd {
     }
     // Do not depend on object property insertion order across transports.
     for (const path of this.paths) {
-      hash.update(JSON.stringify(path.map(p => [p.x, p.z])));
+      hash.update(JSON.stringify(path.map(p => p.passRadius === undefined ? [p.x, p.z] : [p.x, p.z, p.passRadius])));
     }
   }
 }

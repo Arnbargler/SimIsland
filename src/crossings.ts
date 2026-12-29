@@ -1,0 +1,70 @@
+import { crossingWidth, laneWidth, sidewalkWidth, streetPoint, type Road } from './map.js';
+import { clearSegment, turnMargin, type Waypoint } from './navigation.js';
+import type { Arena } from './arena.js';
+import type { Point } from './world.js';
+
+interface Traversal { t: number; entry: Point; exit: Point }
+
+// Detect a complete traverse in street-local coordinates. A journey that
+// starts or ends on the stripes keeps its original approach to that point.
+function traversal(road: Road, a: Point, b: Point, offset: number): Traversal | undefined {
+  const along = road.axis, across = along === 'x' ? 'z' : 'x';
+  const start = a[across] - road[across], end = b[across] - road[across];
+  if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) return;
+  const t = start / (start - end);
+  const hit = a[along] + t * (b[along] - a[along]) - road[along];
+  let center = road.crossing;
+  const half = crossingWidth / 2;
+  if (Math.abs(hit - center) > half) {
+    // Routes around the end of a road also share a pair of graph corners.
+    // Give them the same passing space on open ground, if it fits.
+    const beyond = Math.abs(hit) - road.length / 2;
+    if (beyond < 0 || beyond > half) return;
+    center = Math.sign(hit) * (road.length / 2 + half);
+  }
+  const right = Math.sign(end) * (along === 'x' ? -1 : 1);
+  const line = center + right * offset;
+  const reach = laneWidth + sidewalkWidth * 2 / 3;
+  return { t, entry: streetPoint(road, line, Math.sign(start) * Math.min(reach, Math.abs(start))),
+    exit: streetPoint(road, line, Math.sign(end) * Math.min(reach, Math.abs(end))) };
+}
+
+// Refine the graph's choice of crossing into two sidewalk guides. A fixed
+// preference per walker spreads both streams across the available width.
+// Each guide is optional. If an obstacle or the island edge cuts off any
+// approach, retain the original swept route, including its final destination.
+export function throughCrossings(arena: Arena, roads: Road[], from: Point, route: Point[], preference: number) {
+  const margin = arena.radius * 2;
+  const offset = margin + preference * (crossingWidth / 2 - 2 * margin);
+  const clear = (a: Point, b: Point) => clearSegment(arena, a.x, a.z, b.x, b.z);
+  const result: Waypoint[] = [];
+  let a = from;
+  for (let i = 0; i < route.length; i++) {
+    const b = route[i];
+    const legs: Traversal[] = [];
+    for (const road of roads) {
+      const pass = traversal(road, a, b, offset);
+      if (pass) legs.push(pass);
+    }
+    if (legs.length) {
+      legs.sort((p, q) => p.t - q.t);
+      const entry = legs[0].entry;
+      // Replace a graph corner only when the approach is still clear.
+      if (result.length && result.at(-1) === a && clear(result.at(-2) ?? from, entry)) result.pop();
+      for (const pass of legs) {
+        if (!clear(result.at(-1) ?? from, pass.entry) || !clear(pass.entry, pass.exit)) return route;
+        // A wide shortcut can cut diagonally through the opposite stream
+        // before entering the stripes or before clearing the far kerb.
+        result.push({ ...pass.entry, passRadius: turnMargin }, { ...pass.exit, passRadius: turnMargin });
+      }
+      if (i + 1 < route.length && clear(result.at(-1)!, route[i + 1])) {
+        a = b;
+        continue;
+      }
+      if (!clear(result.at(-1)!, b)) return route;
+    }
+    result.push(b);
+    a = b;
+  }
+  return result;
+}

@@ -1,5 +1,5 @@
 import {
-  bounds, crossingWidth, districtBounds, halfStreet, lotGeometry, roadGeometry, starterMap, validateMap,
+  bounds, crossingTestMap, crossingWidth, districtBounds, halfStreet, lotGeometry, roadGeometry, starterMap, validateMap,
   type IslandMap, type Lot, type Road,
 } from './map.js';
 import type { Point, Rect } from './world.js';
@@ -97,6 +97,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
     <div class="map-head">
       <h2 id="map-title">Map editor</h2><small id="map-count"></small>
       <button data-action="starter">Starter map</button>
+      <button data-action="crossing-test">Crossing test</button>
       <button data-action="load">Load map</button>
       <input hidden type="file" accept=".json,application/json">
       <button data-action="save">Save map</button>
@@ -256,7 +257,13 @@ export function createEditor(apply: (map: IslandMap) => void) {
   }
   action('undo').onclick = () => history(undo, redo);
   action('redo').onclick = () => history(redo, undo);
-  action('starter').onclick = () => { commit(validateMap(starterMap())); district(); };
+  function preset(map: IslandMap) {
+    loading++;
+    commit(validateMap(map));
+    district();
+  }
+  action('starter').onclick = () => preset(starterMap());
+  action('crossing-test').onclick = () => preset(crossingTestMap());
   action('district').onclick = district;
   action('island').onclick = () => fit(bounds);
   action('out').onclick = () => changeZoom(1 / 1.5);

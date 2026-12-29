@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Crowd } from './crowd.js';
 import { type Arena, generateArena, plan, validGoal } from './arena.js';
 import { HZ, type Checkpoint, type Move } from './protocol.js';
-import type { Point } from './world.js';
+import type { Waypoint } from './navigation.js';
 
 // This log only sees logical ticks. Inspector focus, performance samples and
 // wall-clock pause duration are metadata and never participate in simulation.
@@ -12,14 +12,14 @@ export class Session {
   readonly checks: Checkpoint[];
   private inputDigest = '';
 
-  constructor(readonly world: Arena, routes?: Point[][]) {
+  constructor(readonly world: Arena, routes?: Waypoint[][]) {
     this.crowd = new Crowd(world, routes);
     this.checks = [this.checkpoint()];
   }
 
   get tick() { return this.crowd.tick; }
 
-  step(input?: { command: Move; route: Point[] }) {
+  step(input?: { command: Move; route: Waypoint[] }) {
     if (input) {
       const { command: c, route } = input;
       if (c.tick !== this.tick + 1 || c.seq !== this.commands.length + 1) {
@@ -75,7 +75,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
       const i = c.entity - 1;
       if (!Number.isInteger(c.entity) || i < 0 || i >= world.scenario.count ||
           !c.point || !validGoal(world, c.point)) throw new Error(`Invalid move at tick ${c.tick}`);
-      const route = plan(world, { x: run.crowd.x[i], z: run.crowd.z[i] }, c.point);
+      const route = plan(world, { x: run.crowd.x[i], z: run.crowd.z[i] }, c.point, false, c.entity);
       if (!route) throw new Error(`Route failed at tick ${c.tick}`);
       run.step({ command: c, route });
     } else run.step();

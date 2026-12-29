@@ -19,7 +19,7 @@ sim.on('message', (job: Request) => {
   }
   if (job.revision !== world.revision) throw new Error('Unknown navigation revision');
   const { tick, seq, entity, point } = job.command;
-  const route = plan(world, job.from, point);
+  const route = plan(world, job.from, point, false, entity);
   const reply = () => sim.postMessage({ tick, seq, entity, revision: world.revision, route });
   if (navDelay) setTimeout(reply, navDelay);
   else reply();

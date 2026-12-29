@@ -66,9 +66,12 @@
   #editor .map-zoom { top: 6px; right: 6px }
   #editor .map-actions [data-action="cancel"] { margin-left: auto }
 }
-@media (max-width: 374px) {
-  #editor .map-head small { order: 0; width: auto; margin-right: 0 }
+@media (max-width: 480px) {
+  #editor .map-head small { order: 0; width: 66%; margin-right: 0; text-align: right }
   #editor .map-head button { flex: auto }
+}
+@media (max-width: 374px) {
+  #editor .map-head button { flex: 1 0 45% }
   #editor .map-bar button { padding-inline: 4px }
   #editor button svg { display: none }
 }
