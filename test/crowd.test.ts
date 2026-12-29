@@ -62,6 +62,46 @@ test('pressure beside a wall slows a clear approach without reversing it', () =>
   assert.ok(crowd.z[0] > start.z && crowd.z[0] < start.z + step);
 });
 
+test('a safe sidestep can hide the goal, then rejoin it around an offset wall', () => {
+  const arena = fixture('open', 2);
+  arena.walls = [{ minX: 8, maxX: 10, minZ: -20, maxZ: -4 }];
+  const corner = { x: 10 + arena.radius, z: -4 + arena.radius };
+  const start = { x: corner.x, z: corner.z + .45 };
+  const target = { x: corner.x, z: -15 };
+  arena.starts = [start, { x: start.x + 1.33, z: start.z }];
+  const crowd = new Crowd(arena, [[target], [{ x: 35, z: start.z }]]);
+  crowd.step();
+  assert.ok(clearSegment(arena, start.x, start.z, crowd.x[0], crowd.z[0]));
+  assert.ok(!clearSegment(arena, crowd.x[0], crowd.z[0], target.x, target.z));
+  assert.deepEqual(crowd.route(1), [corner, target]);
+  while (crowd.tick < 3 * HZ && !crowd.trips[0]) {
+    checkPositions(crowd);
+    const next = crowd.route(1)[0];
+    assert.ok(clearSegment(arena, crowd.x[0], crowd.z[0], next.x, next.z));
+    assert.equal(crowd.goal(1), target);
+    crowd.step();
+  }
+  assert.equal(crowd.trips[0], 1);
+  assert.deepEqual({ x: crowd.x[0], z: crowd.z[0] }, target);
+});
+
+test('crossing traffic prompts a rightward yield even from a standing start', () => {
+  // At the same spacing, change only the neighbours' intended directions.
+  function firstStep(crossing: boolean) {
+    const arena = fixture('open', 5);
+    arena.starts = [{ x: 0, z: 0 }, ...[-1.6, 1.6].flatMap(x => [{ x, z: -1.6 }, { x, z: 1.6 }])];
+    arena.goals = arena.starts.map(({ x, z }, i) =>
+      i && crossing ? { x: x - 10, z } : { x, z: z - 10 });
+    const crowd = new Crowd(arena);
+    crowd.step();
+    checkPositions(crowd);
+    assert.ok(crowd.z[0] < 0);
+    return crowd.x[0];
+  }
+  assert.equal(firstStep(false), 0);
+  assert.ok(firstStep(true) > 0);
+});
+
 test('neighbours with conflicting close goals can yield and both arrive', () => {
   for (const seed of [0, 3, 10, 42]) {
     for (const offset of [0, .35]) {

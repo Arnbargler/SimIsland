@@ -1,6 +1,6 @@
 # Stage 1 handoff
 
-This is the original movement baseline. See [Stage 1.1](STAGE-1.1.md) for the LAN findings, steering changes and current results.
+This is the original movement baseline. See [Stage 1.1](STAGE-1.1.md) for the initial LAN findings and [Stage 1.2](STAGE-1.2.md) for crossing traffic and route repairs.
 
 [Start on Colossus](README.md#start-on-colossus) · [Test in Thinker's browser](README.md#thinker-checklist) · [Verify a replay](README.md#verify-a-replay-on-colossus)
 

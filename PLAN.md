@@ -4,7 +4,7 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Stage 1 results](STAGE-1.md)
 
-**Stage 1.1 is awaiting LAN review.** Compare the [steering results](STAGE-1.1.md) with both 1,000-shape scenarios using the [Thinker checklist](README.md#thinker-checklist). Review movement and the exported measurements before agreeing on the first editor work.
+**Stage 1.2 is awaiting LAN review.** Compare the [three-click regression](STAGE-1.2.md) with both 1,000-shape scenarios using the [Thinker checklist](README.md#thinker-checklist). Review movement and the exported measurements before agreeing on the first editor work.
 
 ## What starts fresh
 
@@ -31,6 +31,7 @@ Each row describes a proposed phase with a review point. Later rows set directio
 | 0 · Foundation | A TypeScript project, Node.js supervisor, four working threads, minimal Three.js browser and a versioned scenario. One shape travels around one obstacle. | From a clean checkout, generate the world, issue a destination, see the route executed in the browser, then reproduce the run headlessly from tick zero. See the [first brief](#first-implementation-brief). |
 | 1 · Movement and replay | Scale the same engine to 1,000 selectable shapes with stable IDs, fixed steps, swept collision, B and G, pause, step, overlays and incident export. | Run open space and a crowded passage. Check bounds, thin walls, overlap, completed trips, sustained blockages and delivery. Change one destination and detect the first divergence. Measure with two and four LAN observers. |
 | 1.1 · Steering | Score safe movement against the intended direction, smooth turns and allow slowing or waiting. Preserve real queues. | Repeat the seed-42 runs. Check arrivals for every ID, reversals, distance without progress, clearance, replay and timing. |
+| 1.2 · Crossing traffic | Yield to nearby crossing streams. Allow safe deviations and repair obstructed legs while keeping the destination. | Recreate the three redirects. Verify the selected shape reaches its exact goal, trips continue late in the run, every step is safe and the new recording matches. Keep the sealed queue test. |
 | 2 · World and editor | Two blocks, one two-lane residential street, sidewalks, a crossing, entrances, floors, stairs, a basement and a roof. Place roads and whole buildings. Define car and bus turning clearances. | Save, reload and rotate a lot. Compare matching generated and edited layouts. Reject blocked entrances without damaging the valid map. A map revision invalidates an obsolete route. Verify signed heights end to end. |
 | 3 · A day in 24 lives | The [first neighbourhood](#first-playable-neighbourhood), daily routines, local knowledge, real food and object contents, N, controlled scenarios and incident replay. | Follow wake-up through bedtime. Reproduce the first three incidents below. Trace a home meal from ingredients to washed dishes. Account for missed meals, sleep, shifts and unfinished journeys. |
 | 4 · Reuse and transport | A second mixed-use layout, elevator, a few purpose-driven cars with parking, one bus route, actual passengers and V. | Add a rotated café with flats using catalogue data and reusable parts. Check tall-floor trips, parking, boarding, departures, right of way and the bus incident. Distinguish impact events from clipping. |

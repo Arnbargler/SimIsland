@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clearSegment, generateArena, speed } from '../src/arena.js';
+import { clearSegment, generateArena, plan, speed } from '../src/arena.js';
+import { sweptContact } from '../src/crowd.js';
 import { defaultScenario, HZ } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 
@@ -66,3 +67,59 @@ for (const [layout, ticks] of [['open', 18544], ['passage', 14854]] as const) {
     assert.equal(replay.completed, c.completed);
   });
 }
+
+// Recreate the Stage 1.1 gridlock from its inputs. Expected outcomes change
+// with steering, so verify the new recording against its own checkpoints.
+test('seed 42 • passage • three redirects • 6145 ticks', t => {
+  const arena = generateArena({ ...defaultScenario, layout: 'passage', count: 1000, seed: 42 });
+  const run = new Session(arena), c = run.crowd;
+  const moves = [
+    { tick: 178, seq: 1, entity: 1, point: { x: 11.44, z: -1.4 } },
+    { tick: 372, seq: 2, entity: 1, point: { x: 52.03, z: 12.46 } },
+    { tick: 555, seq: 3, entity: 1, point: { x: 2.73, z: -42 } },
+  ];
+  const stopTick = 6145, window = 10 * HZ;
+  const x = c.x.slice(), z = c.z.slice();
+  const limits = arena.starts.map((_, i) => speed(42, i + 1) / HZ);
+  let arrival = 0, previous = 0;
+  const lateTrips: number[] = [];
+  while (run.tick < stopTick) {
+    x.set(c.x);
+    z.set(c.z);
+    const command = moves[run.commands.length];
+    if (command?.tick === run.tick + 1) {
+      const route = plan(arena, { x: x[0], z: z[0] }, command.point);
+      assert.ok(route);
+      run.step({ command, route });
+    } else run.step();
+    for (let i = 0; i < x.length; i++) {
+      const dx = c.x[i] - x[i], dz = c.z[i] - z[i];
+      if (!(Math.sqrt(dx * dx + dz * dz) <= limits[i] + 1e-10) ||
+          !clearSegment(arena, x[i], z[i], c.x[i], c.z[i])) {
+        assert.fail(`Illegal step by #${i + 1} at tick ${run.tick}`);
+      }
+      if (i && sweptContact(x[0] - x[i], z[0] - z[i],
+        c.x[0] - x[0] - dx, c.z[0] - z[0] - dz, 2 * arena.radius - 1e-10)) {
+        assert.fail(`Shape #1 crossed #${i + 1} at tick ${run.tick}`);
+      }
+    }
+    if (!arrival && c.trips[0]) {
+      assert.deepEqual({ x: c.x[0], z: c.z[0] }, moves[2].point);
+      arrival = run.tick;
+    }
+    const remaining = stopTick - run.tick;
+    if (remaining <= 3 * window && remaining % window === 0) {
+      if (remaining < 3 * window) lateTrips.push(c.completed - previous);
+      previous = c.completed;
+    }
+  }
+  t.diagnostic(`#1 arrival tick ${arrival}, ${c.completed} trips, final 10 s windows: ${lateTrips.join(', ')}`);
+  assert.ok(arrival > moves[2].tick, 'shape #1 never reached its redirected goal');
+  assert.ok(c.completed >= 1700, 'crowd throughput fell after the redirects');
+  assert.ok(lateTrips.every(count => count >= 100), 'traffic failed to keep flowing');
+  const capture = run.capture();
+  assert.deepEqual(capture.commands, moves);
+  const replay = verifyIncident(capture);
+  assert.equal(replay.checkpoints, 107);
+  assert.equal(replay.completed, c.completed);
+});

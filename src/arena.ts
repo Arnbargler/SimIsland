@@ -107,6 +107,28 @@ export function clearSegment(arena: Arena, x: number, z: number, tx: number, tz:
   return true;
 }
 
+// One safe step can put a wall corner between us and the next waypoint.
+// Find the shortest visible two-leg connection to that same waypoint.
+// The old position is always a valid fallback: both legs have been swept.
+export function rejoin(arena: Arena, from: Point, target: Point, previous: Point): Point {
+  const r = arena.radius;
+  let via = previous, shortest = Infinity;
+  for (const wall of arena.walls) {
+    for (const x of [wall.minX - r, wall.maxX + r]) {
+      for (const z of [wall.minZ - r, wall.maxZ + r]) {
+        if (!clearSegment(arena, from.x, from.z, x, z) ||
+            !clearSegment(arena, x, z, target.x, target.z)) continue;
+        const distance = Math.hypot(x - from.x, z - from.z) + Math.hypot(target.x - x, target.z - z);
+        if (distance < shortest) {
+          shortest = distance;
+          via = { x, z };
+        }
+      }
+    }
+  }
+  return via;
+}
+
 export function plan(arena: Arena, from: Point, to: Point, circulating = false): Point[] | null {
   if (!validGoal(arena, from) || !validGoal(arena, to)) return null;
   if (!arena.walls.length || ((!circulating || from.x * to.x >= 0) && clearSegment(arena, from.x, from.z, to.x, to.z))) {

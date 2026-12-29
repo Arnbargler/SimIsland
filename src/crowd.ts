@@ -1,7 +1,7 @@
 import type { Hash } from 'node:crypto';
 import type { Point } from './world.js';
 import { HZ } from './protocol.js';
-import { type Arena, approach, clearSegment, initialRoutes, nextGoal, plan, speed } from './arena.js';
+import { type Arena, approach, clearSegment, initialRoutes, nextGoal, plan, rejoin, speed } from './arena.js';
 
 interface Override { entity: number; point: Point; route: Point[] }
 
@@ -38,6 +38,8 @@ export class Crowd {
   private readonly dz: Float64Array;
   private readonly lastX: Float64Array;
   private readonly lastZ: Float64Array;
+  private readonly aimX: Float64Array;
+  private readonly aimZ: Float64Array;
   private readonly cells: Int32Array;
   private readonly next: Int32Array;
   private readonly nearby: Int32Array;
@@ -58,6 +60,8 @@ export class Crowd {
     this.dz = new Float64Array(n);
     this.lastX = new Float64Array(n);
     this.lastZ = new Float64Array(n);
+    this.aimX = new Float64Array(n);
+    this.aimZ = new Float64Array(n);
     // Include both step lengths in the broad phase. A pair that can
     // contact this tick must begin in the same or an adjacent cell.
     this.cellSize = arena.radius * 4 + 2 * Math.max(...this.distance);
@@ -95,12 +99,6 @@ export class Crowd {
   private blocker(i: number, count: number, dx: number, dz: number) {
     const x = this.x[i], z = this.z[i];
     if (!clearSegment(this.arena, x, z, x + dx, z + dz)) return -1;
-    // A legal sidestep around a corner can leave the current leg behind
-    // a wall. Keep the whole remaining segment walkable.
-    if (this.arena.walls.length) {
-      const goal = this.paths[i][0];
-      if (!clearSegment(this.arena, x + dx, z + dz, goal.x, goal.z)) return -1;
-    }
     for (let k = 0; k < count; k++) {
       const j = this.nearby[k];
       if (sweptContact(x - this.x[j], z - this.z[j],
@@ -153,7 +151,7 @@ export class Crowd {
     return reason;
   }
 
-  private propose(i: number) {
+  private aim(i: number) {
     let path = this.paths[i];
     const x = this.x[i], z = this.z[i];
     // Gate waypoints guide a stream. Skip one when close enough to see
@@ -168,24 +166,37 @@ export class Crowd {
       path = this.paths[i] = path.slice(1);
     }
     const ax = path[0].x - x, az = path[0].z - z;
+    const length = Math.sqrt(ax * ax + az * az);
+    this.aimX[i] = length ? ax / length : 0;
+    this.aimZ[i] = length ? az / length : 0;
+  }
+
+  private propose(i: number) {
+    const path = this.paths[i];
+    const x = this.x[i], z = this.z[i];
+    const ax = path[0].x - x, az = path[0].z - z;
     const remainingSq = ax * ax + az * az;
     const length = Math.sqrt(remainingSq);
     const count = this.neighbours(i);
     if (this.best[i] === Infinity) this.best[i] = length;
     const step = this.distance[i];
-    const ux = length ? ax / length : 0, uz = length ? az / length : 0;
+    const ux = this.aimX[i], uz = this.aimZ[i];
     let vx = length > step ? ux * step : ax, vz = length > step ? uz * step : az;
     let nearest = 0, closest = Infinity;
     // Settle directly only with room for the whole final half metre.
     // Checking just one step here lets two neighbours alternate between
     // closing in on conflicting goals and backing away from contact.
     if (count && length && (length > .5 || this.blocker(i, count, ax, az))) {
+      let crossing = 0, visible = 0;
       vx = ux;
       vz = uz;
       for (let k = 0; k < count; k++) {
         const j = this.nearby[k];
-        if (this.arena.walls.length && x * this.x[j] < 0 &&
-            !clearSegment(this.arena, x, z, this.x[j], this.z[j])) continue;
+        if (this.arena.walls.length && !clearSegment(this.arena, x, z, this.x[j], this.z[j])) continue;
+        visible++;
+        // The cross product of unit headings measures sideways travel.
+        // Use intentions so a stopped queue still has a direction.
+        if (Math.abs(ux * this.aimZ[j] - uz * this.aimX[j]) > .8) crossing++;
         const rx = x - this.x[j], rz = z - this.z[j];
         const sep = Math.sqrt(rx * rx + rz * rz);
         // Less steering around neighbours already flowing along this leg.
@@ -210,6 +221,12 @@ export class Crowd {
           vx -= turn * uz;
           vz += turn * ux;
         }
+      }
+      // Bear right when surrounded by crossing traffic. Keep ordinary
+      // pairwise steering in sparse groups. This changes only preference.
+      if (visible >= 4 && 2 * crossing > visible) {
+        vx -= 2 * uz;
+        vz += 2 * ux;
       }
       // Keep a forward preference when a direct step fits. Otherwise
       // allow pressure to make us yield, even backwards.
@@ -260,6 +277,8 @@ export class Crowd {
     this.dz.fill(0);
     this.moving = 0;
     for (let i = 0; i < n; i++) {
+      // Freeze everyone's route direction before any neighbour reads it.
+      this.aim(i);
       const cell = this.cell(i);
       this.next[i] = this.cells[cell];
       this.cells[cell] = i;
@@ -269,10 +288,21 @@ export class Crowd {
     // earlier accepted velocities. A zero step is always safe.
     for (let k = 0; k < n; k++) this.propose((k + this.tick) % n);
     for (let i = 0; i < n; i++) {
-      this.x[i] += this.dx[i];
-      this.z[i] += this.dz[i];
+      const x = this.x[i], z = this.z[i];
+      const tx = x + this.dx[i], tz = z + this.dz[i];
+      this.x[i] = tx;
+      this.z[i] = tz;
       const path = this.paths[i];
-      if (this.x[i] !== path[0].x || this.z[i] !== path[0].z) continue;
+      if (tx !== path[0].x || tz !== path[0].z) {
+        // Repair only the accepted move. Keep the original route suffix
+        // and goal, and never count the detour as a completed trip.
+        if (this.arena.walls.length && !clearSegment(this.arena, tx, tz, path[0].x, path[0].z)) {
+          const via = rejoin(this.arena, { x: tx, z: tz }, path[0], { x, z });
+          this.paths[i] = [via, ...path];
+          this.best[i] = Infinity;
+        }
+        continue;
+      }
       this.best[i] = Infinity;
       if (path.length > 1) {
         this.paths[i] = path.slice(1);
