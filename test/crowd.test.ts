@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { clearSegment, generateArena, plan, validGoal, type Layout } from '../src/arena.js';
+import { clearSegment, generateArena, plan, speed, validGoal, type Layout } from '../src/arena.js';
 import { Crowd, sweptContact } from '../src/crowd.js';
+import { HZ } from '../src/protocol.js';
 
 const fixture = (layout: Layout, count = 1000, seed = 42) =>
   generateArena({ version: 2, layout, count, seed });
@@ -46,6 +47,60 @@ test('opposing shapes pass without crossing through one another', () => {
     if (crowd.completed === 2) break;
   }
   assert.deepEqual([...crowd.trips], [1, 1]);
+});
+
+test('pressure beside a wall slows a clear approach without reversing it', () => {
+  const arena = fixture('passage', 2);
+  const start = { x: .67, z: -17 }, ahead = { x: .7, z: -15.6 };
+  arena.starts = [start, ahead];
+  const crowd = new Crowd(arena, [[{ x: .67, z: -4.5 }], [{ x: 4, z: 1 }]]);
+  const step = speed(42, 1) / HZ;
+  // Shape 1 has priority. A full direct step would clear the other disc.
+  assert.ok(Math.hypot(ahead.x - start.x, ahead.z - start.z - step) > 2 * arena.radius);
+  crowd.step();
+  checkPositions(crowd);
+  assert.ok(crowd.z[0] > start.z && crowd.z[0] < start.z + step);
+});
+
+test('neighbours with conflicting close goals can yield and both arrive', () => {
+  for (const seed of [0, 3, 10, 42]) {
+    for (const offset of [0, .35]) {
+      const arena = fixture('open', 2, seed);
+      arena.starts = [{ x: -.65, z: 0 }, { x: .65, z: 0 }];
+      arena.goals = [{ x: -offset, z: 0 }, { x: offset, z: 0 }];
+      const crowd = new Crowd(arena);
+      for (let tick = 0; tick < 5 * HZ && !crowd.trips.every(Boolean); tick++) {
+        crowd.step();
+        checkPositions(crowd);
+      }
+      assert.ok(crowd.trips.every(Boolean), `seed ${seed}, offset ${offset}`);
+    }
+  }
+});
+
+test('a redirect clears the old heading immediately', () => {
+  const arena = fixture('open', 2);
+  arena.starts = [{ x: 0, z: 0 }, { x: 0, z: 2.5 }];
+  arena.goals = [{ x: 5, z: 0 }, { x: 5, z: 2.5 }];
+  const crowd = new Crowd(arena);
+  for (let tick = 0; tick < 10; tick++) crowd.step();
+  const before = crowd.x[0], point = { x: -5, z: 0 };
+  assert.ok(before > 0);
+  crowd.step({ entity: 1, point, route: [point] });
+  assert.ok(crowd.x[0] < before);
+});
+
+test('a queue with no room to pass can remain stopped indefinitely', () => {
+  const arena = fixture('open', 2);
+  arena.bounds = { minX: -1.3, maxX: 1.3, minZ: -.65, maxZ: .65 };
+  arena.starts = [{ x: -.65, z: 0 }, { x: .65, z: 0 }];
+  arena.goals = arena.starts.slice().reverse();
+  const crowd = new Crowd(arena);
+  for (let tick = 0; tick < 180 * HZ; tick++) crowd.step();
+  assert.deepEqual([...crowd.x], [-.65, .65]);
+  assert.deepEqual([...crowd.z], [0, 0]);
+  assert.deepEqual([...crowd.waitTicks], [crowd.tick, crowd.tick]);
+  assert.equal(crowd.completed, 0);
 });
 
 function digest(crowd: Crowd) {

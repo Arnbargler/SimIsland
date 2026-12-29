@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Crowd } from './crowd.js';
 import { type Arena, generateArena, plan, validGoal } from './arena.js';
-import { HZ, type Checkpoint, type Incident, type Move } from './protocol.js';
+import { HZ, type Checkpoint, type Move } from './protocol.js';
 import type { Point } from './world.js';
 
 // This log only sees logical ticks. Inspector focus, performance samples and
@@ -51,7 +51,7 @@ export class Session {
   }
 }
 
-export function verifyIncident(incident: Incident) {
+export function verifyIncident(incident: ReturnType<Session['capture']>) {
   const { commands, checks, stopTick } = incident;
   if (incident.hz !== HZ || !Array.isArray(commands) || !Array.isArray(checks) ||
       !Number.isSafeInteger(stopTick) || stopTick < 0 || checks.length < Math.floor(stopTick / HZ) + 1) {
