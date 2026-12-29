@@ -1,5 +1,6 @@
 import type { IslandMap, Road } from './map.js';
 import { pathRoad, roadStation, streetPoint, halfStreet, maxBend, minimumArm, minimumJunctionSpacing, streetClearance, type compileNetwork } from './network.js';
+import { pathMetrics } from './roadPath.js';
 import type { Point } from './world.js';
 
 type Axis = Road['axis'];
@@ -8,6 +9,7 @@ export interface Target {
   point: Point;
   road?: Road;
   end?: boolean;
+  arms?: number;
 }
 export interface Span {
   start: Target;
@@ -49,28 +51,54 @@ function onStreet(road: Road, at: number, network: Network, radius: number) {
   if (best !== undefined && Math.abs(best - at) <= halfStreet + streetClearance) return { at: best, end: false };
 }
 
+// Intersect a constrained stroke with a free road in world coordinates.
+// The nearest point alone would drag the stroke off its selected axis.
+function axisHit(road: Road, axis: Axis, p: Point) {
+  const path = road.path!, across = crossAxis(axis);
+  if (path.kind === 'line') {
+    const { start, end } = path;
+    const t = (p[across] - start[across]) / (end[across] - start[across]);
+    if (t > 0 && t < 1) return { ...p, [axis]: start[axis] + t * (end[axis] - start[axis]) };
+    return;
+  }
+  const { radius, sweep } = pathMetrics(path);
+  const centre = streetPoint(road, 0, Math.sign(sweep) * radius);
+  const delta = Math.abs(p[across] - centre[across]);
+  if (delta > radius) return;
+  const reach = Math.sqrt((radius - delta) * (radius + delta));
+  // A semicircle can intersect the same line twice. Keep the hit on the
+  // authored arc that is closest to this click.
+  const near = p[axis] < centre[axis] ? -1 : 1;
+  for (const sign of [near, -near]) {
+    const hit = { ...p, [axis]: centre[axis] + sign * reach };
+    const onArc = streetPoint(road, roadStation(road, hit), 0);
+    if (Math.hypot(hit.x - onArc.x, hit.z - onArc.z) < 1e-6) return hit;
+  }
+}
+
 // Resolve the first click and its hover marker with the same function.
 // Once an axis is known, a parallel road is only a target at its facing end.
 export function streetTarget(network: Network, p: Point, radius: number, axis?: Axis, direction = 0): Target {
   let best: Target | undefined, score = Infinity;
+  // A junction is an exact target. A projection onto any of its arms
+  // would accidentally create a second intersection a few metres away.
+  if (radius) for (const { x, z, arms } of network.nodes) {
+    const distance = Math.hypot(p.x - x, p.z - z);
+    if (distance <= radius && distance < score) {
+      best = { point: { x, z }, arms, end: true };
+      score = distance;
+    }
+  }
   if (radius) for (const { road } of network.passages) {
     if (road.path) {
       const half = road.length / 2;
       const station = roadStation(road, p);
       const tip = station < 0 ? -half : half;
       const end = Math.abs(station - tip) < radius;
-      if (!end && road.path.kind !== 'line') continue;
-      let point = streetPoint(road, end ? tip : station, 0);
-      if (axis && !end) {
-        // Intersect the constrained stroke with the actual diagonal. A
-        // perpendicular projection would move it off the selected axis.
-        const across = crossAxis(axis), { start, end } = road.path;
-        const u = (p[across] - start[across]) / (end[across] - start[across]);
-        if (!(u > 0 && u < 1)) continue;
-        point = { ...p, [axis]: start[axis] + u * (end[axis] - start[axis]) };
-      }
+      const point = axis && !end ? axisHit(road, axis, p) : streetPoint(road, end ? tip : station, 0);
+      if (!point) continue;
       const distance = Math.hypot(point.x - p.x, point.z - p.z);
-      if (distance <= radius && distance < score) {
+      if (distance <= radius && distance < score && (!best?.arms || end)) {
         best = { point, road, end };
         score = distance;
       }
@@ -83,7 +111,7 @@ export function streetTarget(network: Network, p: Point, radius: number, axis?: 
     if (!hit) continue;
     if (axis === along && (!hit.end || direction * (hit.at - road[along]) >= 0)) continue;
     const distance = Math.hypot(hit.at - p[along], d);
-    if (distance > score || (distance === score && (!hit.end || best?.end))) continue;
+    if ((best?.arms && !hit.end) || distance > score || (distance === score && (!hit.end || best?.end))) continue;
     best = { point: { x: road.x, z: road.z, [along]: hit.at }, road, end: hit.end };
     score = distance;
   }
@@ -108,16 +136,12 @@ export function streetSpan(network: Network, anchor: Target, p: Point, radius: n
     const ends = network.passages.find(t => t.road.id === road.id)!;
     if (delta < 0 ? ends.openStart : ends.openEnd) return { road, delta };
   }
-  if (target.road && a[across] !== b[across]) {
+  if ((target.road || target.arms) && a[across] !== b[across]) {
     if (!anchor.end && anchor.road?.path) {
       // Keep a snapped start on its actual centreline.
-      const { start, end } = anchor.road.path;
-      const t = (b[across] - start[across]) / (end[across] - start[across]);
-      if (!(t > 0 && t < 1)) warning = 'Choose another end or use Angled.';
-      else {
-        a[axis] = start[axis] + t * (end[axis] - start[axis]);
-        a[across] = b[across];
-      }
+      const hit = axisHit(anchor.road, axis, { ...a, [across]: b[across] });
+      if (!hit || Math.hypot(hit.x - a.x, hit.z - a.z) > radius) warning = 'Choose another end or use Angled.';
+      else Object.assign(a, hit);
     } else if (!anchor.end) a[across] = b[across];
     else if (target.end) {
       const gap = b[across] - a[across];
@@ -127,7 +151,7 @@ export function streetSpan(network: Network, anchor: Target, p: Point, radius: n
     }
   }
   b[across] = a[across];
-  if (!target.road) {
+  if (!target.road && !target.arms) {
     b[axis] = a[axis] + grid(p[axis] - a[axis]);
     // Just beyond the snap range, complete a short overshoot as the
     // smallest legal through arm instead of leaving a sliver of asphalt.
@@ -138,9 +162,9 @@ export function streetSpan(network: Network, anchor: Target, p: Point, radius: n
         b[axis] = road[axis] + direction * minimumArm;
       }
     }
-  } else if (!anchor.road) a[axis] = b[axis] + grid(anchor.point[axis] - b[axis]);
+  } else if (!anchor.road && !anchor.arms) a[axis] = b[axis] + grid(anchor.point[axis] - b[axis]);
   const length = Math.abs(b[axis] - a[axis]);
-  if (!Number.isInteger(length) && !anchor.road?.path && !target.road?.path) warning = 'These ends are half a metre out of alignment. Choose another endpoint.';
+  if (!Number.isInteger(length) && !anchor.road?.path && !target.road?.path && !anchor.arms && !target.arms) warning = 'These ends are half a metre out of alignment. Choose another endpoint.';
   return { start: { ...anchor, point: a }, finish: { ...target, point: b }, axis, length, limit: maxBend(length), extension, warning };
 }
 

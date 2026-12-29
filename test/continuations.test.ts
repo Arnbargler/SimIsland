@@ -84,10 +84,15 @@ test('a chain of bends can connect to a real junction without adding stops betwe
   assert.ok(net.links.some(l => l.road === 2 && l.from === first.id && l.to === second.id));
 });
 
-test('continuations reject near misses, overlaps, intersecting bends and a junction on the shared end', () => {
+test('continuations reject near misses and overlaps but a shared end can become a junction', () => {
   const a = segment(1, 'x', -100), b = segment(2, 'x', 100);
   for (const move of [{ x: 101 }, { x: 99 }, { z: 1 }]) assert.throws(() => district(a, { ...b, ...move }));
   assert.throws(() => district({ ...a, bend: 20 }, { ...b, x: -100, z: 40, bend: -20 }));
   const crossing = segment(3, 'z', 0);
-  for (const x of [-34, 0, 34]) assert.throws(() => district(a, b, { ...crossing, x }));
+  for (const x of [-34, 34]) assert.throws(() => district(a, b, { ...crossing, x }));
+  const net = compileNetwork(district(a, b, crossing).roads);
+  assert.equal(net.continuations.length + net.junctions.length, 0);
+  assert.equal(net.pathJoins.length, 1);
+  assert.equal(net.pathJoins[0].kind, 'four-way');
+  assert.equal(net.links.length, 4);
 });

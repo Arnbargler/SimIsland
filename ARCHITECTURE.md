@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.4](STAGE-2.1.4.md) for the road editor, [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.5](STAGE-2.1.5.md) for the road editor, [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -70,7 +70,9 @@ The [road tools](src/roadTools.ts) and [straight road snapping](src/streetDraft.
 
 Each new road stores an explicit list of crossing offsets. Only those gaps open through the asphalt barrier. Old version 1 maps without the list retain the original crossing rules during replay. The editor copies their visible stripes into explicit lists once, before any edit. Removing an intersection cannot resurrect a deleted stripe.
 
-The [angled join compiler](src/pathJoins.ts) intersects straight centrelines and joins curves at their tips. It sorts the approach directions, trims each arm to fit and uses the same fill triangles for rendering and collision. Aligned end faces share a graph node and need no corner. Keep the existing perpendicular junctions for the **Turns** inspector.
+The compiler groups pairwise road contacts at a shared station before checking spacing. Each road contributes one arm at its tip or two along its length. One node owns the combined approaches and supplies the exact snap position to the editor. A straight continuation can become a junction when a third piece joins it. Removing the branch restores the original connection.
+
+The [angled join compiler](src/pathJoins.ts) accepts endpoints on circular arcs and finds through intersections between straight centrelines. It sorts the arms by bearing and uses the narrowest gap to calculate the distance needed for sidewalks to separate. On a sharp fork, a rounded outer edge prevents the pavement folding through the centre. Rendering and collision use the same triangles. The **Turns** inspector still covers standard perpendicular junctions.
 
 At a standard perpendicular junction, a 9 m kerb radius and 3 m sidewalk width give two concentric arcs of 9 m and 6 m. Their shared centre is 13 m from both street centrelines. The compiler uses the same tiles for rendering, walking clearance, footprint validation and vehicle sweeps. A diagonal sidewalk guide helps pedestrians see the next crossing around the corner. A missing arm gets a continuous straight sidewalk.
 
@@ -84,7 +86,7 @@ Drafts stay local to the browser. Applying a validated draft resets the run for 
 
 ### Traffic in plan view
 
-Stage 2.1.4 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
+Stage 2.1.5 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
 
 - **Turn geometry.** Use a circular rear axle path when the centred outer front corner fits. For longer overhangs, join a tight initial arc to a wider exit arc with matching headings. Select the path from vehicle dimensions before applying a lane offset. Check the actual oriented body and the steering limit at sampled poses. The [vehicle tests](test/vehicles.ts) also sweep both curved roads from stop line to stop line.
 - **Vehicle movement.** Give each vehicle a position, heading, footprint, speed, braking limits and turning radius. Test the whole footprint through a turn, including a bus's rear wheels and overhang. A route through a junction still needs physical clearance.
@@ -131,7 +133,7 @@ Track the number of Sims and cost per level. If the server falls behind, expose 
 
 ## Developer mode
 
-Build tools alongside the systems they inspect. In Stage 2.1.4, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
+Build tools alongside the systems they inspect. In Stage 2.1.5, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
 
 Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 

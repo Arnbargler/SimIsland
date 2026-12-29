@@ -39,14 +39,15 @@ export function roadProposal(map: IslandMap, net: Network, piece: Piece, anchor:
   const start = anchor.point, aim = constrain(piece, anchor, streetTarget(net, p, 0).point);
   let hit = streetTarget(net, aim, radius);
   const fixed = piece === 'diagonal' || piece === 'left' || piece === 'right';
-  if (fixed && (!hit.road || distance(hit.point, aim) > 1e-6)) {
+  const snapped = hit.road || hit.arms;
+  if (fixed && (!snapped || distance(hit.point, aim) > 1e-6)) {
     // Only snap along the constrained bearing. Project a nearby endpoint
     // back onto that ray, never rotate a fixed piece towards a near miss.
     const d = distance(start, aim);
     const onRay = d > 0 && (hit.point.x - start.x) * (aim.x - start.x) +
       (hit.point.z - start.z) * (aim.z - start.z) > 0 && Math.abs(
       (hit.point.x - start.x) * (aim.z - start.z) - (hit.point.z - start.z) * (aim.x - start.x)) < d * 1e-6;
-    if (!hit.road || !onRay) hit = { point: aim };
+    if (!snapped || !onRay) hit = { point: aim };
   }
   const end = hit.point;
   let path: RoadPath;
@@ -60,9 +61,10 @@ export function roadProposal(map: IslandMap, net: Network, piece: Piece, anchor:
   while (ids.has(id)) id++;
   const road = pathRoad(id, path);
   const span: Span = { axis: 'x', start: anchor, finish: hit, length: road.length, limit: 0 };
-  const label = [anchor, hit].flatMap(t => t.road ? [t.road.id] : []);
+  const label = [anchor, hit].flatMap(t => t.arms ? ['junction'] : t.road ? ['road ' + t.road.id] : []);
   return { map: { ...map, roads: [...map.roads, road] }, road, span, warning: undefined,
-    label: label.length ? 'Join road ' + label.join(' and ') : 'Click to place the road' };
+    label: anchor.arms && hit.arms ? 'Connect junctions' :
+      label.length ? 'Join ' + label.join(' and ') : 'Click to place the road' };
 }
 
 // Clicking an existing stripe toggles only that crossing. The exact same

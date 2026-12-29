@@ -108,7 +108,7 @@ test('straight bridges retain each authored crossing and link both pieces', () =
     assert.equal(edited.roads.length, 2);
     assert.equal(net.continuations.length, 1);
     assert.deepEqual(net.crossings.map(c => edited.roads[c.road - 1].x + c.offset), [-160, 160]);
-    assert.equal(streetTarget(net, net.continuations[0], radius).road, undefined);
+    assert.equal(streetTarget(net, net.continuations[0], radius).arms, 2);
   }
 });
 

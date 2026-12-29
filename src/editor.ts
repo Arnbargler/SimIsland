@@ -14,7 +14,7 @@ import type { Point, Rect } from './world.js';
 
 const guides = {
   pan: 'Drag to pan. Choose a tool to change the map.',
-  roads: 'Choose a start point. Circles mark open road ends.',
+  roads: 'Snap to a blue end or a gold junction, or start on open ground.',
   lot: 'Click near the lot centre. A walkway connects to the sidewalk automatically.',
   crossing: 'Click a road to add a crosswalk. Click existing stripes to remove them.',
   turn: 'Click a perpendicular junction to inspect turns. Choose District to zoom out.',
@@ -31,7 +31,7 @@ const halfMetre = (n: number) => Math.round(n * 2) / 2;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function mapSummary(map: IslandMap, network = compileNetwork(map.roads)) {
   return ['1 km²', plural(map.roads.length, 'road'),
-    plural(network.junctions.length + network.pathJoins.filter(j => j.kind !== 'continuation').length, 'junction'),
+    plural(network.nodes.filter(j => j.kind !== 'continuation').length, 'junction'),
     plural(network.crossings.length, 'crosswalk'),
     plural(map.lots.length, 'lot')].join(' · ');
 }
@@ -289,15 +289,17 @@ export function createEditor(apply: (map: IslandMap) => void) {
       const next = compileNetwork(change.map.roads);
       change.network = next;
       if (change.street) {
-        const joins = next.junctions.filter(j => !network.junctions.some(old => old.id === j.id && old.kind === j.kind));
-        for (const kind of ['corner', 'T', 'four-way']) {
-          const count = joins.filter(j => j.kind === kind).length;
-          if (count) change.label += ' · ' + plural(count, kind === 'T' ? 'T-junction' : kind);
+        const signature = (n: Network['nodes'][number]) => [n.x, n.z, n.kind, n.arms].join(',');
+        const existing = new Set(network.nodes.map(signature));
+        const added = new Map<string, number>();
+        for (const node of next.nodes) {
+          if (existing.has(signature(node))) continue;
+          const kind = node.arms > 2 ? node.arms + '-way junction' : node.kind;
+          added.set(kind, (added.get(kind) ?? 0) + 1);
         }
-        for (const j of next.pathJoins) {
-          if (!network.pathJoins.some(old => old.id === j.id)) change.label += ' · ' + (j.kind === 'T' ? 'T-junction' : j.kind);
+        for (const [kind, count] of added) {
+          change.label += ' · ' + (count === 1 ? kind : kind + ' × ' + count);
         }
-        if (next.continuations.length > network.continuations.length) change.label += ' · End to end';
       }
     } catch (e) { change.warning = reason(e); }
     return change;
@@ -345,7 +347,8 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.fillText(`X ${Math.round(hover.x)}   Z ${Math.round(hover.z)} m`, w() - 16, h() - 14);
     }
     const needApex = piece === 'curve' && anchor && !apex;
-    const help = target?.road ? `Snap to road ${target.road.id}${target.end ? ' end' : ''}` :
+    const help = target?.arms ? 'Snap to existing junction · Click to start a new branch' :
+      target?.road ? `Snap to road ${target.road.id}${target.end ? ' end' : ''}` :
       tool === 'roads' && !anchor && !snapField.checked ? 'Choose a start point. Snap is off.' :
       needApex ? 'Click a point the curve should pass through.' :
       anchor ? 'Choose the road end. Right-click to go back.' : guides[tool];
@@ -695,6 +698,7 @@ function paintTargets(ctx: CanvasRenderingContext2D, network: Network, zoom: num
     if (openStart) mark(streetPoint(road, -half, 0), 4, '#90d8df', '#13333c');
     if (openEnd) mark(streetPoint(road, half, 0), 4, '#90d8df', '#13333c');
   }
+  if (snap) for (const node of network.nodes) mark(node, 4, '#ffce81', '#543f25');
   if (target && (apex || cursor)) {
     ctx.setLineDash([5 / zoom, 4 / zoom]);
     ctx.lineWidth = 1.5 / zoom;
@@ -710,7 +714,7 @@ function paintTargets(ctx: CanvasRenderingContext2D, network: Network, zoom: num
     if (cursor) mark(cursor, 4, '#122730', colour);
   }
   for (const hit of span ? [span.start, span.finish] : target ? [target] : []) {
-    if (hit.road && snap) mark(hit.point, 10, colour, '#142a34bb');
-    mark(hit.point, 5, '#122730', hit.road ? colour : '#ffe0ad');
+    if ((hit.road || hit.arms) && snap) mark(hit.point, 10, colour, '#142a34bb');
+    mark(hit.point, 5, '#122730', hit.road || hit.arms ? colour : '#ffe0ad');
   }
 }
