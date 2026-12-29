@@ -1,6 +1,6 @@
 # SimIsland
 
-**Stage 1 is ready for testing on `main`.** One thousand individually selectable shapes travel through a 160 × 100 m test area. Watch them in open space or send opposing streams through a crowded passage. Both scenarios start moving immediately. Every browser sees the same simulation.
+**Stage 1.1 is ready for testing on `main`.** One thousand individually selectable shapes travel through a 160 × 100 m test area. They can slow down, yield and wait for space. Watch them in open space or send opposing streams through a crowded passage. Every browser sees the same simulation.
 
 **Functional before pretty.** This benchmark comes before the 1 × 1 km island and the first neighbourhood. The long-term goal is a contemporary city where 5,000 residents have homes, jobs, needs and imperfect knowledge.
 
@@ -24,10 +24,10 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Let **Open space** run for a minute at 1920 × 1080. Look for 1,000 shapes, a rising trip count, about 60 Hz simulation, 30 Hz received and smooth animation. The display target is 60 FPS.
-2. Click a shape and click open ground to redirect it. Its ID stays stable. Watch the amber route, then pause and step. A redirect issued while paused takes effect on the next step. Shapes choose another destination after arrival.
-3. Select **Export replay**. The JSON downloads to Thinker. It includes the server measurements and this browser's measurements. Export before changing scenarios.
-4. Press **G**, choose **Crowded passage** and start a new run. Try seed 42 with 1,000 shapes for at least a minute. Enable **Collision** and click the longest current wait to inspect a blockage. Export again while it is happening.
+1. Refresh Thinker and check for **Stage 1.1**. Press **G**, choose **Crowded passage**, seed **42**, **1,000** shapes and start a new run. Leave destinations alone for a repeatable comparison.
+2. Enable **Collision**. Use **Locate** for IDs **328** and **639** and watch the trip counts. Inspect the longest wait. Look for persistent back-and-forth movement against the divider. After about four minutes, select **Export replay**. The JSON includes measurements from Colossus and this browser.
+3. Switch to **Open space** with the same seed and population. Run for about five minutes and export again. Check for about 60 Hz simulation, 30 Hz received and smooth animation. The display target is 60 FPS at 1920 × 1080.
+4. After the comparison, try redirecting a shape by clicking open ground. Pause, redirect and step to see when the command takes effect. Export before restarting if something looks wrong.
 
 | Control | Effect |
 |---|---|
@@ -49,20 +49,22 @@ Copy the downloaded file to the SimIsland directory on Colossus. Use the actual 
 npm run replay -- simisland-passage-42-tick-3600.json
 ```
 
-The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for Stage 1 files. A mismatch reports the first differing checkpoint and a nonzero exit code. Compare on the same commit and Node version. The original Stage 0 format remains readable. Keep recordings out of Git.
+The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for Stage 1 files. A mismatch reports the first differing checkpoint and a nonzero exit code. Use the recorded commit and Node version. The new steering changes simulation state, so verify the two original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
 
 ## Repeatable checks on Colossus
 
 | Command | What it measures |
 |---|---|
 | `npm test` | Swept collision, movement, clearance, replay, metrics, multi-client controls and Stage 0 compatibility |
+| `npm run test:steering` | Longer headless check of both seed-42 runs, including sharp reversals, distance travelled without progress, arrivals and replay |
 | `npm run benchmark` | Both layouts with two and four loopback clients, 18 seconds per case. Verify the recording and detect an altered command. |
 | `BENCH_LAYOUT=passage BENCH_CLIENTS=4 BENCH_SECONDS=60 npm run benchmark` | One minute of passage traffic with four clients |
 | `NAV_DELAY_MS=100 npm run benchmark` | Add a 100 ms navigation wait for the commanded move and check replay again. |
 
 ## Project notes
 
-- [Stage 1 handoff, export fields and measurements](STAGE-1.md)
+- [Stage 1.1 steering results and test instructions](STAGE-1.1.md)
+- [Stage 1 baseline and export fields](STAGE-1.md)
 - [55 design decisions](DECISIONS.md)
 - [Technical architecture](ARCHITECTURE.md)
 - [Development plan and acceptance checks](PLAN.md#build-sequence-and-acceptance-checks)

@@ -1,5 +1,7 @@
 # Stage 1 handoff
 
+This is the original movement baseline. See [Stage 1.1](STAGE-1.1.md) for the LAN findings, steering changes and current results.
+
 [Start on Colossus](README.md#start-on-colossus) · [Test in Thinker's browser](README.md#thinker-checklist) · [Verify a replay](README.md#verify-a-replay-on-colossus)
 
 ## What changed
