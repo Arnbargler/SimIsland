@@ -1,8 +1,14 @@
+import { compileIsland, islandGoal, type District } from './island.js';
+import type { IslandMap } from './map.js';
+import { clearSegment, routeAcross, turnMargin, type indexWalls } from './navigation.js';
+export { clearSegment } from './navigation.js';
 import type { Point, Rect } from './world.js';
 
-export type Layout = 'open' | 'passage';
-export interface Scenario { version: 2; layout: Layout; seed: number; count: number }
+export type Layout = 'open' | 'passage' | 'island';
+export interface Scenario { version: 2; layout: Layout; seed: number; count: number; map?: IslandMap }
 export interface Arena {
+  district?: District;
+  index?: ReturnType<typeof indexWalls>;
   scenario: Scenario;
   revision: string;
   bounds: Rect;
@@ -32,6 +38,7 @@ export function speed(seed: number, id: number) {
 export function nextGoal(arena: Arena, id: number, trip: number, from: Point): Point {
   const { seed, layout } = arena.scenario;
   const a = sample(seed, id, trip, 2), b = sample(seed, id, trip, 3);
+  if (arena.district) return islandGoal(arena, arena.district.sites, from, a, b);
   if (layout === 'passage') {
     const side = from.x < 0 ? 1 : -1;
     return { x: side * (25 + a * 51), z: side * (12 + b * 30) };
@@ -46,11 +53,17 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
 }
 
 export function generateArena(s: Scenario): Arena {
-  if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage') ||
+  if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage' && s.layout !== 'island') ||
       !Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff ||
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
-    throw new Error('Expected open or passage v2 with uint32 seed and 1–1000 entities');
+    throw new Error('Expected open, passage or island v2 with uint32 seed and 1–1000 entities');
   }
+  if (s.layout === 'island') {
+    const arena = compileIsland(s, sample);
+    arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
+    return arena;
+  }
+  if (s.map !== undefined) throw new Error('Only island scenarios use a map');
   const arena: Arena = {
     scenario: { ...s },
     revision: `v2-${s.layout}-${s.seed}-${s.count}`,
@@ -80,38 +93,14 @@ export function validGoal(arena: Arena, point: Point): boolean {
     clearSegment(arena, point.x, point.z, point.x, point.z);
 }
 
-// Sweep a disc conservatively against each expanded rectangle. The bounds
-// are convex so an in-bounds start and end imply a contained segment.
-export function clearSegment(arena: Arena, x: number, z: number, tx: number, tz: number) {
-  const { bounds: b, radius: r, walls } = arena;
-  if (tx < b.minX + r || tx > b.maxX - r || tz < b.minZ + r || tz > b.maxZ - r) return false;
-  for (let k = 0; k < walls.length; k++) {
-    const box = walls[k];
-    const x0 = box.minX - r, x1 = box.maxX + r;
-    const z0 = box.minZ - r, z1 = box.maxZ + r;
-    if ((x <= x0 && tx <= x0) || (x >= x1 && tx >= x1) ||
-        (z <= z0 && tz <= z0) || (z >= z1 && tz >= z1)) continue;
-    let enter = 0, exit = 1;
-    if (tx !== x) {
-      const a = (x0 - x) / (tx - x), b = (x1 - x) / (tx - x);
-      enter = Math.max(enter, Math.min(a, b));
-      exit = Math.min(exit, Math.max(a, b));
-    }
-    if (tz !== z) {
-      const a = (z0 - z) / (tz - z), b = (z1 - z) / (tz - z);
-      enter = Math.max(enter, Math.min(a, b));
-      exit = Math.min(exit, Math.max(a, b));
-    }
-    if (enter < exit) return false;
-  }
-  return true;
-}
-
 // One safe step can put a wall corner between us and the next waypoint.
 // Find the shortest visible two-leg connection to that same waypoint.
 // The old position is always a valid fallback: both legs have been swept.
 export function rejoin(arena: Arena, from: Point, target: Point, previous: Point): Point {
-  const r = arena.radius;
+  // Use the same turning clearance as the district graph. Rejoining at
+  // minimum clearance steers both directions into a single point beside
+  // the pad, where neither walker can get past the other.
+  const r = arena.district ? turnMargin : arena.radius;
   let via = previous, shortest = Infinity;
   for (const wall of arena.walls) {
     for (const x of [wall.minX - r, wall.maxX + r]) {
@@ -131,9 +120,11 @@ export function rejoin(arena: Arena, from: Point, target: Point, previous: Point
 
 export function plan(arena: Arena, from: Point, to: Point, circulating = false): Point[] | null {
   if (!validGoal(arena, from) || !validGoal(arena, to)) return null;
-  if (!arena.walls.length || ((!circulating || from.x * to.x >= 0) && clearSegment(arena, from.x, from.z, to.x, to.z))) {
+  const circuit = arena.scenario.layout === 'passage' && circulating && from.x * to.x < 0;
+  if (!arena.walls.length || (!circuit && clearSegment(arena, from.x, from.z, to.x, to.z))) {
     return [to];
   }
+  if (arena.district) return routeAcross(arena, arena.district.graph, from, to);
   // Through traffic keeps right. These are steering targets, never
   // reservations. Actual motion must still pass all collision tests.
   const dir = to.x > from.x ? 1 : -1;
@@ -155,5 +146,9 @@ export function plan(arena: Arena, from: Point, to: Point, circulating = false):
 }
 
 export function initialRoutes(arena: Arena): Point[][] {
-  return arena.starts.map((from, i) => plan(arena, from, arena.goals[i], true)!);
+  return arena.starts.map((from, i) => {
+    const route = plan(arena, from, arena.goals[i], true);
+    if (!route) throw new Error(`No route to the starting destination for #${i + 1}.`);
+    return route;
+  });
 }

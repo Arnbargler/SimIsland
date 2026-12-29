@@ -158,7 +158,7 @@ export class Crowd {
     // the next leg. Only actual arrival at the final point earns a trip.
     while (path.length > 1) {
       const ax = path[0].x - x, az = path[0].z - z;
-      const passed = Math.abs(path[0].x) <= approach && ax * (path[1].x - path[0].x) < 0;
+      const passed = !this.arena.district && Math.abs(path[0].x) <= approach && ax * (path[1].x - path[0].x) < 0;
       if ((!passed && ax * ax + az * az > 25) ||
           !clearSegment(this.arena, x, z, path[1].x, path[1].z)) break;
       this.best[i] = Infinity;

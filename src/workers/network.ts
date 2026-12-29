@@ -2,6 +2,7 @@ import { readFile } from 'node:fs';
 import { createServer } from 'node:http';
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import { WebSocket, WebSocketServer } from 'ws';
+import { validateMap } from '../map.js';
 import type { Request, ServerMessage } from '../protocol.js';
 
 type NetworkOptions = { host: string; port: number; sim: MessagePort };
@@ -12,6 +13,9 @@ const root = new URL('../../../', import.meta.url);
 const files = new Map([
   ['/', 'public/index.html'],
   ['/style.css', 'public/style.css'],
+  ['/map.js', 'dist/src/map.js'],
+  ['/editor.js', 'dist/src/editor.js'],
+  ['/editor.css', 'public/editor.css'],
   ['/client.js', 'dist/src/client.js'],
   ['/scene.js', 'dist/src/scene.js'],
   ['/protocol.js', 'dist/src/protocol.js'],
@@ -47,7 +51,7 @@ const server = createServer((request, response) => {
   });
 });
 
-const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+const sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 const clients = new Map<number, WebSocket>();
 const initialized = new Set<number>();
 let nextId = 1;
@@ -98,7 +102,13 @@ function parse(text: string): Request | null {
       const { count, layout, seed } = scenario;
       if (Number.isInteger(count) && count > 0 && count <= 1000 &&
           Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff &&
-          (layout === 'open' || layout === 'passage')) {
+          (layout === 'open' || layout === 'passage' || layout === 'island')) {
+        if (layout === 'island') {
+          try {
+            const map = validateMap(scenario.map);
+            return { type, runId, scenario: { version: 2, count, layout, seed, map } };
+          } catch { break; }
+        }
         return { type, runId, scenario: { version: 2, count, layout, seed } };
       }
   }

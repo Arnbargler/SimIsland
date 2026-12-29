@@ -1,10 +1,11 @@
 import type { Point, Rect, Scenario as OriginalScenario } from './world.js';
+import type { IslandMap } from './map.js';
 import type { Scenario } from './arena.js';
 
 export const HZ = 60;
 export const EVERY = 2;
 export const HISTORY = 300;
-export const defaultScenario: Scenario = { version: 2, layout: 'open', seed: 42, count: 1000 };
+export const defaultScenario: Scenario = { version: 2, layout: 'island', seed: 42, count: 1000 };
 
 export interface Build {
   build: string;
@@ -127,7 +128,7 @@ export type Request = { runId: number } & (
 export type NetworkEvent = { id: number } & (Request | { type: 'connect' | 'disconnect' });
 
 export type ServerMessage =
-  | ({ type: 'init'; runId: number; world: { revision: string; bounds: Rect; walls: Rect[]; radius: number };
+  | ({ type: 'init'; runId: number; world: { map?: IslandMap; revision: string; bounds: Rect; walls: Rect[]; radius: number };
        scenario: Scenario; paused: boolean } & Build)
   | { type: 'state'; runId: number; paused: boolean; tick: number }
   | { type: 'stats'; stats: Stats }

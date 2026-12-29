@@ -1,0 +1,76 @@
+#editor {
+  width: min(1500px, 96vw);
+  height: min(980px, 94dvh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  background: var(--bg);
+  box-shadow: 0 20px 80px #0008;
+}
+#editor[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(220px, 1fr) auto auto;
+}
+#editor .map-head, #editor .map-bar, #editor .map-actions, #editor .map-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 18px;
+}
+#editor .map-head, #editor .map-actions { background: #17232e }
+#editor h2 { font-size: 20px; margin-right: 6px }
+#editor button { white-space: nowrap; padding: 8px 12px }
+#editor button:disabled { opacity: .38 }
+#editor .map-bar button[aria-pressed="true"] { background: #1d3a38; border-color: #437965 }
+#editor [data-action="apply"] { background: var(--mint); border-color: transparent; color: #0c302a }
+#editor .map-head small, #editor .map-actions span, #editor .map-help {
+  color: #bfccda;
+  font-size: 13px;
+}
+#editor .map-head small, #editor .map-actions span { margin-right: auto }
+#editor .map-bar { border-top: 1px solid var(--line); padding-block: 10px; gap: 6px }
+#editor .map-bar button { border-color: transparent; background: transparent }
+#editor .map-bar button:hover:not(:disabled) { background: #253645 }
+#editor .map-bar .map-history { margin-left: auto; display: flex; gap: 2px }
+#editor .map-canvas {
+  position: relative;
+  overflow: hidden;
+  background: #0b151f;
+  border-block: 1px solid #31404f;
+}
+#editor canvas { position: absolute; inset: 0; touch-action: none }
+#editor .map-zoom {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 4px;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px #0003;
+}
+#editor .map-zoom button { font-size: 12px; padding: 6px 10px }
+#editor .map-zoom [aria-label] { font-size: 17px; line-height: 1 }
+#editor .map-help { justify-content: space-between; padding-block: 10px; border-bottom: 1px solid var(--line) }
+#editor .map-help output { font: 500 13px system-ui; color: var(--mint) }
+#editor .map-help output.error { color: var(--gold) }
+#editor .map-help span { color: var(--muted); font-size: 12px }
+@media (max-width: 780px) {
+  #editor { width: 100vw; height: 100dvh; border: 0; border-radius: 0 }
+  #editor .map-head, #editor .map-actions, #editor .map-bar, #editor .map-help { gap: 4px; padding: 8px }
+  #editor .map-head small { order: 1; width: 100% }
+  #editor .map-actions span { width: 100%; margin-bottom: 6px }
+  #editor h2 { margin-right: auto; font-size: 17px }
+  #editor button { padding: 7px; font-size: 12px; gap: 4px }
+  #editor .map-bar button { flex: auto }
+  #editor .map-zoom { top: 6px; right: 6px }
+  #editor .map-actions [data-action="cancel"] { margin-left: auto }
+}
+@media (max-width: 374px) {
+  #editor .map-head small { order: 0; width: auto; margin-right: 0 }
+  #editor .map-head button { flex: auto }
+  #editor .map-bar button { padding-inline: 4px }
+  #editor button svg { display: none }
+}
+#lot-size:not([hidden]), #lot-size label { display: flex; gap: 6px; align-items: center; color: #bfccda; font-size: 13px; margin: 0 }
+#lot-size input { width: 65px; font-size: 13px; padding: 6px }

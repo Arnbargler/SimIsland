@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
+import { starterMap } from '../src/map.js';
 import { decodePose } from '../src/poses.js';
 import type { Request, ServerMessage } from '../src/protocol.js';
 import { verify } from '../src/replay.js';
@@ -123,4 +124,79 @@ test('two browsers share 1,000 poses, pause, step, export and switch scenarios',
   assert.equal(restarted.recording.commands.length, 0);
   assert.ok(restarted.recording.performance.server.samples.some(s => s.hz > 0 && s.sentHz > 0));
   verify(restarted.recording);
+});
+
+test('island edits preserve a rejected run and publish a replayable replacement to both browsers', {
+  timeout: 20_000,
+}, async t => {
+  const scenario = { version: 2 as const, layout: 'island' as const, seed: 42, count: 1000, map: starterMap() };
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0, scenario });
+  const editor = connect(app.port, t.signal, true);
+  const observer = connect(app.port, t.signal);
+  t.after(async () => {
+    editor.close();
+    observer.close();
+    await app.close();
+  });
+
+  for (const file of ['map.js', 'editor.js', 'editor.css']) {
+    const asset = await fetch(`http://127.0.0.1:${app.port}/${file}`, { signal: t.signal });
+    assert.equal(asset.status, 200, file);
+    assert.match(asset.headers.get('content-type') ?? '', file.endsWith('.css') ? /css/ : /javascript/);
+    assert.ok((await asset.text()).length > 0);
+  }
+  const initial = await editor.next('init');
+  assert.deepEqual(initial.world.map, scenario.map);
+  assert.deepEqual((await observer.next('init')).world, initial.world);
+  editor.send({ type: 'pause', runId: initial.runId });
+  const paused = await editor.next('state');
+  assert.deepEqual(await observer.next('state'), paused);
+
+  const edited = structuredClone(scenario);
+  edited.map.roads[0].crossing = 9999;
+  editor.send({ type: 'reset', runId: initial.runId, scenario: edited });
+  assert.ok((await editor.next('error')).message);
+  observer.send({ type: 'export', runId: initial.runId });
+  const original = (await observer.next('recording')).recording;
+  assert.equal(original.stopTick, paused.tick);
+  assert.equal(original.revision, initial.world.revision);
+  assert.deepEqual(original.scenario, scenario);
+
+  edited.map.roads[0].crossing = 24;
+  editor.send({ type: 'reset', runId: initial.runId, scenario: edited });
+  const installed = await editor.next('init');
+  const { runId, world } = installed;
+  assert.notEqual(runId, initial.runId);
+  assert.notEqual(world.revision, initial.world.revision);
+  assert.notDeepEqual(world.walls, initial.world.walls);
+  assert.deepEqual(world.map, edited.map);
+  assert.deepEqual(installed.scenario, edited);
+  assert.deepEqual(await observer.next('init'), installed);
+  observer.send({ type: 'reset', runId: initial.runId, scenario });
+  assert.match((await observer.next('error')).message, /run changed/i);
+
+  editor.send({ type: 'pause', runId });
+  const state = await editor.next('state');
+  assert.ok(state.paused);
+  assert.deepEqual(await observer.next('state'), state);
+  // The former crossing is now asphalt. Only the sidewalk move should commit.
+  editor.send({ type: 'move', runId, entity: 1, point: { x: 0, z: 0 } });
+  assert.ok((await editor.next('error')).message);
+  const point = { x: -20, z: -7 };
+  editor.send({ type: 'move', runId, entity: 1, point });
+  editor.send({ type: 'step', runId });
+  const tick = state.tick + 1;
+  assert.equal((await editor.next('accepted')).tick, tick);
+  const pose = await editor.next('pose', tick);
+  assert.equal(pose.positions.length, 2000);
+  assert.deepEqual(await observer.next('pose', tick), pose);
+
+  observer.send({ type: 'export', runId });
+  const { recording } = await observer.next('recording');
+  assert.equal(recording.revision, world.revision);
+  assert.deepEqual(recording.scenario, edited);
+  assert.deepEqual(recording.commands, [{ seq: 1, tick, entity: 1, point }]);
+  assert.equal(verify(recording).tick, tick);
+  recording.scenario = scenario;
+  assert.throws(() => verify(recording), /revision mismatch|diverged/i);
 });

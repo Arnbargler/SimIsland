@@ -70,7 +70,7 @@ kbd { color: var(--muted); font: 11px var(--mono); border: 1px solid #485865; pa
 }
 .tools label { display: flex; align-items: center; gap: 5px; cursor: pointer }
 input[type=checkbox] { accent-color: var(--mint); width: 15px; height: 15px; cursor: pointer }
-#fit, #focus { font-size: 12px; padding: 7px 11px; white-space: nowrap }
+#fit, #island, #focus { font-size: 12px; padding: 7px 11px; white-space: nowrap }
 #find { display: flex; align-items: center; gap: 8px; color: #bfccda; font-size: 13px; margin-bottom: 8px }
 #find label { margin-right: auto }
 input[type=number], select {
@@ -104,7 +104,8 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   main { height: calc(100dvh - 88px); flex: none }
   aside { overflow: auto }
 }
-@media (max-width: 1080px) {
+#edit { color: var(--mint); border-color: #3c736b }
+@media (max-width: 1200px) {
   .tools { flex-wrap: wrap; justify-content: center; row-gap: 6px }
   #hint { flex-basis: 100%; text-align: center }
   #board { bottom: 80px }
@@ -140,4 +141,24 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   header button { order: 2 }
   .tools { left: 6px; right: 6px; font-size: 12px; gap: 7px }
   #export { margin-left: auto }
+}
+
+@media (min-width: 761px) and (max-width: 940px) {
+  header { padding-inline: 14px; gap: 6px }
+  header button { padding-inline: 10px }
+  #connection { margin-right: 0 }
+}
+@media (max-width: 590px) {
+  header { padding-inline: 10px }
+  header button { gap: 4px; padding: 7px }
+  .tools { flex-wrap: wrap; row-gap: 5px }
+  #board { bottom: 104px }
+  #viewport { height: calc(58vw + 204px) }
+}
+@media (max-width: 420px) {
+  header button svg { display: none }
+  .tools { gap: 5px; font-size: 12px }
+  #fit, #island { padding-inline: 6px }
+  .tools label { gap: 2px }
+  .tools input { margin-inline: 1px }
 }

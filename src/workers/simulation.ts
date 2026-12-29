@@ -44,7 +44,7 @@ function request<T>(port: MessagePort, job: unknown) {
 function init(id: number) {
   const { bounds, revision, walls, radius, scenario } = session.world;
   observers.set(id, 1);
-  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius }, paused });
+  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius, map: scenario.map }, paused });
 }
 
 function focus(id: number, entity: number) {
@@ -65,10 +65,16 @@ function readings(commit = false) {
   return monitor.read(session.crowd, paused, observers.size, events.length + moves.length, commit);
 }
 
-async function reset(scenario: Scenario) {
-  const { world, generationMs } = await request<{ world: Arena; generationMs: number }>(generation, scenario);
+// Build the candidate off the active session. A rejected draft leaves the
+// installed navigation world, pending commands, run ID and recording intact.
+async function reset(scenario: Scenario): Promise<string | undefined> {
+  const built = await request<{ world: Arena; generationMs: number } | { error: string }>(generation, scenario);
+  if ('error' in built) return built.error;
+  const { world, generationMs } = built;
   const start = performance.now();
-  const routes = await request<Point[][]>(nav, { world });
+  const result = await request<{ routes: Point[][] } | { error: string }>(nav, { world });
+  if ('error' in result) return result.error;
+  const { routes } = result;
   const routeMs = performance.now() - start;
   session = new Session(world, routes);
   monitor = new Monitor(generationMs, routeMs);
@@ -137,7 +143,9 @@ async function control(event: NetworkEvent) {
       observers.set(id, event.entity);
       return focus(id, event.entity);
     case 'move':
-      if (!validGoal(session.world, event.point)) return reject(id, 'Choose open ground inside the boundary.');
+      if (!validGoal(session.world, event.point)) return reject(id, session.world.district
+          ? 'Choose walkable ground. Avoid solid pads and cross the road on the stripes.'
+          : 'Choose open ground inside the boundary.');
       moves.push(event);
       return;
     case 'export': {
@@ -148,8 +156,11 @@ async function control(event: NetworkEvent) {
       } });
       return;
     }
-    case 'reset':
-      return reset(event.scenario);
+    case 'reset': {
+      const error = await reset(event.scenario);
+      if (error) reject(id, error);
+      return;
+    }
     case 'pause':
       paused = true;
       publish();
@@ -178,7 +189,8 @@ async function pump() {
   else setImmediate(pump);
 }
 
-await reset(scenario);
+const startupError = await reset(scenario);
+if (startupError) throw new Error(startupError);
 net.on('message', (event: NetworkEvent) => {
   const size = events.length + moves.length;
   if (size >= 64 && 'runId' in event && (event.type === 'move' || events.length >= 64)) {

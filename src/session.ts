@@ -55,8 +55,9 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   const { commands, checks, stopTick } = incident;
   if (incident.hz !== HZ || !Array.isArray(commands) || !Array.isArray(checks) ||
       !Number.isSafeInteger(stopTick) || stopTick < 0 || checks.length < Math.floor(stopTick / HZ) + 1) {
-    throw new Error('Invalid or incomplete Stage 1 recording');
+    throw new Error('Invalid or incomplete crowd recording');
   }
+  if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
   const world = generateArena(incident.scenario);
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   const run = new Session(world);

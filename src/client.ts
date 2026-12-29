@@ -1,3 +1,5 @@
+import { createEditor } from './editor.js';
+import { starterMap, type IslandMap } from './map.js';
 import { createScene } from './scene.js';
 import { decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
@@ -28,6 +30,18 @@ let previous: typeof current;
 let display: Float32Array = new Float32Array(0);
 let route: Point[] = [];
 let meter = new BrowserMeter();
+let islandMap = starterMap();
+let activeLayout = 'island';
+let seed = 42, population = 1000, draftRun = 0;
+let applying: IslandMap | undefined;
+const editor = createEditor(map => {
+  if (!runId || draftRun !== runId) {
+    editor.error('The run changed. Save this draft, reopen the editor and load it to apply.');
+    return;
+  }
+  applying = map;
+  send('reset', { scenario: { version: 2, layout: 'island', map, seed, count: population } });
+});
 
 function hint(message: string, error = false) {
   window.clearTimeout(hintTimer);
@@ -84,12 +98,24 @@ button('pause').onclick = () => send(paused ? 'resume' : 'pause');
 button('step').onclick = () => send('step');
 button('export').onclick = () => send('export');
 button('fit').onclick = () => scene?.reset();
+button('island').onclick = () => scene?.island();
+button('edit').onclick = () => {
+  draftRun = runId;
+  applying = undefined;
+  editor.open(islandMap);
+};
 input('path').onchange = input('collision').onchange = overlays;
-button('settings').onclick = () => dialog.showModal();
+button('settings').onclick = () => {
+  layout.value = activeLayout;
+  input('seed').value = String(seed);
+  input('population').value = String(population);
+  dialog.showModal();
+};
 button('cancel').onclick = () => dialog.close();
 el('configure').onsubmit = event => {
   event.preventDefault();
   send('reset', { scenario: { version: 2, layout: layout.value,
+    map: layout.value === 'island' ? islandMap : undefined,
     seed: input('seed').valueAsNumber, count: input('population').valueAsNumber } });
   dialog.close();
 };
@@ -99,9 +125,10 @@ button('toggle').onclick = () => {
   button('toggle').setAttribute('aria-pressed', String(!panel.hidden));
 };
 window.addEventListener('keydown', e => {
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || dialog.open ||
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || dialog.open || editor.isOpen() ||
       (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox')) return;
   if (e.key.toLowerCase() === 'b') button('toggle').click();
+  if (e.key.toLowerCase() === 'e') button('edit').click();
   if (e.key.toLowerCase() === 'g') button('settings').click();
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault();
@@ -118,6 +145,7 @@ function stats(s: Stats) {
   show('moving', fmt.format(s.moving));
   show('blocked', fmt.format(s.blocked));
   show('completed', fmt.format(s.completed));
+  show('arrivals', fmt.format(s.distinctArrivals));
   show('rss', Math.round(s.rssMiB) + ' MiB');
   show('clients', s.clients + (s.clients === 1 ? ' client' : ' clients'));
   longest = s.longestWaitId;
@@ -176,7 +204,20 @@ function receive(message: ServerMessage) {
   switch (message.type) {
     case 'init': {
       runId = message.runId;
-      const { count, seed } = message.scenario;
+      const { count, map } = message.scenario;
+      seed = message.scenario.seed;
+      population = count;
+      if (map) islandMap = map;
+      if (editor.isOpen()) {
+        if (applying && JSON.stringify(applying) === JSON.stringify(map)) editor.close();
+        else {
+          draftRun = 0;
+          editor.error('The shared run changed. Save this draft before reopening the editor.');
+        }
+      }
+      applying = undefined;
+      button('island').hidden = !map;
+      show('fit', map ? 'District' : 'Fit view');
       const { minX, maxX, minZ, maxZ } = message.world.bounds;
       meter = new BrowserMeter();
       current = previous = undefined;
@@ -188,7 +229,7 @@ function receive(message: ServerMessage) {
       input('entity').max = String(count);
       input('population').value = String(count);
       input('seed').value = String(seed);
-      layout.value = message.scenario.layout;
+      layout.value = activeLayout = message.scenario.layout;
       dialog.close();
       scene?.dispose();
       try {
@@ -200,11 +241,13 @@ function receive(message: ServerMessage) {
         return;
       }
       overlays();
-      show('title', layout.selectedOptions[0].text);
-      show('scenario', `${maxX - minX} × ${maxZ - minZ} m · Seed ${seed}`);
+      show('title', map ? 'Island district' : layout.selectedOptions[0].text);
+      const size = map ? `1 km² · ${map.roads.length} street${map.roads.length === 1 ? '' : 's'} · ${map.lots.length} lot${map.lots.length === 1 ? '' : 's'}`
+        : `${maxX - minX} × ${maxZ - minZ} m`;
+      show('scenario', `${size} · Seed ${seed}`);
       show('count', fmt.format(count) + (count === 1 ? ' shape' : ' shapes'));
       show('build', `${message.build} · Node ${message.runtime}`);
-      for (const id of ['pause', 'export', 'settings']) button(id).disabled = false;
+      for (const id of ['pause', 'export', 'settings', 'edit']) button(id).disabled = false;
       for (const id of ['fps', 'received', 'gap']) show(id, '—');
       setPaused(message.paused);
       document.body.classList.add('live');
@@ -227,6 +270,8 @@ function receive(message: ServerMessage) {
       show('status', paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : 'Moving');
       break;
     case 'error':
+      if (editor.isOpen()) editor.error(message.message);
+      applying = undefined;
       hint(message.message, true);
       break;
     case 'accepted':
@@ -256,9 +301,11 @@ function connect() {
     receive(message);
   };
   socket.onclose = () => {
-    runId = 0;
+    runId = draftRun = 0;
+    applying = undefined;
+    if (editor.isOpen()) editor.error('Disconnected. Save your draft before reopening the editor.');
     current = previous = undefined;
-    for (const id of ['settings', 'step', 'pause', 'export', 'focus', 'longest']) button(id).disabled = true;
+    for (const id of ['settings', 'edit', 'step', 'pause', 'export', 'focus', 'longest']) button(id).disabled = true;
     document.body.classList.remove('live');
     show('connection', 'Offline');
     show('status', 'Offline');

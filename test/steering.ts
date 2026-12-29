@@ -123,3 +123,47 @@ test('seed 42 • passage • three redirects • 6145 ticks', t => {
   assert.equal(replay.checkpoints, 107);
   assert.equal(replay.completed, c.completed);
 });
+
+// Audit the starter district against the full list of obstacles, independent
+// of the short-step index. Count actual centre-line transits in both directions.
+test('seed 42 • island • two blocks • 7200 ticks', t => {
+  const arena = generateArena({ ...defaultScenario, layout: 'island', count: 1000, seed: 42 });
+  const geometry = { bounds: arena.bounds, walls: arena.walls, radius: arena.radius };
+  const run = new Session(arena), c = run.crowd;
+  const x = c.x.slice(), z = c.z.slice();
+  const limits = arena.starts.map((_, i) => speed(42, i + 1) / HZ);
+  let north = 0, south = 0, peak = 0, previous = 0;
+  const windows: number[] = [];
+  while (run.tick < 7200) {
+    run.step();
+    for (let i = 0; i < x.length; i++) {
+      const dx = c.x[i] - x[i], dz = c.z[i] - z[i];
+      if (!(Math.sqrt(dx * dx + dz * dz) <= limits[i] + 1e-10) ||
+          !clearSegment(geometry, x[i], z[i], c.x[i], c.z[i])) {
+        assert.fail(`Illegal step by #${i + 1} at tick ${run.tick}`);
+      }
+      if (Math.abs(c.x[i]) < 120 && (c.z[i] < 0) !== (z[i] < 0)) {
+        assert.ok(Math.abs(c.x[i]) <= 6 - arena.radius, 'crossing outside the marked gap');
+        if (dz > 0) south++;
+        else north++;
+      }
+      peak = Math.max(peak, c.waitTicks[i]);
+    }
+    x.set(c.x);
+    z.set(c.z);
+    if (run.tick % (20 * HZ) === 0) {
+      windows.push(c.completed - previous);
+      previous = c.completed;
+    }
+  }
+  t.diagnostic(`${c.completed} trips, 20 s windows ${windows.join(', ')}, ${north} north, ${south} south, ` +
+    `peak wait ${(peak / HZ).toFixed(2)} s`);
+  assert.ok(c.trips.every(Boolean), 'every shape should reach a goal');
+  assert.ok(windows.every(count => count > 500), 'traffic stopped flowing');
+  assert.ok(north && south, 'crosswalk should carry traffic both ways');
+  assert.ok(peak < 30 * HZ, 'sustained wait at a corner');
+  const capture = run.capture();
+  const replay = verifyIncident(capture);
+  assert.equal(replay.checkpoints, capture.checks.length);
+  assert.equal(replay.completed, c.completed);
+});

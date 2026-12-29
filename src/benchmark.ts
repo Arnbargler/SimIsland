@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
+import { starterMap } from './map.js';
 import type { Layout } from './arena.js';
 import { decodePose } from './poses.js';
 import { EVERY, type ServerMessage } from './protocol.js';
@@ -13,11 +14,12 @@ const layout = process.env.BENCH_LAYOUT;
 const clients = process.env.BENCH_CLIENTS;
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
 assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
-assert.ok(!layout || layout === 'open' || layout === 'passage', 'BENCH_LAYOUT must be open or passage');
+assert.ok(!layout || layout === 'open' || layout === 'passage' || layout === 'island', 'BENCH_LAYOUT must be open, passage or island');
 assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
 
 async function measure(layout: Layout, count: number) {
-  const scenario = { version: 2 as const, layout, seed: 42, count: 1000 };
+  const scenario = { version: 2 as const, layout, seed: 42, count: 1000,
+    ...(layout === 'island' ? { map: starterMap() } : {}) };
   const app = await startServer({ host: '127.0.0.1', port: 0, navDelay, scenario });
   const signal = AbortSignal.timeout(seconds * 1000 + navDelay + 15000);
   const peers = Array.from({ length: count }, () => {
@@ -111,7 +113,7 @@ async function measure(layout: Layout, count: number) {
   }
 }
 
-for (const fixture of ['open', 'passage'] as const) {
+for (const fixture of ['island', 'open', 'passage'] as const) {
   if (layout && layout !== fixture) continue;
   for (const n of [2, 4]) {
     if (!clients || n === Number(clients)) await measure(fixture, n);

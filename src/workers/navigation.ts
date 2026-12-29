@@ -8,8 +8,13 @@ const { navDelay, sim }: { navDelay: number; sim: MessagePort } = workerData;
 let world: Arena;
 sim.on('message', (job: Request) => {
   if ('world' in job) {
-    world = job.world;
-    sim.postMessage(initialRoutes(world));
+    try {
+      const routes = initialRoutes(job.world);
+      world = job.world;
+      sim.postMessage({ routes });
+    } catch (e) {
+      sim.postMessage({ error: e instanceof Error ? e.message : 'Unable to route the starting trips.' });
+    }
     return;
   }
   if (job.revision !== world.revision) throw new Error('Unknown navigation revision');
