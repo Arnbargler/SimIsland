@@ -1,8 +1,9 @@
 import { corners, overlaps, polygon } from './geometry.js';
 import {
-  halfStreet, junctionReach, laneWidth, roadSections, stopDistance, streetPoint,
+  divisions, halfStreet, junctionReach, laneWidth, roadSections, stopDistance, streetPoint,
   type compileNetwork, type Road,
 } from './network.js';
+import { pathMetrics } from './roadPath.js';
 import type { Point } from './world.js';
 
 type Network = ReturnType<typeof compileNetwork>;
@@ -34,14 +35,22 @@ export function directedLanes(network: Network, bias = 0) {
     const road = roads.get(link.road)!;
     const start = link.start + (joined.has(link.from) ? stopDistance : 0);
     const end = link.end - (joined.has(link.to) ? stopDistance : 0);
-    const count = Math.ceil((end - start) / 2);
+    const count = Math.max(1, Math.ceil((end - start) / 2));
     return [1, -1].map(sign => {
-      const heading = road.axis === 'x' ? { x: sign, z: 0 } : { x: 0, z: sign };
-      const across = (heading.x - heading.z) * (laneWidth / 2 + bias);
+      const side = road.path || road.axis === 'x' ? sign : -sign;
+      const across = side * (laneWidth / 2 + bias);
+      function direction(at: number) {
+        if (!road.path) return road.axis === 'x' ? { x: sign, z: 0 } : { x: 0, z: sign };
+        // A path's positive normal is always on its right. Rotate the
+        // travel-side normal back to the tangent at this particular end.
+        const centre = streetPoint(road, at, 0), right = streetPoint(road, at, side);
+        return { x: right.z - centre.z, z: centre.x - right.x };
+      }
       const points = Array.from({ length: count + 1 }, (_, i) =>
-        streetPoint(road, start + (end - start) * i / count, across));
+        streetPoint(road, i === count ? end : start + (end - start) * i / count, across));
       if (sign < 0) points.reverse();
-      return { from: sign > 0 ? link.from : link.to, to: sign > 0 ? link.to : link.from, heading, points };
+      return { from: sign > 0 ? link.from : link.to, to: sign > 0 ? link.to : link.from,
+        heading: direction(sign > 0 ? start : end), endHeading: direction(sign > 0 ? end : start), points };
     });
   });
 }
@@ -55,7 +64,7 @@ export function movements(lanes: Lane[], junction: Junction) {
   const exits = lanes.filter(l => l.from === junction.id);
   return lanes.filter(l => l.to === junction.id).flatMap(entry =>
     exits.filter(exit => exit.to !== entry.from).map(exit => {
-      const d = entry.heading, e = exit.heading;
+      const d = entry.endHeading, e = exit.heading;
       const sign = d.x * e.z - d.z * e.x;
       const kind = sign > 0 ? 'Right' : sign < 0 ? 'Left' : 'Through';
       const label = compass({ x: -d.x, z: -d.z }) + ' → ' + compass(e) + ' · ' + kind;
@@ -74,9 +83,26 @@ export function vehicleBody(p: Point, heading: Point, vehicle: Vehicle) {
     -vehicle.width / 2, vehicle.width / 2);
 }
 
-// The street editor checks both directions between the stop bars. Sample
-// every 25 cm of the chord, using the tangent at the centred rear axle.
 export function bendConflicts(road: Road): string[] {
+  if (road.path) {
+    const { radius, sweep } = pathMetrics(road.path);
+    if (!sweep) return [];
+    // A circular arc has constant steering and a constant radial body
+    // envelope. Check both lanes across the entire piece, even when the
+    // bend is shorter than a pair of junction approaches. The outside
+    // boundary comes closest at the midpoint of each paved chord.
+    const tiles = divisions(road);
+    const chordFactor = Math.cos(sweep / (2 * tiles));
+    const half = laneWidth / 2;
+    return vehicles.filter(v => {
+      const minimum = v.wheelbase / Math.tan(v.lock * Math.PI / 180);
+      const reach = Math.max(v.wheelbase + v.front, v.rear);
+      return [radius - half, radius + half].some(r =>
+        r < minimum || v.width > laneWidth || Math.hypot(r + v.width / 2, reach) > (r + half) * chordFactor);
+    }).map(v => v.name);
+  }
+  // Legacy cosine arches have varying curvature. Sample every 25 cm of
+  // the chord between stop bars using the tangent at the centred rear axle.
   if (!road.bend) return [];
   const half = road.length / 2 - stopDistance, steps = Math.ceil(2 * half / .25);
   const reach = laneWidth / 2 + Math.max(...vehicles.map(v =>
@@ -147,7 +173,7 @@ function connector(sign: number, inset: number, vehicle: Vehicle): Arc[] {
 
 export function sweep(network: Network, movement: Movement, vehicle: Vehicle) {
   const { junction, entry, exit, sign } = movement;
-  const d = entry.heading, e = exit.heading;
+  const d = entry.endHeading, e = exit.heading;
   const start = entry.points.at(-1)!, end = exit.points[0];
   // Work in a local frame aligned with the incoming and outgoing roads.
   const inset = (start.x - junction.x) * e.x + (start.z - junction.z) * e.z;

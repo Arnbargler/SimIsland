@@ -76,7 +76,7 @@ test('touching lots fit, while overlaps and obstructed access paths fail', () =>
     assert.throws(() => place([back, inner]), /overlaps/);
   }
   const parallel = { ...street, id: 2, z: 38 };
-  assert.throws(() => place([back], [street, parallel]), /street/);
+  assert.throws(() => place([back], [street, parallel]), /road/);
 });
 
 test('a lot may extend past the street end if all its entrances still fit', () => {

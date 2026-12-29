@@ -29,7 +29,7 @@ test('the two profiles share sidewalks and the map enables only the tested profi
   assert.throws(() => load({ z: 460, bend: limit }));
   assert.throws(() => validateMap({ version: 1, lots: [], roads: [
     { ...road, bend: -20 }, { ...road, id: 2, axis: 'z' },
-  ] }), /curved street/);
+  ] }), /curved road/);
 });
 
 test('the collision sweep and overlay follow oblique edges, including inside a broad bounding box', () => {

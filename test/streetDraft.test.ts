@@ -83,7 +83,7 @@ test('closing a block aligns two nearby tips by extending only the shorter strai
     assert.equal(result.roads[0].length, 200);
     assert.equal(result.roads[0].crossing, -5);
     assert.deepEqual(result.roads[1], map.roads[1]);
-    assert.deepEqual(result.roads[2], road(3, 'x', 0, 100, 200, bend));
+    assert.deepEqual(result.roads[2], { ...road(3, 'x', 0, 100, 200, bend), crossings: [] });
     assert.deepEqual(lotGeometry(result.roads[0], result.lots[0]), lotGeometry(map.roads[0], map.lots[0]));
     assert.deepEqual(compileNetwork(result.roads).junctions.map(j => j.kind), ['corner', 'corner']);
   }
@@ -131,7 +131,7 @@ test('a curved tool never silently creates a straight road, shifts a bend or joi
   assert.equal(compileNetwork(end.roads).continuations.length, 2);
   const mid = { x: 0, z: -21 };
   assert.equal(streetTarget(compileNetwork(arc.roads), mid, radius).road, undefined);
-  assert.throws(() => draw(arc, mid, { x: 0, z: 160 }), /curved street/);
+  assert.throws(() => draw(arc, mid, { x: 0, z: 160 }), /curved road/);
 });
 
 test('offset curved ends and obstructed lots remain invalid even with snapping enabled', () => {

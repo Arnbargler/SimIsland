@@ -48,7 +48,7 @@ export function createTurnPanel(host: HTMLElement, redraw: () => void) {
       check = undefined;
       route.replaceChildren();
       result.style.color = '';
-      result.textContent = 'Connect two streets to inspect turns.';
+      result.textContent = 'Select a perpendicular junction to inspect turns.';
       return;
     }
     const choices = movements(lanes, junction);

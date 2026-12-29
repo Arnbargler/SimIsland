@@ -1,5 +1,6 @@
 import type { Rect } from './world.js';
-import { compileNetwork, crossingWidth, maxBend, roadGeometry, type Road } from './network.js';
+import { readPath } from './roadPath.js';
+import { pathRoad, compileNetwork, crossingWidth, maxBend, roadGeometry, type Road } from './network.js';
 import { lotGeometry, validateLots, type Lot } from './lots.js';
 export { lotGeometry, type Lot } from './lots.js';
 export { crossingWidth, halfStreet, laneWidth, roadGeometry, sidewalkWidth, streetPoint, type Road } from './network.js';
@@ -135,29 +136,44 @@ function metres(value: unknown, name: string, min: number, max: number) {
 export function validateMap(input: unknown): IslandMap {
   const data = record(input);
   if (data.version !== 1) throw new Error('Expected a SimIsland map, version 1.');
-  if (!Array.isArray(data.roads) || !data.roads.length || data.roads.length > 8) {
-    throw new Error('Place 1 to 8 streets before starting or saving.');
+  if (!Array.isArray(data.roads) || !data.roads.length) {
+    throw new Error('Place at least one road before starting or saving.');
   }
   if (!Array.isArray(data.lots) || data.lots.length > 32) throw new Error('Expected a list of up to 32 lots.');
   const roads: Road[] = [], lots: Lot[] = [];
+  const ids = new Set<number>();
   for (const item of data.roads) {
     const r = record(item);
-    const id = integer(r.id, 'Street ID', 1, 2147483647);
-    if (roads.some(road => road.id === id)) throw new Error(`Duplicate street ID ${id}.`);
-    if (r.axis !== 'x' && r.axis !== 'z') throw new Error('Streets run east–west or north–south.');
-    const road: Road = { id, axis: r.axis, x: metres(r.x, 'Street X', -500, 500), z: metres(r.z, 'Street Z', -500, 500),
-      length: integer(r.length, 'Street length', 40, 800), crossing: metres(r.crossing, 'Crossing offset', -500, 500) };
-    if (Math.abs(road.crossing) + crossingWidth / 2 + 10 > road.length / 2) {
-      throw new Error('Leave 10 m between the crossing edge and each street end.');
+    const id = integer(r.id, 'Road ID', 1, 2147483647);
+    if (ids.has(id)) throw new Error(`Duplicate road ID ${id}.`);
+    ids.add(id);
+    if (r.lanes !== undefined && r.lanes !== 2) throw new Error('Only two-lane roads are enabled for testing.');
+    let road: Road;
+    if (r.path !== undefined) {
+      if (r.bend !== undefined) throw new Error('Only one curve definition per road is allowed.');
+      road = pathRoad(id, readPath(r.path));
+    } else {
+      if (r.axis !== 'x' && r.axis !== 'z') throw new Error('Choose a road direction.');
+      road = { id, axis: r.axis, x: metres(r.x, 'Road X', -500, 500), z: metres(r.z, 'Road Z', -500, 500),
+        length: integer(r.length, 'Road length', 40, 800),
+        crossing: r.crossings === undefined ? metres(r.crossing, 'Crossing offset', -500, 500) : 0 };
+      if (Math.abs(road.crossing) + crossingWidth / 2 + 10 > road.length / 2) {
+        throw new Error('Leave 10 m between the crossing edge and each road end.');
+      }
+      if (r.bend !== undefined && r.bend !== 0) {
+        const limit = maxBend(road.length);
+        road.bend = integer(r.bend, 'Road bend', -limit, limit);
+      }
     }
-    if (r.lanes !== undefined && r.lanes !== 2) throw new Error('Only two-lane streets are enabled for testing.');
-    if (r.bend !== undefined && r.bend !== 0) {
-      const limit = maxBend(road.length);
-      road.bend = integer(r.bend, 'Street bend', -limit, limit);
+    if (r.crossings !== undefined) {
+      if (!Array.isArray(r.crossings) || r.crossings.some(x => !Number.isFinite(x) || Math.abs(x) > road.length / 2)) {
+        throw new Error('Keep each crosswalk on its road.');
+      }
+      road.crossings = [...r.crossings].sort((a, b) => a - b);
     }
     const { footprint } = roadGeometry(road);
     // Leave room to walk around every end even on a boundary street.
-    if (!inside(footprint, 4)) throw new Error('Keep streets and sidewalks 4 m inside the island edge.');
+    if (!inside(footprint, 4)) throw new Error('Keep roads and sidewalks 4 m inside the island edge.');
     roads.push(road);
   }
   roads.sort((a, b) => a.id - b.id);
@@ -170,11 +186,11 @@ export function validateMap(input: unknown): IslandMap {
     const id = integer(l.id, 'Lot ID', 1, 2147483647);
     if (lots.some(lot => lot.id === id)) throw new Error(`Duplicate lot ID ${id}.`);
     const road = roads.find(r => r.id === l.road);
-    if (!road) throw new Error(`Lot ${id} needs a street.`);
-    if (l.side !== -1 && l.side !== 1) throw new Error('Choose a side of the street.');
-    const lot: Lot = { id, road: road.id, side: l.side, offset: metres(l.offset, 'Lot offset', -500, 500),
+    if (!road) throw new Error(`Lot ${id} needs a road.`);
+    if (l.side !== -1 && l.side !== 1) throw new Error('Choose a side of the road.');
+    const lot: Lot = { id, road: road.id, side: l.side, offset: metres(l.offset, 'Lot offset', -1200, 1200),
       width: metres(l.width, 'Lot width', 6, 500), depth: metres(l.depth, 'Lot depth', 6, 500) };
-    if (Math.abs(lot.offset) > road.length / 2) throw new Error('Keep the lot entrance on its street.');
+    if (Math.abs(lot.offset) > road.length / 2) throw new Error('Keep the lot entrance on its road.');
     if (l.setback !== undefined && l.setback !== 0) lot.setback = metres(l.setback, 'Lot setback', 0, 100);
     if (l.driveway !== undefined && typeof l.driveway !== 'boolean') throw new Error('Driveway must be true or false.');
     if (l.driveway) lot.driveway = true;
@@ -183,4 +199,13 @@ export function validateMap(input: unknown): IslandMap {
   lots.sort((a, b) => a.id - b.id);
   validateLots(roads, lots, bounds, network);
   return { version: 1, roads, lots };
+}
+
+// Freeze historical preset and file crossings once when entering the
+// editor. Subsequent edits never add, move, hide or restore a stripe.
+export function editableMap(map: IslandMap): IslandMap {
+  const network = compileNetwork(map.roads);
+  const roads = network.passages.map(({ road, offsets }) =>
+    road.crossings ? road : { ...road, crossing: 0, crossings: [...offsets] });
+  return { ...map, roads };
 }

@@ -1,3 +1,5 @@
+import { pathConnection, pavePathJoin, type PathJoin } from './pathJoins.js';
+import { pathMetrics, pathPoint, pathStation, type RoadPath } from './roadPath.js';
 import type { Point, Rect } from './world.js';
 import { corners, extent, overlaps, polygon } from './geometry.js';
 export { corners, overlaps } from './geometry.js';
@@ -11,7 +13,9 @@ export interface Road {
   axis: 'x' | 'z';
   length: number;
   bend?: number; // signed displacement at midspan, in metres
-  crossing: number; // signed distance from the centre along the street
+  crossing: number; // legacy single offset for old maps and recordings
+  crossings?: number[]; // explicit stations, including an empty list for new roads
+  path?: RoadPath;
 }
 
 // Widths are simulation design values. Only the two-lane profile is in
@@ -41,6 +45,7 @@ export function maxBend(length: number, radius = minRadius) {
 // at each end leaves room for a perpendicular junction and stop line.
 // Along is a station on the chord. Across is measured along its local normal.
 export function streetPoint(road: Road, along: number, across: number): Point {
+  if (road.path) return pathPoint(road.path, along, across);
   const run = road.length - 2 * straightEnd;
   if (road.bend && Math.abs(along) < run / 2) {
     const angle = 2 * Math.PI * along / run;
@@ -55,8 +60,49 @@ export function streetPoint(road: Road, along: number, across: number): Point {
 
 // Fixed stations keep the kerb and every attached lot still when a
 // crossing moves. Clip intermediate stripe ends against those same edges.
+export function pathRoad(id: number, path: RoadPath): Road {
+  const { length } = pathMetrics(path);
+  if (length < 12) throw new Error('Choose road ends at least 12 m apart.');
+  const centre = pathPoint(path, 0, 0);
+  return { id, axis: 'x', ...centre, length, crossing: 0, crossings: [], path };
+}
+
+export function roadStation(road: Road, p: Point) {
+  if (road.path) return pathStation(road.path, p);
+  const l = road.length / 2;
+  const at = Math.min(l, Math.max(-l, p[road.axis] - road[road.axis]));
+  if (!road.bend) return at;
+  // Project onto the actual chord segments, including the two straight ends.
+  let station = at, best = Infinity;
+  for (const tile of roadSections(road, -1, 1)) {
+    const points = corners(tile);
+    const a = (tile.outline ? points[0][road.axis] + points[3][road.axis] :
+      2 * (road.axis === 'x' ? tile.minX : tile.minZ)) / 2 - road[road.axis];
+    const b = (tile.outline ? points[1][road.axis] + points[2][road.axis] :
+      2 * (road.axis === 'x' ? tile.maxX : tile.maxZ)) / 2 - road[road.axis];
+    const start = streetPoint(road, a, 0), end = streetPoint(road, b, 0);
+    const dx = end.x - start.x, dz = end.z - start.z;
+    const t = Math.max(0, Math.min(1, ((p.x - start.x) * dx + (p.z - start.z) * dz) / (dx * dx + dz * dz)));
+    const d = Math.hypot(p.x - start.x - dx * t, p.z - start.z - dz * t);
+    if (d < best) { best = d; station = a + t * (b - a); }
+  }
+  return station;
+}
+
 const spacing = 3;
+export function divisions(road: Road) {
+  return road.path?.kind === 'line' ? 1 : Math.ceil(road.length / 2);
+}
 export function pavementPoint(road: Road, station: number, across: number): Point {
+  if (road.path) {
+    const half = road.length / 2;
+    if (road.path.kind === 'line' || Math.abs(station) >= half) return streetPoint(road, station, across);
+    const step = road.length / divisions(road), n = (station + half) / step;
+    const low = Math.floor(n) * step - half;
+    const a = streetPoint(road, low, across), b = streetPoint(road, low + step, across);
+    const t = n - Math.floor(n);
+    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  }
   const limit = road.length / 2 - straightEnd;
   if (!road.bend || Math.abs(station) >= limit || station % spacing === 0) return streetPoint(road, station, across);
   const low = Math.max(-limit, Math.floor(station / spacing) * spacing);
@@ -68,7 +114,7 @@ export function pavementPoint(road: Road, station: number, across: number): Poin
 
 export function strip(road: Road, start: number, end: number, near: number, far: number): Rect {
   const a = pavementPoint(road, start, near), b = pavementPoint(road, end, far);
-  if (road.bend && start < road.length / 2 - straightEnd && end > straightEnd - road.length / 2) {
+  if (road.path || road.bend && start < road.length / 2 - straightEnd && end > straightEnd - road.length / 2) {
     return polygon([a, pavementPoint(road, end, near), b, pavementPoint(road, start, far)]);
   }
   return { minX: Math.min(a.x, b.x), minZ: Math.min(a.z, b.z),
@@ -77,6 +123,20 @@ export function strip(road: Road, start: number, end: number, near: number, far:
 
 export function roadSections(road: Road, near: number, far: number,
                              start = -road.length / 2, end = road.length / 2) {
+  if (road.path) {
+    const step = road.length / divisions(road);
+    const tiles: Rect[] = [];
+    let from = start;
+    for (let i = 1; i < divisions(road); i++) {
+      const at = i * step - road.length / 2;
+      if (at <= start + 1e-8) continue;
+      if (at >= end - 1e-8) break;
+      tiles.push(strip(road, from, at, near, far));
+      from = at;
+    }
+    tiles.push(strip(road, from, end, near, far));
+    return tiles;
+  }
   if (!road.bend) return [strip(road, start, end, near, far)];
   const limit = road.length / 2 - straightEnd;
   const cuts = [start];
@@ -139,11 +199,22 @@ function square(p: Point, r: number): Rect {
 function connectionsFor(roads: Road[]) {
   const junctions: Junction[] = [];
   const continuations: Continuation[] = [];
+  const pathJoins: PathJoin[] = [];
   const footprints = roads.map(road => roadSections(road, -halfStreet, halfStreet));
+  const boxes = footprints.map(tiles => extent(tiles.flatMap(corners)));
   for (let i = 0; i < roads.length; i++) {
     const a = roads[i];
     for (let k = i + 1; k < roads.length; k++) {
       const b = roads[k];
+      if (!overlaps(boxes[i], boxes[k], streetClearance)) continue;
+      if (a.path || b.path) {
+        const join = pathConnection(a, b);
+        if (join) pathJoins.push(join);
+        else if (footprints[i].some(left => footprints[k].some(right => overlaps(left, right, streetClearance)))) {
+          throw new Error('Connect the tips or leave 12 m between road edges. Curves join at their ends.');
+        }
+        continue;
+      }
       if (a.axis === b.axis) {
         const axis = a.axis, across = axis === 'x' ? 'z' : 'x';
         const [before, after] = a[axis] < b[axis] ? [a, b] : [b, a];
@@ -160,26 +231,26 @@ function connectionsFor(roads: Road[]) {
       const dz = v.length / 2 - Math.abs(h.z - v.z);
       if (a.axis === b.axis || dx < 0 || dz < 0) {
         if (footprints[i].some(left => footprints[k].some(right => overlaps(left, right, streetClearance)))) {
-          throw new Error(`Snap the streets together or leave ${streetClearance} m between their edges.`);
+          throw new Error(`Snap the roads together or leave ${streetClearance} m between their edges.`);
         }
         continue;
       }
       if ((h.bend && dx !== 0) || (v.bend && dz !== 0)) {
-        throw new Error('Join a curved street at its end. Through junctions require a straight street.');
+        throw new Error('Join a curved road at its end. Through junctions require a straight road.');
       }
       if ((dx > 0 && dx < minimumArm) || (dz > 0 && dz < minimumArm)) {
-        throw new Error('Snap to the junction or extend the street at least ' + minimumArm + ' m beyond it.');
+        throw new Error('Snap to the junction or extend the road at least ' + minimumArm + ' m beyond it.');
       }
       const p = { x: v.x, z: h.z };
       if (junctions.some(j => (j.horizontal === h.id && Math.abs(j.x - p.x) < minimumJunctionSpacing) ||
                               (j.vertical === v.id && Math.abs(j.z - p.z) < minimumJunctionSpacing))) {
-        throw new Error('Leave at least ' + minimumJunctionSpacing + ' m between junction centres for the crossings.');
+        throw new Error('Leave at least ' + minimumJunctionSpacing + ' m between junction centres for the approaches.');
       }
       junctions.push({ ...p, id: 'join-' + h.id + '-' + v.id, horizontal: h.id, vertical: v.id,
         kind: dx > 0 && dz > 0 ? 'four-way' : dx > 0 || dz > 0 ? 'T' : 'corner', footprint: square(p, halfStreet) });
     }
   }
-  return { junctions, continuations };
+  return { junctions, continuations, pathJoins };
 }
 
 export function junctionsFor(roads: Road[]) {
@@ -213,7 +284,7 @@ interface Crossing {
 // swept collision tiles together, in the same order on server and client.
 export function compileNetwork(input: Road[]) {
   const roads = [...input].sort((a, b) => a.id - b.id);
-  const { junctions, continuations } = connectionsFor(roads);
+  const { junctions, continuations, pathJoins } = connectionsFor(roads);
   const links: StreetLink[] = [], passages: StreetPassages[] = [], crossings: Crossing[] = [];
   const surfaces: Rect[] = [], sidewalks: Rect[] = [], barriers: Rect[] = [], kerbs: Rect[] = [], dashes: Rect[] = [];
   const stopLines: Rect[] = [], cornerTiles: Rect[] = [];
@@ -223,23 +294,49 @@ export function compileNetwork(input: Road[]) {
   for (const road of roads) {
     const l = road.length / 2;
     const cuts = junctions.filter(j => (road.axis === 'x' ? j.horizontal : j.vertical) === road.id)
-      .map(j => ({ at: j[road.axis] - road[road.axis], id: j.id, joined: true }))
-      .sort((a, b) => a.at - b.at);
+      .map(j => ({ at: j[road.axis] - road[road.axis], id: j.id, joined: true, trim: k }));
+    for (const j of pathJoins) {
+      const leg = j.legs.find(l => l.road === road);
+      if (leg) cuts.push({ at: leg.at, id: j.id, joined: false, trim: j.reach });
+    }
+    cuts.sort((a, b) => a.at - b.at);
+    for (let i = 1; i < cuts.length; i++) {
+      const left = cuts[i - 1], right = cuts[i];
+      const margin = (l: typeof left) => l.joined ? stopDistance + 1 : l.trim;
+      if (right.at - left.at < margin(left) + margin(right) + 2) {
+        throw new Error('Leave more space between road connections.');
+      }
+    }
     // A continuation shares a lane node, with no junction furniture or
     // pedestrian route around the end of either segment.
     const previous = continuations.find(c => c.after === road.id);
     const following = continuations.find(c => c.before === road.id);
+    if ((previous && cuts[0]?.at === -l) || (following && cuts.at(-1)?.at === l)) {
+      throw new Error('Move the junction away from the joint between pieces.');
+    }
     const start = cuts[0]?.at !== -l, end = cuts.at(-1)?.at !== l;
-    if (start) cuts.unshift({ at: -l, id: previous?.id ?? 'start-' + road.id, joined: false });
-    if (end) cuts.push({ at: l, id: following?.id ?? 'end-' + road.id, joined: false });
+    if (start) cuts.unshift({ at: -l, id: previous?.id ?? 'start-' + road.id, joined: false, trim: 0 });
+    if (end) cuts.push({ at: l, id: following?.id ?? 'end-' + road.id, joined: false, trim: 0 });
     const offsets: number[] = [];
     passages.push({ road, offsets, openStart: start && !previous, openEnd: end && !following });
 
     function solid(a: number, b: number, insideJoin: boolean) {
+      if (b <= a + 1e-8) return;
       barriers.push(...roadSections(road, -w, w, a, b));
       if (!insideJoin) {
         kerbs.push(...roadSections(road, -w, -w + .2, a, b), ...roadSections(road, w - .2, w, a, b));
         for (let u = a + 1; u + 3 <= b; u += 6) dashes.push(strip(road, u, u + 3, -.13, .13));
+      }
+      if (road.path && !insideJoin) {
+        // Rotated tiles have no axis-aligned corners in the visibility graph.
+        // Keep both sidewalks navigable along the inside of a tight arc.
+        const count = road.path.kind === 'line' ? 1 : Math.ceil((b - a) / 7);
+        for (let i = 0; i <= count; i++) for (const sign of [-1, 1]) {
+          guides.push(streetPoint(road, a + (b - a) * i / count, sign * (w + sidewalkWidth / 2)));
+        }
+        for (const at of [a - 2.5, b + 2.5]) for (const sign of [-1, 1]) {
+          guides.push(streetPoint(road, at, sign * (w + sidewalkWidth / 2)));
+        }
       }
       if (road.bend && !insideJoin) {
         // Sparse sidewalk vertices support navigation around a long bow.
@@ -255,7 +352,7 @@ export function compileNetwork(input: Road[]) {
     for (let i = 1; i < cuts.length; i++) {
       const left = cuts[i - 1], right = cuts[i];
       links.push({ road: road.id, from: left.id, to: right.id, start: left.at, end: right.at });
-      const a = left.at + (left.joined ? k : 0), b = right.at - (right.joined ? k : 0);
+      const a = left.at + left.trim, b = right.at - right.trim;
       sidewalks.push(...roadSections(road, -h, -w, a, b), ...roadSections(road, w, h, a, b));
       // Only the inbound lane has a stop bar. It leaves a metre to the stripes.
       const laneSign = road.axis === 'x' ? 1 : -1;
@@ -264,8 +361,8 @@ export function compileNetwork(input: Road[]) {
         -laneSign * (w - .25), -laneSign * .25));
       if (right.joined) stopLines.push(strip(road, endStop - .4, endStop,
         laneSign * .25, laneSign * (w - .25)));
-      let cursor = left.at + (left.joined ? w : 0);
-      const finish = right.at - (right.joined ? w : 0);
+      let cursor = left.joined ? left.at + w : a;
+      const finish = right.joined ? right.at - w : b;
       surfaces.push(...roadSections(road, -w, w, cursor, finish));
       function mark(offset: number, automatic: boolean) {
         solid(cursor, offset - crossingWidth / 2, left.joined && cursor < a);
@@ -273,6 +370,31 @@ export function compileNetwork(input: Road[]) {
         crossings.push({ road: road.id, offset, automatic, ...marking(road, offset) });
         cursor = offset + crossingWidth / 2;
       }
+      if (road.crossings !== undefined) {
+        // Split the solid road at authored stripes only. Terminate kerbs
+        // at rounded junctions even on approaches with no crosswalk.
+        if (left.joined) { solid(cursor, a, true); cursor = a; }
+        const margin = crossingWidth / 2;
+        for (const offset of road.crossings) {
+          if (offset < left.at || offset >= right.at) continue;
+          const lo = offset - margin, hi = offset + margin;
+          if (lo < a + (left.joined ? 0 : clearance) - 1e-7 ||
+              hi > b - (right.joined ? 0 : clearance) + 1e-7 ||
+              (left.joined && hi > startStop && lo < startStop + .4) ||
+              (right.joined && lo < endStop && hi > endStop - .4)) {
+            throw new Error('Move the crosswalk clear of the road end, corner or stop line.');
+          }
+          if (offsets.length && offset - offsets[offsets.length - 1] < crossingWidth + clearance - 1e-7) {
+            throw new Error('Leave 10 m between crosswalk edges.');
+          }
+          mark(offset, false);
+        }
+        solid(cursor, b, false);
+        if (right.joined) solid(b, finish, true);
+        continue;
+      }
+      // Reconstruct the historical stripes for version 1 recordings
+      // created before the editor stored an explicit list on every road.
       if (left.joined) mark(a + crossingWidth / 2, true);
       // Retain the authored offset in the file. When a junction consumes its
       // space, removing that junction restores the original crossing.
@@ -281,6 +403,9 @@ export function compileNetwork(input: Road[]) {
           road.crossing <= b - (right.joined ? crossingWidth : 0) - margin) mark(road.crossing, false);
       if (right.joined) mark(b - crossingWidth / 2, true);
       solid(cursor, finish, right.joined);
+    }
+    if (road.crossings && road.crossings.length !== offsets.length) {
+      throw new Error('Keep every crosswalk on its road.');
     }
   }
 
@@ -331,5 +456,6 @@ export function compileNetwork(input: Road[]) {
         across === -other.length / 2 ? -w : -k, across === other.length / 2 ? w : k));
     }
   }
-  return { junctions, continuations, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, stopLines, guides, cornerTiles };
+  for (const join of pathJoins) pavePathJoin(join, surfaces, barriers, sidewalks, kerbs, cornerTiles, guides);
+  return { junctions, continuations, pathJoins, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, stopLines, guides, cornerTiles };
 }

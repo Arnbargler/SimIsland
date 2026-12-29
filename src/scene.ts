@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './map.js';
+import { insetLot } from './lots.js';
 import { corners, expanded } from './geometry.js';
 import { compileNetwork } from './network.js';
 import type { Point, Rect } from './world.js';
@@ -37,11 +38,6 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
     tint.setHex(color);
     for (let k = 0; k < points.length; k++) colors.push(tint.r, tint.g, tint.b);
   }
-  function inset(rect: Rect, amount: number): Rect {
-    return { minX: rect.minX + amount, maxX: rect.maxX - amount,
-      minZ: rect.minZ + amount, maxZ: rect.maxZ - amount };
-  }
-
   const roads = new Map(map.roads.map(road => [road.id, road]));
   const network = compileNetwork(map.roads);
   for (const path of network.sidewalks) fill(path, 0x70858d);
@@ -67,15 +63,20 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
     const road = roads.get(lot.road)!;
     const { footprint, pad, walk, drive } = lotGeometry(road, lot);
     fill(footprint, 0x548984);
-    fill(inset(footprint, .16), 0x214d4b);
+    fill(insetLot(footprint, .16), 0x214d4b);
     fill(walk, 0x70858d);
     if (drive) fill(drive, 0x49616b);
     fill(pad, 0x7293a1);
-    fill(inset(pad, .25), 0x456373);
+    fill(insetLot(pad, .25), 0x456373);
     const col = i % cols, row = Math.floor(i / cols);
     ink.fillText('LOT ' + String(lot.id).padStart(2, '0'), col * 192 + 96, row * 64 + 32, 178);
     const x = (pad.minX + pad.maxX) / 2, z = (pad.minZ + pad.maxZ) / 2;
-    const w = Math.min(12, (pad.maxX - pad.minX) * .55, pad.maxZ - pad.minZ), h = w / 3;
+    // Keep the horizontal label within a rotated pad's inscribed circle.
+    const ring = pad.outline;
+    const w = ring ? Math.min(12, ...[1, 3].map(i =>
+      .45 * Math.hypot(ring[i].x - ring[0].x, ring[i].z - ring[0].z))) :
+      Math.min(12, (pad.maxX - pad.minX) * .55, pad.maxZ - pad.minZ);
+    const h = w / 3;
     const l = col / cols, r = (col + 1) / cols, t = 1 - row / rows, b = 1 - (row + 1) / rows;
     labels.push(x - w, .66, z - h, x - w, .66, z + h, x + w, .66, z + h,
                 x - w, .66, z - h, x + w, .66, z + h, x + w, .66, z - h);

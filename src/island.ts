@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
 import { bounds, districtMargin, lotGeometry, roadGeometry, engineeringMap, validateMap } from './map.js';
-import { compileNetwork, type StreetPassages } from './network.js';
-import { clearSegment, indexWalls, visibilityGraph } from './navigation.js';
+import { compileNetwork, halfStreet, roadSections, type StreetPassages } from './network.js';
+import { planes } from './geometry.js';
+import { insetLot } from './lots.js';
+import { clearSegment, indexWalls, turnMargin, visibilityGraph } from './navigation.js';
 import type { Point, Rect } from './world.js';
 
 export interface District {
@@ -22,33 +24,39 @@ function outside(x: number, z: number, box: Rect, gap: number) {
 // from duplicating a site. Expand on small maps until the population fits.
 function sites(arena: Arena, regions: Rect[], asphalt: Rect[], sample: Sample) {
   const { seed, count } = arena.scenario;
-  const used = new Set<number>();
+  // Keep the original lattice for legacy maps and their replay hashes.
+  // A diagonal can span most of the island inside its bounding box.
+  const paths = arena.scenario.map?.roads.some(r => r.path);
   const pool: (Point & { order: number })[] = [];
   const step = 2.5;
   const width = Math.ceil((bounds.maxX - bounds.minX) / step);
   const height = Math.ceil((bounds.maxZ - bounds.minZ) / step);
   const left = Math.ceil(bounds.minX / step), top = Math.ceil(bounds.minZ / step);
-  for (let margin = districtMargin; margin < 2 * step * Math.max(width, height); margin *= 2) {
-    for (const area of regions) {
-      const xmin = Math.max(left + 1, Math.ceil((area.minX - margin) / step));
-      const xmax = Math.min(left + width - 1, Math.floor((area.maxX + margin) / step));
-      const zmin = Math.max(top + 1, Math.ceil((area.minZ - margin) / step));
-      const zmax = Math.min(top + height - 1, Math.floor((area.maxZ + margin) / step));
-      for (let iz = zmin; iz <= zmax; iz++) {
-        for (let ix = xmin; ix <= xmax; ix++) {
-          const key = (iz - top) * width + ix - left;
-          if (used.has(key)) continue;
-          used.add(key);
-          const x = ix * step + sample(seed, key, 0, 4) - .5;
-          const z = iz * step + sample(seed, key, 0, 5) - .5;
-          // Leave turning space near corners and keep starts and
-          // automatic destinations clear of the crossing itself.
-          if (arena.walls.every(w => outside(x, z, w, 1.5)) && asphalt.every(w => outside(x, z, w, 1))) {
-            pool.push({ x, z, order: sample(seed, key, 0, 6) });
-          }
-        }
-      }
+  const used = new Uint8Array(width * height);
+  // Mark exclusions once, touching only the lattice near each tile. For
+  // obstacles include the full ±0.5 m jitter, then test the actual site.
+  function visit(box: Rect, margin: number, gap?: number) {
+    const edges = paths && box.outline ? planes(box) : undefined;
+    const xmin = Math.max(left + 1, Math.ceil((box.minX - margin) / step));
+    const xmax = Math.min(left + width - 1, Math.floor((box.maxX + margin) / step));
+    const zmin = Math.max(top + 1, Math.ceil((box.minZ - margin) / step));
+    const zmax = Math.min(top + height - 1, Math.floor((box.maxZ + margin) / step));
+    for (let iz = zmin; iz <= zmax; iz++) for (let ix = xmin; ix <= xmax; ix++) {
+      const key = (iz - top) * width + ix - left;
+      if (used[key]) continue;
+      const x = ix * step + sample(seed, key, 0, 4) - .5;
+      const z = iz * step + sample(seed, key, 0, 5) - .5;
+      const clearance = gap ?? margin;
+      if (edges?.some(n => x * n.x + z * n.z > n.d + clearance)) continue;
+      if (gap === undefined) pool.push({ x, z, order: sample(seed, key, 0, 6) });
+      else if (outside(x, z, box, gap)) continue;
+      used[key] = 1;
     }
+  }
+  for (const wall of arena.walls) visit(wall, 1.5 + .5, 1.5);
+  for (const surface of asphalt) visit(surface, 1 + .5, 1);
+  for (let margin = districtMargin; margin < 2 * step * Math.max(width, height); margin *= 2) {
+    for (const area of regions) visit(area, margin);
     if (pool.length >= Math.max(1200, 4 * count)) break;
   }
   if (pool.length < count) throw new Error('Insufficient room for the chosen population.');
@@ -57,9 +65,11 @@ function sites(arena: Arena, regions: Rect[], asphalt: Rect[], sample: Sample) {
 
 export function compileIsland(s: Scenario, sample: Sample): Arena {
   const map = validateMap(s.map === undefined ? engineeringMap() : s.map);
-  const roads = map.roads.map(roadGeometry);
+
   const { barriers, passages, surfaces, guides } = compileNetwork(map.roads);
   const lots = map.lots.map(l => lotGeometry(map.roads.find(r => r.id === l.road)!, l));
+  // The visibility graph derives its own corners for axis-aligned pads.
+  for (const { pad } of lots) if (pad.outline) guides.push(...insetLot(pad, -turnMargin).outline!);
   const walls = [...barriers, ...lots.map(l => l.pad)];
   const radius = .65;
   const id = createHash('sha256').update(JSON.stringify(map)).digest('hex');
@@ -69,7 +79,8 @@ export function compileIsland(s: Scenario, sample: Sample): Arena {
     bounds: { ...bounds }, radius, walls, index: indexWalls(bounds, walls, radius),
     starts: [], goals: [],
   };
-  const pool = sites(arena, [...roads, ...lots].map(a => a.footprint), surfaces, sample);
+  const regions = map.roads.flatMap(r => r.path ? roadSections(r, -halfStreet, halfStreet) : [roadGeometry(r).footprint]);
+  const pool = sites(arena, [...regions, ...lots.map(l => l.footprint)], surfaces, sample);
   arena.starts = pool.slice(0, s.count);
   arena.district = { graph: visibilityGraph(arena, guides), sites: pool, passages };
   return arena;

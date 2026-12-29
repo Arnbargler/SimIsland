@@ -14,6 +14,9 @@ const files = new Map([
   ['/', 'public/index.html'],
   ['/style.css', 'public/style.css'],
   ['/network.js', 'dist/src/network.js'],
+  ['/roadPath.js', 'dist/src/roadPath.js'],
+  ['/pathJoins.js', 'dist/src/pathJoins.js'],
+  ['/roadTools.js', 'dist/src/roadTools.js'],
   ['/geometry.js', 'dist/src/geometry.js'],
   ['/lots.js', 'dist/src/lots.js'],
   ['/turns.js', 'dist/src/turns.js'],
@@ -57,7 +60,9 @@ const server = createServer((request, response) => {
   });
 });
 
-const sockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
+// A reset carries the entire map. Leave headroom for the request envelope
+// and JSON serialisation while still bounding inbound message size.
+const sockets = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 const clients = new Map<number, WebSocket>();
 const initialized = new Set<number>();
 let nextId = 1;

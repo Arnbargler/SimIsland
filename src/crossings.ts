@@ -12,7 +12,7 @@ function traversal({ road, offsets, openStart, openEnd }: StreetPassages, a: Poi
   const half = crossingWidth / 2;
   // A crossing on a bend has its own tangent and normal. A straight
   // street only needs one projection, regardless of its crossing count.
-  if (road.bend) for (const center of offsets) {
+  if (road.bend || road.path) for (const center of offsets) {
     const origin = streetPoint(road, center, 0), side = streetPoint(road, center, 1);
     const nx = side.x - origin.x, nz = side.z - origin.z;
     const distance = (p: Point) => (p.x - origin.x) * nx + (p.z - origin.z) * nz;
@@ -22,6 +22,7 @@ function traversal({ road, offsets, openStart, openEnd }: StreetPassages, a: Poi
     const dx = a.x + t * (b.x - a.x) - origin.x, dz = a.z + t * (b.z - a.z) - origin.z;
     if (Math.abs(dx * nz - dz * nx) <= half) return guides(center, t, start, end);
   }
+  if (road.path) return;
   const start = a[across] - road[across], end = b[across] - road[across];
   if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) return;
   const t = start / (start - end);

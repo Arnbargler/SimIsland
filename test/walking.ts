@@ -39,7 +39,7 @@ function checkPairs(run: Session, x: Float64Array, z: Float64Array, order: numbe
 
 // Check every step, including turns, on either street orientation. The
 // broad phase below uses the previous position, independently of steering.
-export function walkDistrict(t: TestContext, map: IslandMap, stop: number, revision: string) {
+export function measureDistrict(t: TestContext, map: IslandMap, stop: number, revision: string) {
   const count = 1000, seed = 42;
   const arena = generateArena({ version: 2, layout: 'island', map, count, seed });
   assert.equal(arena.revision, revision);
@@ -155,11 +155,18 @@ export function walkDistrict(t: TestContext, map: IslandMap, stop: number, revis
   t.diagnostic(`Final five minutes, ${active} distinct arrivals. Trips per minute ${late.map(w => w.trips).join(', ')}`);
   t.diagnostic(`Complete crossings by direction: ${totals.map(v => v.back + '/' + v.forward).join(', ')}`);
   assert.equal(completed, c.completed);
-  assert.ok(windows.every(w => w.trips >= 2000), 'trip count collapsed');
   assert.equal(active, count, 'every shape must still be completing trips at the end');
   assert.ok(longestGap < 5 * minute, 'a shape went five minutes without arriving');
   const replay = verifyIncident(run.capture());
   assert.equal(replay.checkpoints, Math.ceil(stop / HZ) + 1);
   assert.equal(replay.completed, c.completed);
   return { totals, windows };
+}
+
+// The compact districts share a throughput floor. Longer routes on a
+// dispersed island have a separate, deterministic trip-count regression.
+export function walkDistrict(t: TestContext, map: IslandMap, stop: number, revision: string) {
+  const result = measureDistrict(t, map, stop, revision);
+  assert.ok(result.windows.every(w => w.trips >= 2000), 'trip count collapsed');
+  return result;
 }

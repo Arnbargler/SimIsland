@@ -1,8 +1,8 @@
 # SimIsland
 
-**Stage 2.1.3 is ready for LAN testing.** Colossus runs the 1 km² island with 1,000 pedestrians. On Thinker, press **E → Street** to choose **Straight** or **Curved**. Snap the ends together, close a block and check a bend against all five vehicle sizes as you draw.
+**Stage 2.1.4 is ready for LAN testing.** Press **E → Roads** on Thinker. The six icons offer straight and angled roads, a 45° diagonal, a three-click curve and two soft 90° bends. Draw as many roads as fit. Use **Crosswalk** to add stripes where pedestrians should cross.
 
-**Functional before pretty.** The blue rectangles are solid building pads. Vehicles are 2D clearance previews. Moving traffic is on hold while we review the road pieces and editor. See the [street editor guide](STAGE-2.1.3.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
+**Functional before pretty.** Colossus runs the 1 km² island with 1,000 pedestrians. The blue rectangles are solid building pads. Vehicles are 2D clearance previews. Moving traffic stays on hold while we review the editor. See the [road editor guide](STAGE-2.1.4.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
 ## Start on Colossus
 
@@ -24,20 +24,20 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Press **Ctrl+Shift+R** and check **Stage 2.1.3**. Press **E → Clear map** to start a blank draft. Save any existing edits first. The live run continues.
-2. With **Street → Straight**, click twice to draw a road. Start near its open end and draw a corner. Extend in line from an end or aim at the side of a straight road to make a T. Check the highlighted targets and proposed joins before clicking.
-3. Choose **Curved**. Click two ends about 200 m apart. Move across the dashed line to shape the bend and click again to place it. Alternatively, type a bend in metres, try **Flip** and click **Place curve**. Try a tight bend and watch for the fire engine warning.
-4. Try connecting two roughly aligned ends with **Snap** on, then **Undo**. Switch **Snap** off to compare. Try a lot with a driveway and check **Turns** at a junction. **Road lab** restores the preset in the draft.
-5. **Save map**, **Clear map** and **Load map**. Check the joins, then **Apply & restart**. Verify the same layout on the live map. Use **Collision** to inspect crossings and **B** for performance. Save a replay if anything looks wrong.
+1. Press **Ctrl+Shift+R** and check **Stage 2.1.4**. Press **E**. Save any edits you want to keep, then choose **Clear map**. The live run continues.
+2. Under **Roads**, draw a **Straight** with two clicks. Snap **90° right** to the open end. Move the pointer to size the bend, then click. Try **Angled**, **45°** and **90° left**.
+3. Select **Curve**. Click the start, a point the road should pass through, then the end. Watch the preview change as you move. Right-click or press **Esc** to go back one point.
+4. Draw through a straight road. Check that the crosswalk count stays at zero. Choose **Crosswalk** and click a road to place stripes. Click the stripes to remove them. Try several on a single road. Give each enclosed block a walking route out.
+5. **Save map**, **Clear map**, **Load map**, then **Apply & restart**. Check the layout with **Collision** and inspect a walker with **Route**. Use **B** for performance and export a replay if anything looks wrong.
 
-Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing reconnects to the current run. Restarting Colossus restores the five-street network, so save custom maps on Thinker.
+Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing reconnects to the current run. Restarting Colossus restores the Road lab preset with its existing crossings, so save custom maps on Thinker.
 
 | Control | Effect |
 |---|---|
 | Click a shape or enter its ID and use **Locate** | Inspect its position, goal, trips, wait and blocker. Locate also zooms in. |
 | Click open ground or Shift-click through another shape | Set a new destination for the selected ID. |
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
-| **E** or **Map editor** | Draw or extend streets, fit lots, inspect turns, move a crossing or save and load maps. See the [street editor guide](STAGE-2.1.3.md). |
+| **E** or **Map editor** | Draw roads, place crosswalks, fit lots, inspect turns or save and load maps. See the [road editor guide](STAGE-2.1.4.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
 | **B** or **Stats** | Toggle performance readings. Recording continues while hidden. |
 | **G** or **Scenario** | Change layout, seed and population from 1 to 1,000. **Start new run** resets the world and recording for everyone. |
@@ -62,7 +62,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm test` | Map validation and rotation, clearance, swept collision, replay, metrics, multi-client controls and Stage 0 compatibility |
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
 | `npm run test:vehicles` | Sweep all five vehicles through 40 movements at every allowed offset, then check both bends in both directions. |
-| `npm run test:editor` | Build a seven-piece loop from rough clicks. Check both continuations, all five junctions, vehicle clearance, ten minutes of pedestrian trips and replay. |
+| `npm run test:editor` | Replay the seven-piece loop for ten minutes, then a ten-road map with all six tools and four manual crosswalks for five minutes. Check every pedestrian step. |
 | `npm run test:engineering` | Simulate 25 minutes on Road lab. Check 90 million steps, both crossing directions, exact arrivals and replay. |
 | `BENCH_LAYOUT=engineering npm run benchmark` | Measure delivery and replay on Road lab with two and four local clients. |
 | `npm run test:network` | Check the 25-minute network run, including speed, clearance, exact arrivals, both directions on all 21 crossings and replay. |
@@ -75,6 +75,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.1.4 road pieces, three-point curves and manual crosswalks](STAGE-2.1.4.md)
 - [Stage 2.1.3 street drawing, snapping and end-to-end connections](STAGE-2.1.3.md)
 - [Stage 2.1.2 minibus, sidewalks and clearance results](STAGE-2.1.2.md)
 - [Stage 2.1.1 road geometry, turning clearance and variable lots](STAGE-2.1.1.md)

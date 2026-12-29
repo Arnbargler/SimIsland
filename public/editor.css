@@ -136,18 +136,29 @@
   #editor .map-bar button, #editor .map-head button { padding-block: 4px }
 }
 
-/* Street construction */
-#editor .street-shape, #editor #curve-settings {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+/* Road pieces use the same kerb and centre line colours as the map. */
+#editor #street-size { gap: 10px 18px }
+#editor .street-shape {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(72px, 1fr));
+  gap: 5px;
 }
-#editor .street-shape { background: #0d151d; padding: 3px; gap: 2px; border-radius: 9px }
-#editor #street-size button { font-size: 13px; padding: 6px 10px }
-#editor .street-shape button { border-color: transparent; background: transparent }
-#editor .street-shape button[aria-pressed=true] { background: #1d3a38; border-color: #437965 }
-#editor #street-snap { margin: 0; accent-color: var(--mint); width: 15px; height: 15px }
-#editor #street-step { color: #c1d2df; font-size: 13px }
+#editor #street-size button {
+  border: 1px solid #354854;
+  color: #b8ceda;
+  background: #1b2935;
+  font-size: 12px;
+  flex-direction: column;
+  padding: 5px 9px 7px;
+  gap: 3px;
+}
+#editor #street-size svg { width: 53px; height: 32px; stroke-linecap: butt }
+#editor #street-size button:hover { background: #233a48 }
+#editor #street-size button[aria-pressed=true] { color: var(--mint); background: #163a36; border-color: var(--mint) }
+#editor #street-snap { margin: 0; accent-color: var(--mint); width: 16px; height: 16px }
+#editor #street-step { display: flex; align-items: center; color: var(--muted); gap: 8px; font-size: 13px }
+#editor #street-step span + span::before { content: '›'; color: #647689; margin-right: 8px }
+#editor #street-step .current { color: var(--mint); font-weight: 600 }
 #editor #street-readout {
   position: absolute;
   top: 12px;
@@ -163,9 +174,21 @@
   pointer-events: none;
 }
 #editor #street-readout.caution { color: var(--gold) }
-#editor [data-action="place"]:enabled { color: #0c302a; background: var(--mint) }
+@media (max-width: 900px) {
+  #editor #street-size { gap: 5px 12px }
+  #editor .street-shape { grid-template-columns: repeat(6,minmax(56px,1fr)); gap: 4px }
+  #editor #street-size button { padding: 3px 5px; font-size: 11px; gap: 2px }
+  #editor #street-size svg { width: 39px; height: 24px }
+  #editor #street-step { margin-left: 0; font-size: 12px }
+}
 @media (max-width: 780px) {
-  #editor #street-size button { padding: 5px 7px; font-size: 12px }
-  #editor #street-step { font-size: 12px; width: 100% }
   #editor #street-readout { top: 46px; left: 6px; max-width: calc(100% - 12px); font-size: 12px }
+  #editor #street-size { padding: 0 8px 7px }
+  #editor #street-size .street-shape { grid-template-columns: repeat(6,minmax(0,1fr)); width: 100% }
+  #editor #street-size button { padding: 3px 0 }
+  #editor #street-step { margin-left: auto }
+}
+@media (max-width: 370px) {
+  #editor #street-size button { font-size: 10px }
+  #editor #street-size svg { width: 32px }
 }
