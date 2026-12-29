@@ -4,7 +4,7 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**[Stage 2.3.1](STAGE-2.3.md) is ready for Thinker.** Pedestrians have priority across the entire marked crossing. The seed-42 rerun on the eight-road map recorded 174 vehicle entries, all clear. Busy crossings can cause long queues. Stage 2.4 will address general intersection priority and blocked exits after LAN review.
+**[Stage 2.3.2](STAGE-2.3.md) is ready for Thinker.** Test whether a stopped driver inches forward naturally after letting three pedestrians through, and whether nearby walkers give moving vehicles room. Stage 2.4 will address general intersection priority and blocked exits after LAN review.
 
 **Stage 2.1 passed its LAN replay check.** The five-street recording reached tick 88,692 with 92,064 completed trips, two redirects and all 1,482 checkpoints matching. All 1,000 walkers finished a trip in the final five minutes. All 21 crossings carried traffic in both directions. Keep the [original network](STAGE-2.1.md) available in the editor.
 

@@ -11,6 +11,7 @@ export interface FleetTraffic {
   obstacle(i: number): { gap: number; entity: number } | undefined;
   sweep(i: number, body: Rect): number;
   yielding?(i: number, entity: number): void;
+  creeping?(i: number): boolean;
 }
 
 const dt = 1 / HZ;
@@ -129,7 +130,10 @@ export class Fleet {
     if (d.dwell) return motion(d, 0, 0);
     const { plan, pose, speed, caps } = d;
     const { course, deceleration } = plan;
-    const free = Math.min(plan.cruise, speed + plan.acceleration * dt);
+    // A cautious start changes only the requested speed. Curves, queues,
+    // pedestrians and swept-body checks can still bring it back to zero.
+    const free = traffic?.creeping?.(i) ? Math.min(1, speed + .7 * dt)
+      : Math.min(plan.cruise, speed + plan.acceleration * dt);
     // Preview the speed limit at the end of the proposed step.
     let j = d.segment;
     const next = (pose.distance + .5 * (free + speed) * dt) % course.length;

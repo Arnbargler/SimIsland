@@ -21,6 +21,7 @@ export interface Scenario {
 }
 export interface Arena {
   fleet?: TripPlan[];
+  creepAtCrossings?: boolean;
   district?: District;
   walks?: Walks;
   legacyLotReplay?: boolean;
@@ -60,7 +61,7 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
     z: reflect(from.z + Math.sin(angle) * distance, 49) };
 }
 
-export function generateArena(s: Scenario, legacy?: 'lots' | 'drive' | 'mixed'): Arena {
+export function generateArena(s: Scenario, legacy?: 'lots' | 'drive' | 'mixed' | 'mixed2'): Arena {
   if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage' && s.layout !== 'island') ||
       !Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff ||
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
@@ -75,7 +76,9 @@ export function generateArena(s: Scenario, legacy?: 'lots' | 'drive' | 'mixed'):
     const arena = compileIsland({ ...s, map: road.scenario.map }, sample);
     if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
     arena.scenario = { ...arena.scenario, travel: 'mixed', vehicleCount: n, drive: road.scenario.drive };
-    arena.revision = (legacy === 'mixed' ? 'v2-mixed-' : 'v2-mixed2-') + arena.revision + '-' + road.revision;
+    const movement = legacy === 'mixed' || legacy === 'mixed2' ? legacy : 'mixed3';
+    arena.revision = `v2-${movement}-` + arena.revision + '-' + road.revision;
+    arena.creepAtCrossings = movement === 'mixed3';
     arena.fleet = road.fleet;
     if (legacy !== 'mixed') for (const plan of arena.fleet!) {
       plan.crossings = driveCrossings(plan, arena.ground!.crossings);

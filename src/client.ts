@@ -97,12 +97,17 @@ function overlays() {
 }
 
 function status() {
+  const crossing = vehicle?.crossing;
+  const waitingFor = crossing && crossing.passed < crossing.target
+    ? ` · ${crossing.passed}/${crossing.target}` : '';
+  el('status').title = crossing ? `${crossing.passed} of ${crossing.target} walkers cleared since stopping. The driver still checks for a safe gap.` : '';
   el('status').classList.toggle('visiting', visiting > 0);
   el('status').classList.toggle('stalled', stalled > 0);
   el('status').classList.toggle('braking', !!vehicle?.braking);
   show('status', visiting ? 'Visiting ' + wait(visiting) :
     stalled ? 'Stalled ' + wait(stalled) :
-    paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) :
+    paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) + waitingFor :
+    crossing?.creeping && vehicle?.speed ? 'Inching' :
     vehicle?.dwellTicks ? 'Stopped ' + wait(vehicle.dwellTicks) : yieldingTo ? 'Yielding' : vehicle?.braking ? 'Braking' :
     selectedVehicle() ? 'Driving' : mixed || lotTrips ? 'Walking' : 'Moving');
 }
@@ -320,6 +325,7 @@ function stats(s: Stats) {
     show('waiting-walkers', fmt.format(traffic.waitingWalkers));
     show('yields', fmt.format(traffic.yields));
     show('resumes', fmt.format(traffic.resumes));
+    show('creeps', fmt.format(traffic.creeps ?? 0));
     show('closest', traffic.closest === null ? '—' : traffic.closest.toFixed(3) + ' m');
     show('impacts', fmt.format(traffic.impacts) + ' / ' + fmt.format(traffic.overlaps));
     el('impacts').classList.toggle('active', traffic.impacts + traffic.overlaps > 0);
@@ -495,7 +501,7 @@ function receive(message: ServerMessage) {
       el('goal').title = '';
       for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
         'blocked', 'goal', 'trips', 'position', 'blocker', 'braking', 'max-speed', 'min-clearance', 'swept', 'safety',
-        'driving', 'vehicle-trips', 'yielding', 'waiting-walkers', 'yields', 'resumes', 'closest', 'impacts']) show(id, '—');
+        'driving', 'vehicle-trips', 'yielding', 'waiting-walkers', 'yields', 'resumes', 'creeps', 'closest', 'impacts']) show(id, '—');
       updateBlocker(0);
       el('impacts').classList.remove('active');
       setPaused(message.paused);

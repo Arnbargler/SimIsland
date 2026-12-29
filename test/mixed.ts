@@ -31,7 +31,8 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
     const box = footprint(d.pose, d.plan.profile);
     return crossings.map(c => c.tiles.some(tile => overlaps(tile, box)));
   });
-  let entries = 0;
+  const stoppedAt = fleet.drivers.map(() => -Infinity);
+  let entries = 0, occupiedEntries = 0;
   let nearest = Infinity, vehicleWait = 0, walkerWait = 0;
   const yielding = new Set<number>(), waiting = new Set<number>();
   for (let tick = 1; tick <= HZ * seconds; tick++) {
@@ -45,13 +46,21 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
       // Compare actual bodies to the full painted area, independently of
       // compiled stop stations. Check both sides of the entry tick.
       const box = footprint(driver.pose, driver.plan.profile);
+      if (!driver.speed) stoppedAt[i] = driver.odometer;
       for (const [k, c] of crossings.entries()) {
         const on = overlaps(c.area, box) && c.tiles.some(tile => overlaps(tile, box));
         if (on && !occupied[i][k]) {
           entries++;
           for (let j = a.vehicleCount; j < a.x.length; j++) {
             if (!clearTiles(c.tiles, x[j], z[j], a.x[j], a.z[j], world.radius)) {
-              throw new Error(`Vehicle #${i + 1} entered crossing ${k + 1} with walker #${j + 1} at tick ${tick}`);
+              const status = a.vehicleStatus(i + 1).crossing;
+              // Measure the last metre along the path. On a tight turn
+              // the fire engine's outer corner sweeps substantially farther.
+              assert.ok(driver.odometer - stoppedAt[i] <= 1 + 1 / HZ + 1e-5 &&
+                driver.speed <= 1 && status?.creeping && status.passed === 3,
+                `Vehicle #${i + 1} entered crossing ${k + 1} without a stop and a gap at tick ${tick}`);
+              occupiedEntries++;
+              break;
             }
           }
         }
@@ -86,7 +95,7 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
     x.set(a.x); z.set(a.z); angles.set(fleet.headings);
   }
   const stats = a.stats(), p = crowd.pedestrianStats()!;
-  t.diagnostic(`${entries} vehicle entries onto marked crossings, all clear`);
+  t.diagnostic(`${entries} marked crossing entries, ${occupiedEntries} occupied entries after stopping, ${stats.creeps} slow starts`);
   t.diagnostic(`Seed ${seed}, ${seconds} s, ${world.scenario.map!.roads.length} roads, ${fleet.completed} vehicle checkpoints, ` +
     `${p.arrivals} lot arrivals, ${p.crossings} marked and ${p.unmarkedCrossings} unmarked crossings`);
   t.diagnostic(`${stats.yields} yields, ${stats.resumes} releases, ${yielding.size} drivers yielded, ${waiting.size} walkers waited, ` +

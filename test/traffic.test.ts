@@ -6,6 +6,7 @@ import { sampleCourse } from '../src/driveCourse.js';
 import { crossingWidth, engineeringMap, laneWidth, type IslandMap } from '../src/map.js';
 import { inspect, Monitor } from '../src/monitor.js';
 import { encodePose, decodePose, VISITING } from '../src/poses.js';
+import { HZ } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 import { Traffic } from '../src/traffic.js';
 
@@ -92,6 +93,112 @@ test('opposing drivers wait for the last pedestrian and identify the remaining b
   assert.equal(a.stats().resumes, 2);
 });
 
+// One minibus with room to brake. Each pedestrian walks a separate line
+// across the stripes, following the given Z coordinates in order.
+function busyCrossing(paths: [x: number, start: number, ...targets: number[]][]) {
+  const world = generateArena({ ...scenario, count: paths.length, map: straight([0]),
+    drive: { profile: 3, direction: 1, speed: 40 } });
+  const plan = world.fleet![0];
+  plan.start = plan.course.samples.find(p => p.z < -70 && p.x >= -14)!.distance;
+  world.starts = paths.map(([x, z]) => ({ x, z }));
+  const routes = paths.map(([x, , ...targets]) => targets.map(z => ({ x, z, passRadius: .03 })));
+  const a = new Traffic(world, routes);
+  a.fleet.drivers[0].speed = 4;
+  return a;
+}
+
+test('a stopped driver lets three people through then inches forward while a fourth is still crossing', () => {
+  // The first walker exits during braking and must not count toward the three.
+  const a = busyCrossing([[-4.5, -83.7, -110], [-2.3, -81.3, -110], [4.5, -74.3, -110],
+    [2.3, -77, -110], [0, -79.6, -110]]);
+  const d = a.fleet.drivers[0];
+  const cleared = () => a.crowd.z.filter(z => z < -80 - laneWidth - a.crowd.arena.radius).length;
+  while (d.speed > 0 && a.tick < 2 * HZ) a.step();
+  assert.equal(d.speed, 0);
+  assert.equal(cleared(), 1);
+  const stop = d.pose.x;
+  while (cleared() < 4 && a.tick < 10 * HZ) {
+    a.step();
+    assert.equal(d.pose.x, stop, 'moved before three more people cleared the crossing');
+  }
+  assert.equal(cleared(), 4);
+  while (cleared() === 4 && a.tick < 12 * HZ) {
+    a.step();
+    assert.ok(d.speed <= 1, 'accelerated through an occupied crossing');
+  }
+  assert.ok(footprint(d.pose, d.plan.profile).maxX > -crossingWidth / 2, 'never entered the available gap');
+  assert.deepEqual(inspect(a, 1).selected.vehicle?.crossing, { passed: 3, target: 3, creeping: true });
+  assert.equal(cleared(), 5);
+  for (let i = 0; i < 10 * HZ; i++) a.step();
+  assert.ok(a.fleet.x[0] > crossingWidth / 2 && d.speed > 1);
+  assert.equal(inspect(a, 1).selected.vehicle?.crossing, undefined);
+  assert.equal(a.stats().impacts + a.stats().overlaps + a.fleet.stats().safetyStops, 0);
+});
+
+test('an inching minibus brakes again for a pedestrian lingering in its lane', () => {
+  const a = busyCrossing([[-2, -81.3, -110], [1, -80.5, -110], [4, -79.6, -110],
+    [-5, -78, ...Array(4).fill([-77.5, -78.5]).flat(), -110]]);
+  let held = 0;
+  for (let t = 0; t < 18 * HZ; t++) {
+    a.step();
+    assert.ok(a.crowd.z[3] <= -77.4, 'the minibus turned a pedestrian back from the middle of the lane');
+    if (a.stats().creeps && a.fleet.blockedBy[0] === 5) held++;
+  }
+  assert.ok(held > 0);
+  assert.equal(a.stats().creeps, 1);
+  assert.equal(a.events.filter(e => e.type === 'creep').length, 1);
+  assert.ok(a.fleet.x[0] > crossingWidth / 2);
+  assert.equal(a.stats().impacts + a.stats().overlaps + a.fleet.stats().safetyStops, 0);
+});
+
+test('one walker crossing repeatedly cannot trigger creeping while another stays on the stripes', () => {
+  const pacing = Array(12).fill([-83, -81]).flat();
+  const a = busyCrossing([[-3, -81, ...pacing, -130], [0, -79, -86, -74, -86, -74, -120]]);
+  let exits = 0;
+  for (let t = 0; t < 24 * HZ; t++) {
+    const inside = Math.abs(a.crowd.z[1] + 80) < laneWidth;
+    a.step();
+    if (inside && Math.abs(a.crowd.z[1] + 80) >= laneWidth) exits++;
+    if (t > 2 * HZ) assert.equal(a.fleet.drivers[0].speed, 0);
+  }
+  assert.equal(exits, 3);
+  assert.equal(a.vehicleStatus(1).crossing?.passed, 1);
+  assert.equal(a.stats().creeps, 0);
+});
+
+test('a walker backs away from a moving minibus in normal steps and resumes the crossing behind it', () => {
+  const a = encounter(-2, -75, -95, 3, []);
+  const d = a.fleet.drivers[0];
+  d.speed = 2;
+  const start = footprint(d.pose, d.plan.profile).maxZ + a.crowd.arena.radius + .25;
+  a.crowd.z[0] = start;
+  let retreat = 0;
+  for (let i = 0; i < 9 * HZ; i++) {
+    const x = a.crowd.x[0], z = a.crowd.z[0];
+    a.step();
+    assert.ok(Math.hypot(a.crowd.x[0] - x, a.crowd.z[0] - z) <= 1.8 / HZ + 1e-8);
+    if (d.speed && a.fleet.x[0] < 1) retreat = Math.max(retreat, a.crowd.z[0] - start);
+  }
+  assert.ok(retreat > .05, 'walker stayed still or kept approaching the vehicle');
+  assert.ok(a.crowd.z[0] < -84);
+  assert.equal(a.stats().impacts + a.stats().overlaps + a.fleet.stats().safetyStops, 0);
+});
+
+test('a walker travelling alongside a passing minibus can keep walking straight', () => {
+  const a = encounter(-2, -75, -95, 3, []);
+  const d = a.fleet.drivers[0];
+  d.speed = 2;
+  const z = footprint(d.pose, d.plan.profile).maxZ + a.crowd.arena.radius + .8;
+  a.crowd.z[0] = z;
+  a.crowd.route(1)[0] = { x: 20, z };
+  for (let i = 0; i < HZ; i++) {
+    a.step();
+    assert.equal(a.crowd.z[0], z);
+    assert.equal(a.blockedBy[1], 0);
+  }
+  assert.ok(a.crowd.x[0] > 1);
+});
+
 test('occupied mid-block crossing and unmarked crossing both trigger braking then release', () => {
   for (const stripes of [[0], []]) {
     const a = encounter(-16, -79.2, -65, 3, stripes);
@@ -116,7 +223,18 @@ test('a late walker waits outside the passing minibus then crosses behind it', (
   assert.equal(a.yieldingTo[1], 1);
   assert.equal(inspect(a, 2).selected.blockedBy, 1);
   assert.equal(a.stats().waitingWalkers, 1);
-  for (let i = 0; i < 400; i++) a.step();
+  // A late walker now steps back onto the pavement. Measure the crossing
+  // from the rear clearing the stripes, including the extra distance.
+  const d = a.fleet.drivers[0];
+  let farthest = a.crowd.z[0];
+  while (footprint(d.pose, d.plan.profile).minX < crossingWidth / 2) {
+    assert.ok(a.tick < 2 * HZ);
+    assert.ok(a.crowd.z[0] >= -76, 'entered in front of the passing minibus');
+    farthest = Math.max(farthest, a.crowd.z[0]);
+    a.step();
+  }
+  assert.ok(farthest > -76 + a.crowd.arena.radius, 'never stepped fully back onto the kerb');
+  for (let i = 0; i < 7 * HZ; i++) a.step();
   assert.ok(a.crowd.z[0] < -84);
   assert.equal(a.blockedBy[1], 0);
   assert.equal(a.stats().waitingWalkers, 0);
@@ -193,15 +311,20 @@ test('mixed poses preserve visiting walkers and brake lights in a single odd-siz
   assert.throws(() => decodePose(data, 5));
 });
 
-test('Stage 2.3 mixed replay retains its original driving rules', () => {
+test('Stage 2.3 and 2.3.1 mixed replays retain their original driving rules', () => {
   const request = { ...scenario, count: 120, vehicleCount: 6, map: engineeringMap() };
-  const original = new Session(generateArena(request, 'mixed'));
-  assert.notEqual(original.world.revision, generateArena(request).revision);
-  while (original.tick < 1500) original.step();
-  // Recorded on a1bf4d82d925 with the original individual path checks.
-  const digest = '52719970a00edbbfffb525bda72e2abf430e3a5f45e6d622a8b2c2001fe3e3a4';
-  assert.equal(original.checkpoint().digest, digest);
-  assert.equal(verifyIncident(original.capture()).digest, digest);
+  const current = generateArena(request).revision;
+  // Recorded on a1bf4d82d925 (individual paths) and 63bedee1443c (full crossing waits).
+  for (const [mode, digest] of [
+    ['mixed', '52719970a00edbbfffb525bda72e2abf430e3a5f45e6d622a8b2c2001fe3e3a4'],
+    ['mixed2', '21c741e54ab7d52f91920a9ff2f98ae6fcad4e295fec23eb4e746a5b9fe490f6'],
+  ] as const) {
+    const original = new Session(generateArena(request, mode));
+    assert.notEqual(original.world.revision, current);
+    while (original.tick < 1500) original.step();
+    assert.equal(original.checkpoint().digest, digest);
+    assert.equal(verifyIncident(original.capture()).digest, digest);
+  }
 });
 
 test('mixed replay verifies both populations and rejects inconsistent settings or edits', () => {

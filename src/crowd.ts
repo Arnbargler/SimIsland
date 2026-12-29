@@ -31,6 +31,7 @@ const headings = [0, 25, -25, 50, -50, 72, -72, 90, -90, 115, -115, 145, -145, 1
 // The mixed session translates these to stable, shared IDs for observers.
 export interface RoadTraffic {
   obstruction(i: number, dx: number, dz: number): number;
+  avoid?(i: number, dx: number, dz: number, step: number, ux: number, uz: number): (Point & { vehicle: number }) | undefined;
 }
 
 export class Crowd {
@@ -410,6 +411,14 @@ export class Crowd {
       const scale = step / Math.max(.8, Math.sqrt(vx * vx + vz * vz), retreat / .25);
       vx = .4 * vx * scale + .6 * this.lastX[i];
       vz = .4 * vz * scale + .6 * this.lastZ[i];
+    }
+    // A step away is a steering preference. It must fit between the
+    // neighbours and walls just like any other proposed walking step.
+    const away = this.traffic?.avoid?.(i, vx, vz, step, ux, uz);
+    if (away) {
+      vx = away.x;
+      vz = away.z;
+      nearest = -1 - away.vehicle;
     }
     const reason = this.steer(i, count, ux, uz, vx, vz);
     // Measure sustained progress against the closest approach to this

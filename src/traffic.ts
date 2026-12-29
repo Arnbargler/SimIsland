@@ -7,6 +7,7 @@ import { Fleet, minimumStop, type FleetTraffic } from './fleet.js';
 import { clearTiles, type Waypoint } from './navigation.js';
 import { HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
 import { vehicles } from './turns.js';
+import { inside } from './walkSurface.js';
 import type { Rect } from './world.js';
 
 // Local coordinates use the rear axle as origin. The same box describes
@@ -39,12 +40,43 @@ function clearance(box: Box, x: number, z: number, radius: number) {
 }
 
 interface Approach { vehicle: number; box: Box; gap: number; margin: number }
-interface Limit { gap: number; entity: number }
+interface Limit { gap: number; entity: number; crossing?: DriveCrossing }
+interface Retreat { vehicle: number; nx: number; nz: number; gap: number }
 const stopBuffer = 1; // metres from the leading corner to the near edge of the crossing
+const passingGap = .6, facingGap = 1.1, easeDistance = .35; // metres, measured from body edges
 
 function onCrossing({ area, tiles }: DriveCrossing, x: number, z: number, r: number) {
   return x > area.minX - r && x < area.maxX + r && z > area.minZ - r && z < area.maxZ + r &&
     !clearTiles(tiles, x, z, x, z, r);
+}
+
+// A stop belongs to a particular driver and crossing. Count distinct
+// people seen on the roadway who clear it after the driver stops. A
+// sidestep along the road, a passing shoulder or a repeat trip earns
+// no extra credit. An empty crossing always releases the driver.
+class CrossingStop {
+  readonly target = 3;
+  readonly seen = new Set<number>();
+  readonly passed = new Set<number>();
+  occupant = 0;
+  started = false;
+  constructor(readonly crossing: DriveCrossing, readonly exitAt: number) {}
+
+  get ready() { return this.passed.size >= this.target; }
+
+  observe(crowd: Crowd) {
+    this.occupant = 0;
+    for (let j = 0; j < crowd.x.length; j++) {
+      const x = crowd.x[j], z = crowd.z[j];
+      if (onCrossing(this.crossing, x, z, crowd.arena.radius)) {
+        this.occupant ||= j + 1;
+        if (this.ready) break;
+        if (onCrossing(this.crossing, x, z, 0)) this.seen.add(j);
+      } else if (!this.ready && this.seen.delete(j) && !inside(crowd.arena.ground!.asphalt, x, z)) {
+        this.passed.add(j);
+      }
+    }
+  }
 }
 
 // One shared tick. Vehicles first sweep against the stationary crowd.
@@ -65,6 +97,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   private readonly nearby: number[][];
   private readonly approaches: Approach[][];
   private readonly brakingFor: Int32Array;
+  private readonly stops?: (CrossingStop | undefined)[];
+  private readonly retreats: (Retreat | undefined)[];
+  private creeps = 0;
   private readonly committed: { crossing: DriveCrossing; vehicle: number }[] = [];
   private readonly radius: number;
   private closest = Infinity;
@@ -86,6 +121,8 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.visitingTicks = new Uint32Array(count);
     this.yieldingTo = new Int32Array(count);
     this.brakingFor = new Int32Array(v);
+    if (arena.creepAtCrossings) this.stops = Array(v);
+    this.retreats = Array(this.crowd.x.length);
     this.limits = Array(v);
     this.nearby = Array.from({ length: v }, () => []);
     this.approaches = Array.from(this.crowd.x, () => []);
@@ -103,6 +140,14 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   route(id: number) {
     return id <= this.vehicleCount ? this.fleet.route(id) : this.crowd.route(id - this.vehicleCount);
   }
+
+  vehicleStatus(id: number) {
+    const status = this.fleet.status(id), stop = this.stops?.[id - 1];
+    if (stop) status.crossing = { passed: stop.passed.size, target: stop.target, creeping: stop.started };
+    return status;
+  }
+
+  creeping(i: number) { return !!this.stops?.[i]?.ready; }
 
   private snapshot() {
     const f = this.fleet, c = this.crowd, n = this.vehicleCount;
@@ -133,21 +178,84 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   // Check the whole crossing, in both lanes. A walker on the far side
   // can be completely outside this driver's predicted path.
   private crossingLimit(i: number, stopping: number) {
-    const { plan, pose, speed } = this.fleet.drivers[i];
+    const { plan, pose, speed, odometer } = this.fleet.drivers[i];
     if (!plan.crossings) return;
+    const stop = this.stops?.[i];
+    if (stop) {
+      stop.observe(this.crowd);
+      if (!stop.occupant || odometer >= stop.exitAt) this.stops![i] = undefined;
+      else if (!stop.ready) return { gap: 0, entity: this.vehicleCount + stop.occupant, crossing: stop.crossing };
+    }
     let limit: Limit | undefined;
     for (const crossing of plan.crossings) {
+      if (crossing === stop?.crossing) continue;
       const distance = ahead(plan.course, pose.distance, crossing.entry);
       if (distance > stopping + stopBuffer + 1 || distance < minimumStop(speed)) continue;
       const gap = distance <= stopBuffer + 1e-6 ? 0 : distance - stopBuffer;
       if (limit && limit.gap <= gap) continue;
       for (let j = 0; j < this.crowd.x.length; j++) {
         if (!onCrossing(crossing, this.crowd.x[j], this.crowd.z[j], this.radius)) continue;
-        limit = { gap, entity: this.vehicleCount + j + 1 };
+        limit = { gap, entity: this.vehicleCount + j + 1, crossing };
         break;
       }
     }
     return limit;
+  }
+
+  private acceptedMotion(i: number) {
+    if (!this.stops) return;
+    const d = this.fleet.drivers[i], stop = this.stops[i], crossing = this.limits[i]?.crossing;
+    if (!d.speed) {
+      if (!stop && crossing && this.brakingFor[i]) {
+        const exitAt = d.odometer + ahead(d.plan.course, d.pose.distance, crossing.exit);
+        const next = new CrossingStop(crossing, exitAt);
+        next.observe(this.crowd);
+        this.stops[i] = next;
+      }
+      return;
+    }
+    if (stop?.ready && !stop.started) {
+      stop.started = true;
+      this.creeps++;
+      this.event('creep', i, this.vehicleCount + stop.occupant);
+    }
+
+    // Give pedestrians room to move away from a passing flank or a
+    // closing front corner. Use the accepted pose, so a parked vehicle
+    // exerts no pressure. Ignore vehicles receding behind the walker.
+    const box = body(d.pose, d.plan.profile);
+    for (const j of this.nearby[i]) {
+      const x = this.crowd.x[j] - box.x, z = this.crowd.z[j] - box.z;
+      const along = x * box.cos + z * box.sin;
+      if (along < -box.back || along > box.front + 1.5 + d.speed * .45) continue;
+      const side = z * box.cos - x * box.sin;
+      const across = Math.abs(side) - box.half;
+      // Someone already in front needs a chance to finish crossing.
+      // The driver must brake again instead of turning them back mid-lane.
+      if (along > box.front && across <= this.radius) continue;
+      const front = Math.max(0, along - box.front - d.speed * .45);
+      const gap = Math.hypot(front, Math.max(0, across)) - this.radius;
+      if (gap >= facingGap + easeDistance || gap >= (this.retreats[j]?.gap ?? Infinity)) continue;
+      const sign = Math.sign(side) || 1;
+      this.retreats[j] = { vehicle: i + 1, nx: -box.sin * sign, nz: box.cos * sign, gap };
+    }
+  }
+
+  avoid(j: number, dx: number, dz: number, step: number, ux: number, uz: number) {
+    const away = this.retreats[j];
+    if (!away) return;
+    const { nx, nz, gap, vehicle } = away;
+    const current = dx * nx + dz * nz;
+    // Someone facing into traffic takes a little more space than a
+    // passer-by. Use the route direction so a backstep doesn't flip this
+    // preference on the next tick. Preserve movement along the flank.
+    const facing = Math.max(0, -(ux * nx + uz * nz));
+    const space = passingGap + facing * (facingGap - passingGap);
+    const desired = step * Math.min(.85, (space - gap) / easeDistance);
+    if (current >= desired) return;
+    const x = dx + (desired - current) * nx, z = dz + (desired - current) * nz;
+    const scale = Math.min(1, step / Math.hypot(x, z));
+    return { vehicle, x: x * scale, z: z * scale };
   }
 
   // Decide from the accepted motion. On a clear crossing a late arrival
@@ -155,7 +263,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   // Never trap someone already on the stripes or prevent them leaving.
   private passingVehicles() {
     this.committed.length = 0;
+    this.retreats.fill(undefined);
     for (const [i, d] of this.fleet.drivers.entries()) {
+      this.acceptedMotion(i);
       if (!d.plan.crossings || !d.speed) continue;
       const stopping = d.speed ** 2 / (2 * d.plan.deceleration);
       for (const crossing of d.plan.crossings) {
@@ -310,6 +420,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       else waitingWalkers++;
     }
     return { vehiclesMoving: this.fleet.moving, vehicleTrips: this.fleet.completed,
+      ...(this.stops && { creeps: this.creeps }),
       yieldingVehicles, waitingWalkers, yields: this.yields, resumes: this.resumes,
       closest: Number.isFinite(this.closest) ? this.closest : null, impacts: this.impacts, overlaps: this.overlaps };
   }
@@ -318,5 +429,8 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.crowd.hashInto(hash);
     this.fleet.hashInto(hash);
     hash.update(this.yieldingTo).update(JSON.stringify(this.stats()));
+    if (this.stops) hash.update(JSON.stringify(this.stops.map(s => s && [
+      s.crossing.entry, s.exitAt, s.started, [...s.seen], [...s.passed],
+    ])));
   }
 }

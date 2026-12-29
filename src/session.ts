@@ -67,7 +67,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   }
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
   // Only playback can select older movement rules, never a map or live reset.
-  const legacy = (['lots', 'drive', 'mixed'] as const).find(mode => incident.revision.startsWith('v2-' + mode + '-'));
+  const legacy = (['lots', 'drive', 'mixed', 'mixed2'] as const).find(mode => incident.revision.startsWith('v2-' + mode + '-'));
   const world = generateArena(incident.scenario, legacy);
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   if (world.fleet && commands.length) throw new Error('Unexpected manual destinations during vehicle trips');

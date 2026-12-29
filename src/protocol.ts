@@ -91,6 +91,7 @@ export interface VehicleStats {
 }
 
 export interface VehicleStatus {
+  crossing?: { passed: number; target: number; creeping: boolean };
   profile: number;
   direction: 1 | -1;
   speed: number; // km/h
@@ -106,6 +107,7 @@ export interface VehicleStatus {
 }
 
 export interface TrafficStats {
+  creeps?: number;
   vehiclesMoving: number;
   vehicleTrips: number;
   yieldingVehicles: number;
@@ -119,7 +121,7 @@ export interface TrafficStats {
 
 export interface TrafficEvent {
   tick: number;
-  type: 'brake' | 'resume' | 'wait' | 'cross' | 'impact' | 'overlap';
+  type: 'brake' | 'resume' | 'wait' | 'cross' | 'impact' | 'overlap' | 'creep';
   vehicle: number;
   walker: number;
   speed: number;

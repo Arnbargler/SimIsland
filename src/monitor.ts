@@ -89,7 +89,7 @@ export function visitStatus(crowd: Session['actors'], entity: number): VisitStat
   if (crowd instanceof Fleet) return { vehicle: crowd.status(entity) };
   if (crowd instanceof Traffic) {
     const n = crowd.vehicleCount, yieldingTo = crowd.yieldingTo[entity - 1];
-    return { ...(entity <= n ? { vehicle: crowd.fleet.status(entity) } : visitStatus(crowd.crowd, entity - n)),
+    return { ...(entity <= n ? { vehicle: crowd.vehicleStatus(entity) } : visitStatus(crowd.crowd, entity - n)),
       ...(yieldingTo && { yieldingTo }) };
   }
   const { visits, progress } = crowd;

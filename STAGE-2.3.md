@@ -1,10 +1,10 @@
-# Stage 2.3.1 · Mixed traffic
+# Stage 2.3.2 · Mixed traffic
 
 Pedestrians and vehicles share the same 60 Hz simulation on Colossus. Thinker receives both groups in one frame at 30 Hz. Crosswalks influence walking routes. A driver can pass a clear crossing at road speed and must watch for people crossing anywhere, including between the stripes and the next junction.
 
 ## Try it on Thinker
 
-1. [Restart Colossus](README.md#start-on-colossus), refresh with **Ctrl+Shift+R** and check for **Stage 2.3.1**. The initial run is still pedestrian-only.
+1. [Restart Colossus](README.md#start-on-colossus), refresh with **Ctrl+Shift+R** and check for **Stage 2.3.2**. The initial run is still pedestrian-only.
 2. To reuse a layout, choose **E → Load map**, open a saved map or island replay and choose **Apply & restart**. This imports the geometry. Confirm the seed separately in the scenario dialog.
 3. Choose **Mixed traffic → Current island** and **Start new run**. To repeat the test below, use seed **42**, **1,000** walkers and **6** vehicles, mixed fleet, both directions, **40 km/h**. Restarting affects every observer.
 4. Follow **4** for the minibus or **5** for the fire engine. Walkers have IDs **7–1006** with this fleet. Click a blocker ID to inspect the other side of a wait. Use **Collision** and zoom in to check front overhang and rear corners on bends. **Pause** and **Step** advance both populations together.
@@ -16,7 +16,11 @@ Stage 2.2 scheduled two-second braking trials at destinations that could sit clo
 
 ## Who yields
 
-At a marked crossing, both approaches yield for the entire width of the road. A driver brakes to stop about a metre before the first stripe and waits until the last pedestrian clears the crossing. A walker on the far side still has priority. A walker entirely on the sidewalk leaves the crossing clear. If a vehicle is already passing or too close to stop normally, a new arrival waits at the kerb. The remaining walkers on the crossing can continue.
+Drivers check both lanes of each marked crossing. If people are still crossing on approach, the driver brakes to stop roughly a metre before the stripes. Each stopped driver counts the people who clear the road after the stop. Watch the inspector change from **Waiting · 0/3** to **Inching**.
+
+- When the whole crossing clears, the driver can resume immediately, even if only one person crossed.
+- When three different people have cleared and more are still crossing, the driver can inch into an available gap at up to 3.6 km/h. A person in the vehicle's path can bring it back to a stop. There is no timeout.
+- A walker who arrives too late for a driver to stop normally waits at the kerb. Near a moving vehicle, walkers can slow down or step back within their normal walking speed. A walker facing the vehicle's path gives it more space than someone walking alongside it. Someone already directly in front can finish crossing while the driver brakes.
 
 The [traffic controller](src/traffic.ts) looks ahead along each vehicle's curved path using its wheelbase, width and both overhangs. It checks the current location and recent motion of nearby pedestrians. A person beside a long vehicle can stay there while the vehicle passes if the gap stays open. A turn that swings the body toward them can require braking.
 
@@ -29,6 +33,7 @@ Vehicles still follow one closed two-lane circuit. A map needs a loop with enoug
 | Readout | How to interpret it |
 |---|---|
 | Yields and resumes | A driver begins or ends yielding to pedestrians. A yield can be a slowdown. The difference counts drivers still yielding. |
+| Crawls | Number of times a stopped driver first moved forward after letting three different walkers through an occupied crossing. The export records a `creep` event with a walker still on the crossing. |
 | Waiting walkers | Walkers currently blocked by a vehicle. Select one to see its blocker. |
 | Closest gap | Smallest observed gap between a pedestrian's edge and a vehicle body at tick boundaries, in metres. Kerb clearance is a separate measurement. |
 | Hits | A moving vehicle's proposed sweep reached a pedestrian. The server records the incident and refuses that movement. There is no injury model. |
@@ -38,9 +43,19 @@ The export includes the last 128 interactions in `trafficEvents`. Each contains 
 
 Playback rebuilds both groups from the scenario and command log. The performance samples and event history help diagnose the run. They do not drive it.
 
+## Stage 2.3.2 crossing check
+
+On the eight-road island, use seed 42 and follow the fire engine **#5** from the start. It stopped at tick 485. At tick 726, about four seconds later, it started inching forward with four walkers still on the crossing. Load a previous replay using **E → Load map** to test these rules. Direct playback of an older export keeps its original behaviour.
+
+Over 54,266 ticks, drivers entered marked crossings 232 times. On all 45 entries with a walker still touching the crossing, the driver had stopped, let at least three different walkers clear the road and entered at 3.6 km/h or less. Compared with Stage 2.3.1, the longest vehicle wait fell from 148.52 to 16.32 seconds and vehicles passed 199 checkpoints, up from 149. Five walkers were flagged as stalled at the end, the longest for 9.35 seconds. There were no impacts or overlaps. Two runs matched at all 906 replay checkpoints.
+
+The [focused tests](test/traffic.test.ts) cover a walker leaving before a stop, a repeat crosser, a second stop for someone still in the lane and a pedestrian backing away from a passing minibus. The [mixed test](test/mixed.ts) checks occupied entries against the driver's last stop, walker count and speed, then measures the gap between each vehicle and every nearby walker.
+
+In a separate set of 80 close passes, walkers started 25 cm from a moving vehicle and faced its path. Across five vehicle types, both directions, both sides and four speeds, the walkers backed up 22–85 cm and continued after the vehicle passed. The three-minute Road lab run had 67 entries onto marked crossings, including 30 occupied entries after stopping. All 181 replay checkpoints matched. No impacts, overlaps or safety stops occurred.
+
 ## Stage 2.3.1 crossing check
 
-The original seed-42 mixed replay ran for 54,266 ticks on the eight-road island. A vehicle entered whenever its first corner reached the marked area. In Stage 2.3 the fire engine entered one crossing at tick 432 with six walkers still on it. After the change it braked before the stripes, stopped at tick 485 and showed **Yielding to Walker #314**. To see the new behaviour, load the old recording as a map and start a fresh mixed run with seed 42. Direct playback preserves the old rules.
+The original seed-42 mixed replay ran for 54,266 ticks on the eight-road island. A vehicle entered whenever its first corner reached the marked area. In Stage 2.3 the fire engine entered one crossing at tick 432 with six walkers still on it. In Stage 2.3.1 it braked before the stripes, stopped at tick 485 and showed **Yielding to Walker #314**.
 
 | Same map, seed, 1,000 walkers and six vehicles | Stage 2.3 | Stage 2.3.1 |
 |---|---:|---:|
