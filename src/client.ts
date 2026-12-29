@@ -11,6 +11,7 @@ const button = (id: string) => el(id) as HTMLButtonElement;
 const input = (id: string) => el(id) as HTMLInputElement;
 const dialog = el('options') as HTMLDialogElement;
 const layout = el('layout') as HTMLSelectElement;
+const travel = el('travel') as HTMLSelectElement;
 const fmt = new Intl.NumberFormat('en-US');
 function show(id: string, value: string | number) {
   const element = el(id);
@@ -18,13 +19,13 @@ function show(id: string, value: string | number) {
 }
 const coords = (x: number, z: number) => `${x.toFixed(1)}, ${z.toFixed(1)}`;
 const wait = (ticks: number) => (ticks / HZ).toFixed(2) + ' s';
-const prompt = 'Click a shape, then its destination · Scroll to zoom · Drag to pan';
+let prompt = '';
 
 let scene: ReturnType<typeof createScene> | undefined;
 let socket: WebSocket;
 let runId = 0, selected = 1, longest = 0, arrival = 0, hintTimer = 0;
 let paused = false;
-let waiting = 0;
+let lotTrips = false, waiting = 0, visiting = 0;
 let current: ReturnType<typeof decodePose> | undefined;
 let previous: typeof current;
 let display: Float32Array = new Float32Array(0);
@@ -55,11 +56,18 @@ function send(type: string, data = {}) {
 
 function select(entity: number, zoom = false) {
   if (!current || entity < 1 || entity > current.blocked.length) return;
-  selected = entity;
   input('entity').value = String(entity);
-  route = [];
-  updateInspector(current);
-  send('select', { entity });
+  if (selected !== entity) {
+    selected = entity;
+    route = [];
+    waiting = visiting = 0;
+    el('goal').title = '';
+    show('goal', '—');
+    show('trips', '—');
+    status();
+    updateInspector(current);
+    send('select', { entity });
+  }
   if (zoom) scene?.focus({ x: current.positions[entity * 2 - 2], z: current.positions[entity * 2 - 1] });
 }
 
@@ -73,6 +81,12 @@ function overlays() {
   scene?.overlays(input('path').checked, input('collision').checked);
 }
 
+function status() {
+  el('status').classList.toggle('visiting', visiting > 0);
+  show('status', visiting ? 'Visiting ' + wait(visiting) :
+    paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : lotTrips ? 'Walking' : 'Moving');
+}
+
 function setPaused(value: boolean) {
   if (paused !== value) meter.pauseChanged();
   paused = value;
@@ -80,7 +94,7 @@ function setPaused(value: boolean) {
   show('pause', paused ? 'Resume' : 'Pause');
   button('step').disabled = !paused;
   show('connection', paused ? 'Paused' : 'Live');
-  show('status', paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : 'Moving');
+  status();
 }
 
 el('find').onsubmit = event => {
@@ -96,8 +110,14 @@ button('fit').onclick = () => scene?.reset();
 button('island').onclick = () => scene?.island();
 button('edit').onclick = () => editor.open(islandMap);
 input('path').onchange = input('collision').onchange = overlays;
+function travelOptions() {
+  el('travel-setting').hidden = layout.value !== 'island' || islandMap.lots.length < 2;
+}
+layout.onchange = travelOptions;
 button('settings').onclick = () => {
   layout.value = activeLayout;
+  travel.value = lotTrips || activeLayout !== 'island' ? 'lots' : 'free';
+  travelOptions();
   input('seed').value = String(seed);
   input('population').value = String(population);
   dialog.showModal();
@@ -107,6 +127,7 @@ el('configure').onsubmit = event => {
   event.preventDefault();
   send('reset', { scenario: { version: 2, layout: layout.value,
     map: layout.value === 'island' ? islandMap : undefined,
+    travel: layout.value === 'island' ? (islandMap.lots.length >= 2 ? travel.value : 'free') : undefined,
     seed: input('seed').valueAsNumber, count: input('population').valueAsNumber } });
   dialog.close();
 };
@@ -133,10 +154,20 @@ function stats(s: Stats) {
   show('published', s.sentHz.toFixed(1));
   show('cost', `${s.meanMs.toFixed(2)} / ${s.p99Ms.toFixed(2)} ms`);
   show('late', fmt.format(s.late));
-  show('moving', fmt.format(s.moving));
+  const p = s.pedestrians;
+  show('moving', fmt.format(p?.walking ?? s.moving));
   show('blocked', fmt.format(s.blocked));
-  show('completed', fmt.format(s.completed));
+  show('completed', fmt.format(p?.arrivals ?? s.completed));
   show('arrivals', fmt.format(s.distinctArrivals));
+  el('pedestrian-stats').hidden = !p;
+  el('unreachable-row').hidden = !p?.unreachableLots;
+  if (p) {
+    show('visiting', fmt.format(p.visiting));
+    show('off-pavement', fmt.format(p.offPavement));
+    show('crossings', fmt.format(p.crossings));
+    show('unmarked', fmt.format(p.unmarkedCrossings));
+    show('unreachable', fmt.format(p.unreachableLots));
+  }
   show('rss', Math.round(s.rssMiB) + ' MiB');
   show('clients', s.clients + (s.clients === 1 ? ' client' : ' clients'));
   longest = s.longestWaitId;
@@ -164,7 +195,7 @@ function updateInspector(frame: ReturnType<typeof decodePose>) {
   const i = selected - 1;
   const blocker = frame.blocked[i];
   show('position', coords(frame.positions[i * 2], frame.positions[i * 2 + 1]));
-  show('blocker', blocker === -1 ? 'Wall' : blocker ? '#' + blocker : '—');
+  show('blocker', blocker === -1 ? 'Wall' : blocker > 0 ? '#' + blocker : '—');
 }
 
 function frame(now: number) {
@@ -196,6 +227,9 @@ function receive(message: ServerMessage) {
     case 'init': {
       runId = message.runId;
       const { count, map } = message.scenario;
+      lotTrips = message.scenario.travel === 'lots' && !!map && map.lots.length >= 2;
+      prompt = lotTrips ? 'Click a dot to see its route · Double-click to zoom · Drag to pan' :
+        'Click a shape, then its destination · Scroll to zoom · Drag to pan';
       seed = message.scenario.seed;
       population = count;
       if (map) islandMap = map;
@@ -209,7 +243,7 @@ function receive(message: ServerMessage) {
       meter = new BrowserMeter();
       current = previous = undefined;
       selected = 1;
-      waiting = 0;
+      waiting = visiting = longest = 0;
       route = [];
       display = new Float32Array(2 * count);
       input('entity').value = '1';
@@ -220,7 +254,7 @@ function receive(message: ServerMessage) {
       dialog.close();
       scene?.dispose();
       try {
-        scene = createScene(el('board'), message.world, count, select, move);
+        scene = createScene(el('board'), message.world, count, select, lotTrips ? undefined : move);
       } catch (error) {
         scene = undefined;
         console.error(error);
@@ -228,13 +262,24 @@ function receive(message: ServerMessage) {
         return;
       }
       overlays();
-      show('title', map ? 'Island district' : layout.selectedOptions[0].text);
+      show('title', lotTrips ? 'Pedestrian traffic' : map ? 'Island district' : layout.selectedOptions[0].text);
+      show('inspector', lotTrips ? 'Pedestrian' : 'Shape inspector');
+      show('entity-label', lotTrips ? 'Walker ID' : 'Shape ID');
+      el('activity').classList.toggle('lot-trips', lotTrips);
+      el('pedestrian-stats').hidden = !lotTrips;
+      el('unreachable-row').hidden = true;
+      show('moving-label', lotTrips ? 'Walking' : 'Moving');
+      show('arrivals-label', lotTrips ? 'Walkers with arrivals' : 'Shapes with arrivals');
+      show('completed-label', lotTrips ? 'Lot arrivals' : 'All completed trips');
       const size = map ? mapSummary(map) : `${maxX - minX} × ${maxZ - minZ} m`;
       show('scenario', `${size} · Seed ${seed}`);
-      show('count', fmt.format(count) + (count === 1 ? ' shape' : ' shapes'));
+      show('count', fmt.format(count) + (lotTrips ? ' walker' : ' shape') + (count === 1 ? '' : 's'));
       show('build', `${message.build} · Node ${message.runtime}`);
       for (const id of ['pause', 'export', 'settings', 'edit']) button(id).disabled = false;
-      for (const id of ['fps', 'received', 'gap']) show(id, '—');
+      button('longest').disabled = true;
+      el('goal').title = '';
+      for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
+        'blocked', 'longest', 'goal', 'trips', 'position', 'blocker']) show(id, '—');
       setPaused(message.paused);
       document.body.classList.add('live');
       hint(prompt);
@@ -251,9 +296,12 @@ function receive(message: ServerMessage) {
       if (message.entity !== selected) break;
       route = message.route;
       waiting = message.waitTicks;
-      show('goal', coords(message.goal.x, message.goal.z));
+      visiting = message.visitingTicks ?? 0;
+      const point = coords(message.goal.x, message.goal.z);
+      show('goal', message.destinationLot ? 'Lot ' + String(message.destinationLot).padStart(2, '0') : point);
+      el('goal').title = message.destinationLot ? point : '';
       show('trips', message.trips);
-      show('status', paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : 'Moving');
+      status();
       break;
     case 'error':
       if (editor.isOpen()) editor.error(message.message);

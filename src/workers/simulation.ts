@@ -1,6 +1,6 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import { Session } from '../session.js';
-import { inspect, Monitor } from '../monitor.js';
+import { inspect, Monitor, visitStatus } from '../monitor.js';
 import { validGoal, type Arena, type Scenario } from '../arena.js';
 import type { Waypoint } from '../navigation.js';
 import { encodePose } from '../poses.js';
@@ -51,12 +51,12 @@ function init(id: number, mapApplied = false) {
 function focus(id: number, entity: number) {
   const { crowd } = session;
   send(id, { type: 'focus', entity, goal: crowd.goal(entity), route: crowd.route(entity),
-    waitTicks: crowd.waitTicks[entity - 1], trips: crowd.trips[entity - 1] });
+    waitTicks: crowd.waitTicks[entity - 1], trips: crowd.trips[entity - 1], ...visitStatus(crowd, entity) });
 }
 
 function publish(id: number | null = null) {
-  const { tick, x, z, blockedBy } = session.crowd;
-  const body = encodePose(runId, tick, x, z, blockedBy);
+  const { tick, x, z, blockedBy, visits } = session.crowd;
+  const body = encodePose(runId, tick, x, z, blockedBy, visits?.remaining);
   net.postMessage({ id, body, replaceable: !paused }, [body]);
   if (id !== null) focus(id, observers.get(id)!);
   else for (const [client, entity] of observers) focus(client, entity);
@@ -138,7 +138,9 @@ async function control(event: NetworkEvent) {
   // browser restarted the simulation while this draft was being edited.
   if (event.type === 'applyMap') {
     const { seed, count } = session.world.scenario;
-    const error = await reset({ version: 2, layout: 'island', seed, count, map: event.map }, id);
+    const { map } = event;
+    const error = await reset({ version: 2, layout: 'island', seed, count, map,
+      travel: map.lots.length >= 2 ? 'lots' : 'free' }, id);
     if (error) reject(id, error);
     return;
   }
@@ -152,8 +154,11 @@ async function control(event: NetworkEvent) {
       observers.set(id, event.entity);
       return focus(id, event.entity);
     case 'move':
+      if (session.world.walks) {
+        return reject(id, 'Pedestrians choose their own lots. Switch to free roam to redirect a dot.');
+      }
       if (!validGoal(session.world, event.point)) return reject(id, session.world.district
-          ? 'Choose walkable ground. Avoid solid pads and cross the road on the stripes.'
+          ? 'Choose walkable ground inside the island and clear of solid pads.'
           : 'Choose open ground inside the boundary.');
       moves.push(event);
       return;

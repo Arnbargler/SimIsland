@@ -1,5 +1,5 @@
 import type { Crowd } from './crowd.js';
-import { HISTORY, type Inspection, type Stats } from './protocol.js';
+import { HISTORY, type Inspection, type Stats, type VisitStatus } from './protocol.js';
 import { round, timings } from './telemetry.js';
 
 export class Monitor {
@@ -52,6 +52,7 @@ export class Monitor {
       meanMs: time.meanMs, p95Ms: time.p95Ms, p99Ms: time.p99Ms, maxStepMs: time.maxMs,
     };
     const rates = previous && !commit ? previous : current;
+    const pedestrians = crowd.pedestrianStats();
     const latest: Stats = {
       tick: crowd.tick, elapsedMs: Math.round(now - this.start), paused,
       hz: rates.hz, sentHz: rates.sentHz, meanMs: rates.meanMs, p95Ms: rates.p95Ms,
@@ -61,6 +62,7 @@ export class Monitor {
       generationMs: round(this.generationMs), initialRoutesMs: round(this.initialRoutesMs),
       clients, rssMiB: round(process.memoryUsage.rss() / 1048576),
       moving: crowd.moving, completed: crowd.completed, distinctArrivals, blocked, longestWaitTicks, longestWaitId,
+      ...(pedestrians && { pedestrians }),
     };
     if (commit) {
       this.samples.push(latest);
@@ -73,6 +75,12 @@ export class Monitor {
   }
 }
 
+export function visitStatus(crowd: Crowd, entity: number): VisitStatus {
+  const { visits } = crowd;
+  if (!visits) return {};
+  return { destinationLot: visits.destination[entity - 1], visitingTicks: visits.remaining[entity - 1] };
+}
+
 // A small, human-readable incident summary. Replay always reconstructs
 // positions and decisions from the scenario and the accepted inputs.
 export function inspect(crowd: Crowd, focus: number) {
@@ -82,6 +90,7 @@ export function inspect(crowd: Crowd, focus: number) {
       entity, position: { x: crowd.x[i], z: crowd.z[i] }, route: crowd.route(entity),
       trips: crowd.trips[i], waitTicks: crowd.waitTicks[i],
       blockedBy: crowd.blockedBy[i] === -1 ? 'wall' : crowd.blockedBy[i] || null,
+      ...visitStatus(crowd, entity),
     };
   }
   const longestWaits = Array.from(crowd.waitTicks.keys())

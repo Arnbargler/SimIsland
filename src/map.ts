@@ -10,6 +10,17 @@ export interface IslandMap { version: 1; roads: Road[]; lots: Lot[] }
 export const bounds: Rect = { minX: -500, minZ: -500, maxX: 500, maxZ: 500 };
 export const districtMargin = 40;
 
+// An explicit stripe is the only way to travel between these front doors.
+export function twoLotMap(): IslandMap {
+  return { version: 1,
+    roads: [{ id: 1, axis: 'x', x: 0, z: 0, length: 240, crossing: 0, crossings: [0] }],
+    lots: [
+      { id: 1, road: 1, side: -1, offset: -28, width: 36, depth: 38 },
+      { id: 2, road: 1, side: 1, offset: 28, width: 36, depth: 38 },
+    ],
+  };
+}
+
 export function starterMap(): IslandMap {
   const roads: Road[] = [{ id: 1, x: 0, z: 0, axis: 'x', length: 240, crossing: 0 }];
   const lots: Lot[] = [];

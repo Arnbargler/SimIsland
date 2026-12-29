@@ -3,6 +3,7 @@ import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './m
 import { insetLot } from './lots.js';
 import { corners, expanded } from './geometry.js';
 import { compileNetwork } from './network.js';
+import { VISITING } from './poses.js';
 import type { Point, Rect } from './world.js';
 
 export interface MapView {
@@ -61,13 +62,14 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   const labels: number[] = [], uv: number[] = [];
   map.lots.forEach((lot, i) => {
     const road = roads.get(lot.road)!;
-    const { footprint, pad, walk, drive } = lotGeometry(road, lot);
+    const { footprint, pad, threshold, walk, drive } = lotGeometry(road, lot);
     fill(footprint, 0x548984);
     fill(insetLot(footprint, .16), 0x214d4b);
     fill(walk, 0x70858d);
     if (drive) fill(drive, 0x49616b);
     fill(pad, 0x7293a1);
     fill(insetLot(pad, .25), 0x456373);
+    fill(threshold, 0xb2fce0);
     const col = i % cols, row = Math.floor(i / cols);
     ink.fillText('LOT ' + String(lot.id).padStart(2, '0'), col * 192 + 96, row * 64 + 32, 178);
     const x = (pad.minX + pad.maxX) / 2, z = (pad.minZ + pad.maxZ) / 2;
@@ -78,8 +80,9 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
       Math.min(12, (pad.maxX - pad.minX) * .55, pad.maxZ - pad.minZ);
     const h = w / 3;
     const l = col / cols, r = (col + 1) / cols, t = 1 - row / rows, b = 1 - (row + 1) / rows;
-    labels.push(x - w, .66, z - h, x - w, .66, z + h, x + w, .66, z + h,
-                x - w, .66, z - h, x + w, .66, z + h, x + w, .66, z - h);
+    // Keep the ink below every walker, including visitors inside the pad.
+    labels.push(x - w, .015, z - h, x - w, .015, z + h, x + w, .015, z + h,
+                x - w, .015, z - h, x + w, .015, z + h, x + w, .015, z - h);
     uv.push(l, t, l, b, r, b, l, t, r, b, r, t);
   });
   const mesh = new THREE.BufferGeometry();
@@ -104,14 +107,16 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
 }
 
 export function createScene(host: HTMLElement, world: MapView, count: number,
-                            select: (id: number) => void, move: (point: Point | null) => void) {
+                            select: (id: number) => void, move?: (point: Point | null) => void) {
   const { bounds: b, radius: r, walls, map } = world;
   const width = b.maxX - b.minX, depth = b.maxZ - b.minZ;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
-  canvas.setAttribute('aria-label', 'Select a shape, click open ground to redirect, scroll to zoom or drag to pan');
+  canvas.setAttribute('aria-label', move ?
+    'Select a shape, click open ground to redirect, scroll to zoom or drag to pan' :
+    'Select a pedestrian to inspect their route, scroll to zoom or drag to pan');
   host.replaceChildren(canvas);
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, width * 6);
@@ -192,11 +197,11 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   radii.renderOrder = 2;
   const palette = ['#60e7bd', '#70cfeb', '#51cfca', '#8abdf5', '#81e9d6'].map(c => new THREE.Color(c));
   const amber = new THREE.Color('#ffb54f'), coral = new THREE.Color('#ff6a61');
-  const pale = new THREE.Color('#d7f2ff');
+  const pale = new THREE.Color('#d7f2ff'), lilac = new THREE.Color('#dfb1ff');
   let showPath = true, showCollision = false;
   const dashCapacity = map ? 2048 : 512;
   const dashes = instances(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: amber, depthTest: false, transparent: true }), dashCapacity);
+    new THREE.MeshBasicMaterial({ color: amber, transparent: true, depthWrite: false }), dashCapacity);
   dashes.renderOrder = 1;
 
   function marker(color: string) {
@@ -319,7 +324,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     drag = false;
     startX = event.clientX; startY = event.clientY;
     originX = x; originZ = z;
-    picked = event.shiftKey ? 0 : pick(ground(event));
+    picked = move && event.shiftKey ? 0 : pick(ground(event));
   });
   canvas.addEventListener('pointermove', event => {
     if (pointer !== event.pointerId) return;
@@ -335,6 +340,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   canvas.addEventListener('pointerup', event => {
     if (pointer !== event.pointerId || drag) return;
     if (picked) return select(picked);
+    if (!move) return;
     const p = ground(event);
     if (p.x < b.minX || p.x > b.maxX || p.z < b.minZ || p.z > b.maxZ) return move(null);
     move({ x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
@@ -383,15 +389,21 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
       last = positions;
       radii.visible = showCollision;
       clearance.visible = showCollision && walls.length > 0;
+      // Use a minimum screen size at district and island zoom. The collision
+      // ring always shows the physical radius, even at overview scale.
+      const scale = Math.max(1, px * 1.65 / r);
       for (let i = 0; i < count; i++) {
         const sx = positions[i * 2], sz = positions[i * 2 + 1];
-        const color = showCollision && blocked[i] ? coral : palette[i % palette.length];
-        bodies.setMatrixAt(i, mat.makeTranslation(sx, r, sz));
+        const visiting = blocked[i] === VISITING;
+        const obstructed = !visiting && blocked[i] !== 0;
+        const color = visiting ? lilac : showCollision && obstructed ? coral : palette[i % palette.length];
+        mat.makeScale(scale, 1, scale);
+        bodies.setMatrixAt(i, mat.setPosition(sx, i === selected - 1 ? r * 2 : r, sz));
         bodies.setColorAt(i, i === selected - 1 ? amber : color);
-        outlines.setMatrixAt(i, mat.makeTranslation(sx, .022, sz));
+        outlines.setMatrixAt(i, mat.setPosition(sx, .022, sz));
         if (showCollision) {
           radii.setMatrixAt(i, mat.makeTranslation(sx, .03, sz));
-          radii.setColorAt(i, blocked[i] ? coral : pale);
+          radii.setColorAt(i, obstructed ? coral : pale);
         }
       }
       bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
@@ -407,7 +419,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
         blocker.position.set(positions[other * 2 - 2], r, positions[other * 2 - 1]);
         blocker.scale.setScalar(size * .85);
       }
-      path(sx, sz, route);
+      path(sx, sz, other === VISITING ? [] : route);
       renderer.render(scene, camera);
     },
     dispose() {

@@ -97,9 +97,22 @@ export function lotGeometry(road: Road, lot: Lot) {
   const right = b - inset;
   const left = right - driveWidth;
   const entrance = lot.driveway ? Math.min(centre, left - .25 - pathWidth / 2) : centre;
+  const back = front + depth - Math.min(4, depth / 4);
+  const west = a + inset, east = b - inset;
+  // Only the building perimeter is solid. Leave an actual opening across
+  // the threshold, with no collision edges along the outside walkway.
+  const walls = [
+    box(west, door, west + .04, back), box(east - .04, door, east, back),
+    box(west, back - .04, east, back),
+  ];
+  if (entrance - pathWidth / 2 > west + 1e-8) walls.push(box(west, door, entrance - pathWidth / 2, door + .04));
+  if (entrance + pathWidth / 2 < east - 1e-8) walls.push(box(entrance + pathWidth / 2, door, east, door + .04));
   return {
+    walls,
     footprint: box(a, front, b, front + depth),
-    pad: box(a + inset, door, b - inset, front + depth - Math.min(4, depth / 4)),
+    pad: box(west, door, east, back),
+    door: point(entrance, door),
+    threshold: box(entrance - pathWidth / 2, door - .18, entrance + pathWidth / 2, door + .18),
     access: point(entrance, Math.min(front + 3, door - .8)),
     walk: connector(entrance - pathWidth / 2, entrance + pathWidth / 2, sidewalk),
     drive: lot.driveway ? connector(left, right, edge(road, side, laneWidth, local)) : undefined,
@@ -108,7 +121,7 @@ export function lotGeometry(road: Road, lot: Lot) {
 
 // A connector can span several tiles and its kerb edge can be concave.
 // Split it at those seams before applying the convex polygon fit test.
-function sections(path: Rect) {
+export function sections(path: Rect) {
   const rim = path.outline;
   if (!rim || rim.length === 4) return [path];
   const pieces: Rect[] = [];

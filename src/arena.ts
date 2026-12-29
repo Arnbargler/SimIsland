@@ -1,3 +1,5 @@
+import { sample } from './sample.js';
+import { type Walks, type Ground, walkRoute } from './walking.js';
 import { throughCrossings } from './crossings.js';
 import { compileIsland, islandGoal, type District } from './island.js';
 import type { IslandMap } from './map.js';
@@ -6,9 +8,11 @@ export { clearSegment } from './navigation.js';
 import type { Point, Rect } from './world.js';
 
 export type Layout = 'open' | 'passage' | 'island';
-export interface Scenario { version: 2; layout: Layout; seed: number; count: number; map?: IslandMap }
+export interface Scenario { version: 2; layout: Layout; seed: number; count: number; map?: IslandMap; travel?: 'lots' | 'free' }
 export interface Arena {
   district?: District;
+  walks?: Walks;
+  ground?: Ground;
   index?: ReturnType<typeof indexWalls>;
   scenario: Scenario;
   revision: string;
@@ -22,15 +26,6 @@ export interface Arena {
 export const approach = 14;
 const gap = 7;
 const wall = 0.02;
-
-// A separate deterministic sample for every (seed, entity, trip, purpose).
-// Changing one entity's journey cannot consume another entity's random draws.
-function sample(seed: number, id: number, trip: number, key: number) {
-  let value = seed ^ Math.imul(id, 0x9e3779b1) ^ Math.imul(trip, 0x85ebca77) ^ Math.imul(key, 0xc2b2ae3d);
-  value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
-  value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
-  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
-}
 
 export function speed(seed: number, id: number) {
   return 4.5 + sample(seed, id, 0, 1) * 2;
@@ -59,9 +54,12 @@ export function generateArena(s: Scenario): Arena {
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
     throw new Error('Expected open, passage or island v2 with uint32 seed and 1–1000 entities');
   }
+  if (s.travel !== undefined && ((s.travel !== 'lots' && s.travel !== 'free') || s.layout !== 'island')) {
+    throw new Error('Lot travel requires an island.');
+  }
   if (s.layout === 'island') {
     const arena = compileIsland(s, sample);
-    arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
+    if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
     return arena;
   }
   if (s.map !== undefined) throw new Error('Only island scenarios use a map');
@@ -129,6 +127,7 @@ export function rejoin(arena: Arena, from: Point, target: Point, previous: Point
 }
 
 export function plan(arena: Arena, from: Point, to: Point, circulating = false, entity = 1): Waypoint[] | null {
+  if (arena.walks) return null; // Lot trips are scheduled at the end of a visit.
   if (!validGoal(arena, from) || !validGoal(arena, to)) return null;
   if (arena.district) {
     const direct = clearSegment(arena, from.x, from.z, to.x, to.z);
@@ -163,6 +162,8 @@ export function plan(arena: Arena, from: Point, to: Point, circulating = false, 
 
 export function initialRoutes(arena: Arena): Waypoint[][] {
   return arena.starts.map((from, i) => {
+    if (arena.walks) return walkRoute(arena.walks, from, arena.walks.origins[i], arena.walks.destinations[i],
+      arena.goals[i], arena.scenario.seed, i + 1);
     const route = plan(arena, from, arena.goals[i], true, i + 1);
     if (!route) throw new Error(`No route to the starting destination for #${i + 1}.`);
     return route;

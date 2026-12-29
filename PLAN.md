@@ -1,10 +1,10 @@
 # SimIsland development plan
 
-**Functional before pretty.** Keep the island in 2D until pedestrians and vehicles work together under load. Build roads, traffic, parking, buses and indoor access in that order. Keep the 2D view permanently for engineering and debugging when 3D arrives.
+**Functional before pretty.** Keep the island in 2D until pedestrians and vehicles work together under load. Build roads, pedestrian trips, vehicle traffic, parking, buses and detailed indoor access in that order. Keep the 2D view permanently for engineering and debugging when 3D arrives.
 
-[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#editing-across-reconnects)
+[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**Stage 2.1.6 is ready for editor review on Thinker.** Drafts can be applied after reconnecting or switching runs. Try the [diagonal layout](STAGE-2.1.5.md), add a branch to a curve and inspect the pedestrian queue near the east corner with different manual crossings. Keep Stage 2.2 on hold for review of the road pieces and clearance at angled junctions.
+**[Stage 2.1.7](STAGE-2.1.7.md) is ready for Thinker.** Follow a pedestrian from sidewalk to lot, through a visit and back out. Test manual crossings and queues on custom maps. Vehicle sweeps run automatically. Keep moving traffic on hold until we review pedestrian congestion.
 
 **Stage 2.1 passed its LAN replay check.** The five-street recording reached tick 88,692 with 92,064 completed trips, two redirects and all 1,482 checkpoints matching. All 1,000 walkers finished a trip in the final five minutes. All 21 crossings carried traffic in both directions. Keep the [original network](STAGE-2.1.md) available in the editor.
 
@@ -45,6 +45,8 @@ The 2D traffic sequence below supersedes the earlier proposal to build interiors
 | 2.1.4 · Road pieces and crossings | Remove the eight-road limit. Draw any bearing, fixed diagonals, curves through an apex and soft left or right bends. Place every new crosswalk by hand. | Build more than eight roads. Save and reload zero, one or several crossings. Check angled joins, curved lots, pedestrian clearance, a sealed block and replay. Review construction on Thinker. |
 | 2.1.5 · Shared junctions | Add branches at an occupied corner, a seam, a full junction or the side of a circular arc. Size forks using the space available for sidewalks. | Connect two occupied corners in both directions. Check counts, paving, pedestrian access, undo, save and replay. Observe how manual crossings affect queues. |
 | 2.1.6 · Editor reconnects | Keep local edits and undo history independent of the shared run. | Change the run from another browser or restart the server. Apply the open draft after reconnection and verify the installed map and replay. |
+| 2.1.7 · Sidewalks and visible visits | Favour sidewalks and marked crossings, allow detours over grass and unmarked roads, and enter lots through pedestrian doors. Keep visitors visible and selectable. | Run the two-lot case and 1,000 walkers on Road lab. Check clearance, detours around groups, marked and unmarked crossings, exact arrivals, visits, departures, counters and replay. |
+| 2.1.8 · Pedestrian congestion | Review queues at entrances, corners and crossings using recorded runs. Refine yielding and passing under load. | Track sustained waits and throughput by location. Keep real jams reproducible. No watchdogs or forced moves. |
 | 2.2 · Vehicle movement | Give vehicles physical footprints, destinations, steering, acceleration, turning radii and braking. Vary position smoothly within the lane by driver and situation. | Drive a turn in both directions. Measure the swept footprint, clearance and stopping distance at several speeds. Repeat the recorded trip. Review long vehicle turns before testing the four-lane street. |
 | 2.3 · Mixed traffic | Put pedestrians and vehicles on the same map and clock. | Test an occupied crossing, an approaching car and a turning vehicle. Trace braking, clearance, waits and resumed travel for both modes. Distinguish impacts from clipping. |
 | 2.4 · Intersections and right of way | Resolve conflicts between through traffic, turns and pedestrians. Show who is waiting for whom in the vehicle inspector (V). | Replay different arrival orders and simultaneous approaches. Check priority, committed movements and blocked exits. Preserve a genuine gridlock for inspection. |

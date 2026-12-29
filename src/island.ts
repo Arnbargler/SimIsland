@@ -1,6 +1,7 @@
+import { compileWalks, compileGround, pedestrianRadius } from './walking.js';
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
-import { bounds, districtMargin, lotGeometry, roadGeometry, engineeringMap, validateMap } from './map.js';
+import { bounds, editableMap, districtMargin, lotGeometry, roadGeometry, engineeringMap, validateMap } from './map.js';
 import { compileNetwork, halfStreet, roadSections, type StreetPassages } from './network.js';
 import { planes } from './geometry.js';
 import { insetLot } from './lots.js';
@@ -64,18 +65,33 @@ function sites(arena: Arena, regions: Rect[], asphalt: Rect[], sample: Sample) {
 }
 
 export function compileIsland(s: Scenario, sample: Sample): Arena {
-  const map = validateMap(s.map === undefined ? engineeringMap() : s.map);
+  let map = validateMap(s.map === undefined ? engineeringMap() : s.map);
 
-  const { barriers, passages, surfaces, guides } = compileNetwork(map.roads);
+  const visiting = s.travel === 'lots' && map.lots.length >= 2;
+  if (s.travel) map = editableMap(map); // Freeze the stripes in historical presets.
+  const network = compileNetwork(map.roads);
+  const { barriers, passages, surfaces, guides } = network;
   const lots = map.lots.map(l => lotGeometry(map.roads.find(r => r.id === l.road)!, l));
+  const id = createHash('sha256').update(JSON.stringify(map)).digest('hex');
+  const ground = s.travel && compileGround(map, network, lots);
+  if (visiting && ground) {
+    const walls = lots.flatMap(l => l.walls);
+    const physical = { bounds, radius: pedestrianRadius, walls, index: indexWalls(bounds, walls, pedestrianRadius) };
+    const { walks, starts, goals } = compileWalks(map, network, lots, s.count, s.seed, physical, ground);
+    return {
+      scenario: { version: 2, layout: 'island', seed: s.seed, count: s.count, map, travel: 'lots' },
+      revision: `v2-lots-${s.seed}-${s.count}-${id}`,
+      ...physical, ground, walks, starts, goals,
+    };
+  }
   // The visibility graph derives its own corners for axis-aligned pads.
   for (const { pad } of lots) if (pad.outline) guides.push(...insetLot(pad, -turnMargin).outline!);
-  const walls = [...barriers, ...lots.map(l => l.pad)];
-  const radius = .65;
-  const id = createHash('sha256').update(JSON.stringify(map)).digest('hex');
+  const walls = [...(ground ? [] : barriers), ...lots.map(l => l.pad)];
+  const radius = ground ? pedestrianRadius : .65;
   const arena: Arena = {
-    scenario: { version: 2, layout: 'island', seed: s.seed, count: s.count, map },
-    revision: `v2-island-${s.seed}-${s.count}-${id}`,
+    scenario: { version: 2, layout: 'island', seed: s.seed, count: s.count, map, ...(ground && { travel: 'free' }) },
+    ...(ground && { ground }),
+    revision: `v2-${ground ? 'free' : 'island'}-${s.seed}-${s.count}-${id}`,
     bounds: { ...bounds }, radius, walls, index: indexWalls(bounds, walls, radius),
     starts: [], goals: [],
   };

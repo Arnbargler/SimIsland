@@ -3,7 +3,7 @@ import type { Point, Rect } from './world.js';
 
 // A guide may narrow the distance from which a walker can round a turn.
 // Final destinations always require exact arrival.
-export interface Waypoint extends Point { passRadius?: number }
+export interface Waypoint extends Point { passRadius?: number; detour?: true }
 
 const tile = 16;
 export const turnMargin = 2.5;

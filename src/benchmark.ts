@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
-import { crossingTestMap, engineeringMap, networkMap, starterMap } from './map.js';
-import type { Layout } from './arena.js';
+import { crossingTestMap, editableMap, engineeringMap, networkMap, starterMap } from './map.js';
+import type { Layout, Scenario } from './arena.js';
 import { decodePose } from './poses.js';
 import { EVERY, type ServerMessage } from './protocol.js';
 import { verify } from './replay.js';
@@ -10,20 +10,25 @@ import { startServer } from './supervisor.js';
 
 const seconds = Number(process.env.BENCH_SECONDS ?? 18);
 const navDelay = Number(process.env.NAV_DELAY_MS ?? 0);
-const fixtures = { island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap, engineering: engineeringMap };
+const fixtures = {
+  island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap,
+  engineering: engineeringMap, pedestrians: () => editableMap(engineeringMap()),
+};
 type Fixture = keyof typeof fixtures;
 const layout = process.env.BENCH_LAYOUT;
 const clients = process.env.BENCH_CLIENTS;
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
 assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
 assert.ok(!layout || Object.hasOwn(fixtures, layout),
-  'BENCH_LAYOUT must be open, passage, island, crossing, network or engineering');
+  'BENCH_LAYOUT must be open, passage, island, crossing, network, engineering or pedestrians');
 assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
 
 async function measure(fixture: Fixture, count: number) {
   const map = fixtures[fixture]?.();
   const layout: Layout = fixture === 'open' || fixture === 'passage' ? fixture : 'island';
-  const scenario = { version: 2 as const, layout, seed: 42, count: 1000, ...(map ? { map } : {}) };
+  const pedestrians = fixture === 'pedestrians';
+  const scenario: Scenario = { version: 2, layout, seed: 42, count: 1000, ...(map && { map }),
+    ...(pedestrians && { travel: 'lots' }) };
   const app = await startServer({ host: '127.0.0.1', port: 0, navDelay, scenario });
   const signal = AbortSignal.timeout(seconds * 1000 + navDelay + 15000);
   const peers = Array.from({ length: count }, () => {
@@ -65,7 +70,8 @@ async function measure(fixture: Fixture, count: number) {
           first = now;
           firstTick = pose.tick;
           // Include any injected route delay in the measured delivery gaps.
-          if (!index) send({ type: 'move', entity: 1000, point: { x: 50, z: 10 } });
+          if (!index) send(pedestrians ? { type: 'select', entity: 1000 }
+            : { type: 'move', entity: 1000, point: { x: 50, z: 10 } });
         }
         longest = Math.max(longest, now - last);
         tick = pose.tick;
@@ -101,10 +107,19 @@ async function measure(fixture: Fixture, count: number) {
         longestWaitTicks: s.longestWaitTicks, longestWaitId: s.longestWaitId,
       });
       const result = verify(recording);
+      console.log(`MATCH at tick ${result.tick} across ${result.checkpoints} checkpoints`);
+      if (pedestrians) {
+        assert.ok(s.pedestrians);
+        assert.equal(s.pedestrians.walking + s.pedestrians.visiting, scenario.count);
+        assert.equal(s.pedestrians.arrivals, result.completed);
+        assert.equal(recording.commands.length, 0);
+        assert.equal(recording.focus, 1000);
+        console.log('Pedestrians', s.pedestrians);
+        return;
+      }
       assert.equal(recording.commands.length, 1);
       const command = recording.commands[0];
       assert.equal(command.entity, 1000);
-      console.log(`MATCH at tick ${result.tick} across ${result.checkpoints} checkpoints`);
       command.point.z = -10;
       assert.throws(() => verify(recording), new RegExp(`diverged at checkpoint tick ${command.tick}\\b`));
       console.log(`Changed destination detected at tick ${command.tick}`);

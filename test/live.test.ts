@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
-import { networkMap, starterMap } from '../src/map.js';
-import { decodePose } from '../src/poses.js';
+import { editableMap, networkMap, starterMap, twoLotMap } from '../src/map.js';
+import { decodePose, VISITING } from '../src/poses.js';
 import type { Request, ServerMessage } from '../src/protocol.js';
 import { verify } from '../src/replay.js';
 import { startServer } from '../src/supervisor.js';
@@ -139,7 +139,7 @@ test('island edits preserve a rejected run and publish a replayable replacement 
     await app.close();
   });
 
-  for (const file of ['map.js', 'network.js', 'geometry.js', 'lots.js', 'turns.js', 'turnPanel.js', 'streetDraft.js', 'roadTools.js', 'roadPath.js', 'pathJoins.js', 'editor.js', 'editor.css']) {
+  for (const file of ['map.js', 'network.js', 'geometry.js', 'lots.js', 'turns.js', 'streetDraft.js', 'roadTools.js', 'roadPath.js', 'pathJoins.js', 'editor.js', 'editor.css']) {
     const asset = await fetch(`http://127.0.0.1:${app.port}/${file}`, { signal: t.signal });
     assert.equal(asset.status, 200, file);
     assert.match(asset.headers.get('content-type') ?? '', file.endsWith('.css') ? /css/ : /javascript/);
@@ -271,7 +271,7 @@ test('a draft survives a queued restart and only its author gets the apply ackno
   assert.equal(observed.mapApplied, undefined);
   assert.equal(observed.runId, installed.runId);
   assert.notEqual(installed.runId, restarted.runId);
-  assert.deepEqual(installed.scenario, { ...settings, layout: 'island', map });
+  assert.deepEqual(installed.scenario, { ...settings, layout: 'island', travel: 'lots', map: editableMap(map) });
   assert.deepEqual(observed.scenario, installed.scenario);
 
   // A bad draft must leave the shared world intact, and an identical
@@ -285,4 +285,109 @@ test('a draft survives a queued restart and only its author gets the apply ackno
   peer.send({ type: 'applyMap', map });
   assert.equal((await peer.next('init')).mapApplied, true);
   assert.equal((await author.next('init')).mapApplied, undefined);
+});
+
+test('live lot visits keep all 1,000 poses, inspect a destination and replay the pedestrian run', {
+  timeout: 30_000,
+}, async t => {
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0 });
+  const driver = connect(app.port, t.signal, true);
+  t.after(async () => { driver.close(); await app.close(); });
+  const { scenario, runId } = await driver.next('init');
+  assert.equal(scenario.travel, 'lots');
+  assert.equal(scenario.count, 1000);
+  const first = await driver.next('pose');
+  assert.equal(first.positions.length, 2000);
+  assert.ok(first.positions.every(Number.isFinite));
+  driver.send({ type: 'pause', runId });
+  const paused = await driver.next('state');
+  driver.send({ type: 'select', runId, entity: 1000 });
+  const focus = await driver.next('focus');
+  assert.equal(focus.entity, 1000);
+  assert.ok(scenario.map!.lots.some(lot => lot.id === focus.destinationLot));
+  assert.ok(Number.isInteger(focus.visitingTicks));
+  driver.send({ type: 'move', runId, entity: 1000, point: focus.goal });
+  assert.match((await driver.next('error')).message, /free roam/i);
+  driver.send({ type: 'step', runId });
+  const pose = await driver.next('pose', paused.tick + 1);
+  const selected = await driver.next('focus');
+  driver.send({ type: 'export', runId });
+  const { recording } = await driver.next('recording');
+  const { latest, partial } = recording.performance.server;
+  const stats = latest.pedestrians!;
+  assert.equal(stats.walking + stats.visiting, 1000);
+  assert.equal(stats.visiting, pose.blocked.filter(b => b === VISITING).length);
+  assert.equal(stats.arrivals, latest.completed);
+  assert.equal(stats.unreachableLots, 0);
+  for (const n of [stats.offPavement, stats.crossings, stats.unmarkedCrossings]) {
+    assert.ok(Number.isSafeInteger(n) && n >= 0);
+  }
+  assert.deepEqual(partial.pedestrians, stats);
+  assert.equal(recording.inspection.selected.destinationLot, selected.destinationLot);
+  assert.equal(recording.inspection.selected.visitingTicks, selected.visitingTicks);
+  assert.deepEqual(recording.inspection.selected.route, selected.route);
+  assert.deepEqual(recording.commands, []);
+  assert.equal(verify(recording).tick, pose.tick);
+  delete recording.scenario.travel;
+  assert.throws(() => verify(recording), /revision mismatch|diverged/i);
+
+  driver.send({ type: 'reset', runId, scenario: { ...scenario, count: 10 } });
+  const updated = await driver.next('init');
+  assert.equal(updated.scenario.travel, 'lots');
+  assert.equal(updated.scenario.count, 10);
+});
+
+test('lots work without inventing a crosswalk and one-lot maps fall back to free roam', {
+  timeout: 10_000,
+}, async t => {
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0,
+    scenario: { version: 2, layout: 'island', travel: 'lots', seed: 42, count: 10, map: twoLotMap() } });
+  const driver = connect(app.port, t.signal, true);
+  t.after(async () => { driver.close(); await app.close(); });
+  const initial = await driver.next('init');
+  const unmarked = twoLotMap();
+  unmarked.roads[0].crossings = [];
+  driver.send({ type: 'applyMap', map: unmarked });
+  const installed = await driver.next('init');
+  assert.notEqual(installed.runId, initial.runId);
+  assert.equal(installed.scenario.travel, 'lots');
+  assert.deepEqual(installed.world.map, unmarked);
+  driver.send({ type: 'export', runId: installed.runId });
+  const { recording } = await driver.next('recording');
+  assert.deepEqual(recording.scenario.map, unmarked);
+  assert.equal(recording.performance.server.latest.pedestrians!.crossings, 0);
+  assert.equal(verify(recording).tick, recording.stopTick);
+  const map = starterMap();
+  map.lots.length = 1;
+  driver.send({ type: 'applyMap', map });
+  const fallback = await driver.next('init');
+  assert.equal(fallback.scenario.travel, 'free');
+  assert.equal((await driver.next('focus')).destinationLot, undefined);
+});
+
+test('explicit free roam accepts an asphalt destination and replays the redirect', {
+  timeout: 10_000,
+}, async t => {
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0,
+    scenario: { version: 2, layout: 'island', travel: 'lots', seed: 42, count: 10, map: twoLotMap() } });
+  const driver = connect(app.port, t.signal, true);
+  t.after(async () => { driver.close(); await app.close(); });
+  const initial = await driver.next('init');
+  driver.send({ type: 'reset', runId: initial.runId, scenario: { ...initial.scenario, travel: 'free' } });
+  const { scenario, runId } = await driver.next('init');
+  assert.equal(scenario.travel, 'free');
+  assert.deepEqual(scenario.map, initial.scenario.map);
+  driver.send({ type: 'pause', runId });
+  await driver.next('state');
+  const point = { x: 50, z: 0 }; // on the road and outside the marked crossing
+  driver.send({ type: 'move', runId, entity: 1, point });
+  driver.send({ type: 'step', runId });
+  await driver.next('accepted');
+  driver.send({ type: 'export', runId });
+  const { recording } = await driver.next('recording');
+  assert.equal(recording.scenario.travel, 'free');
+  assert.deepEqual(recording.commands[0].point, point);
+  assert.equal(verify(recording).tick, recording.stopTick);
+  delete recording.scenario.travel;
+  assert.throws(() => verify(recording), /revision mismatch|diverged|invalid move/i);
 });

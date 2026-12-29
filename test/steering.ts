@@ -3,14 +3,14 @@ import test from 'node:test';
 import { clearSegment, generateArena, plan, speed } from '../src/arena.js';
 import { sweptContact } from '../src/crowd.js';
 import { starterMap } from '../src/map.js';
-import { defaultScenario, HZ } from '../src/protocol.js';
+import { legacyScenario, HZ } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 
 // Match the two Stage 1 LAN recordings without shipping private exports.
 // These longer checks run separately from the quick npm test suite.
 for (const [layout, ticks] of [['open', 18544], ['passage', 14854]] as const) {
   test(`seed 42 • ${layout} • ${ticks} ticks`, t => {
-    const arena = generateArena({ ...defaultScenario, layout, count: 1000, seed: 42 });
+    const arena = generateArena({ ...legacyScenario, layout, count: 1000, seed: 42 });
     const run = new Session(arena);
     const c = run.crowd;
     const metrics = arena.starts.map(({ x, z }, i) => ({
@@ -72,7 +72,7 @@ for (const [layout, ticks] of [['open', 18544], ['passage', 14854]] as const) {
 // Recreate the Stage 1.1 gridlock from its inputs. Expected outcomes change
 // with steering, so verify the new recording against its own checkpoints.
 test('seed 42 • passage • three redirects • 6145 ticks', t => {
-  const arena = generateArena({ ...defaultScenario, layout: 'passage', count: 1000, seed: 42 });
+  const arena = generateArena({ ...legacyScenario, layout: 'passage', count: 1000, seed: 42 });
   const run = new Session(arena), c = run.crowd;
   const moves = [
     { tick: 178, seq: 1, entity: 1, point: { x: 11.44, z: -1.4 } },
@@ -128,7 +128,7 @@ test('seed 42 • passage • three redirects • 6145 ticks', t => {
 // Audit the starter district against the full list of obstacles, independent
 // of the short-step index. Count actual centre-line transits in both directions.
 test('seed 42 • island • two blocks • 7200 ticks', t => {
-  const arena = generateArena({ ...defaultScenario, map: starterMap() });
+  const arena = generateArena({ ...legacyScenario, map: starterMap() });
   const geometry = { bounds: arena.bounds, walls: arena.walls, radius: arena.radius };
   const run = new Session(arena), c = run.crowd;
   const x = c.x.slice(), z = c.z.slice();

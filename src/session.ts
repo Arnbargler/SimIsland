@@ -60,6 +60,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
   const world = generateArena(incident.scenario);
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
+  if (world.walks && commands.length) throw new Error('Unexpected manual destinations during lot visits');
   const run = new Session(world);
   let next = 0;
   function compare(actual: Checkpoint) {

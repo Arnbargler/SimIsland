@@ -3,6 +3,7 @@
   --bg: #111922;
   --line: #2a3641;
   --mint: #64e6bc;
+  --lilac: #dfb1ff;
   --gold: #ffb667;
   --text: #f3f7fa;
   --muted: #9eaebf;
@@ -55,6 +56,16 @@ aside section { padding: clamp(15px,2.3vh,30px) 23px }
 .section-title { margin-bottom: 12px }
 h2 { font-size: 18px }
 #status { font-size: 12px; font-weight: 550; color: var(--mint); background: #1d3a38; padding: 4px 10px; border-radius: 20px }
+#status.visiting { background: #382947; color: var(--lilac) }
+#activity:not(.lot-trips) :is(.visiting, #visiting) { display: none }
+#activity.lot-trips { justify-content: start; gap: 9px }
+#activity.lot-trips span::before {
+  content: ''; display: inline-block; background: var(--mint); width: 8px; height: 8px;
+  border-radius: 50%; margin-right: 6px;
+}
+#activity.lot-trips .visiting { margin-left: auto }
+#activity.lot-trips .visiting::before { background: var(--lilac) }
+#unreachable-row, #unreachable { color: var(--gold) }
 .row { font-size: 13px; padding: 4px 0; color: #b6c3d0 }
 output { color: var(--text); font-size: 13px }
 .entity::before, .target::before { height: 9px; width: 9px; vertical-align: 0 }
@@ -91,7 +102,7 @@ dialog::backdrop { background: #020912ae }
 dialog label { display: grid; gap: 6px; margin-top: 15px }
 dialog p { margin: 20px 0; color: #b9c9d7 }
 .buttons { display: flex; gap: 10px; justify-content: flex-end }
-@media (max-height: 850px) and (min-width: 761px) {
+@media (max-height: 900px) and (min-width: 761px) {
   header { height: 56px }
   footer { min-height: 32px }
   aside section { padding: 13px 20px }
@@ -100,9 +111,17 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .row { padding: 3px 0 }
   .metrics b { font-size: 22px }
 }
-@media (min-width: 761px) and (max-height: 720px) {
-  main { height: calc(100dvh - 88px); flex: none }
+@media (min-width: 761px) {
+  body { height: 100dvh; min-height: 568px }
+  main { min-height: 0 }
   aside { overflow: auto }
+}
+@media (min-width: 761px) and (max-height: 820px) {
+  aside section { padding-block: 8px }
+  .section-title { margin-bottom: 6px }
+  .metrics { row-gap: 4px; padding-bottom: 6px; margin-bottom: 4px }
+  .metrics b { font-size: 20px }
+  .row { padding-block: 2px }
 }
 #edit { color: var(--mint); border-color: #3c736b }
 @media (max-width: 1200px) {

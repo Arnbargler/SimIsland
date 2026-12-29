@@ -76,6 +76,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const { server, client } = recording.performance;
       const { latest: end } = server;
       console.log(`At export  ${end.completed} trips  ${end.blocked} blocked  ${end.late} late ticks`);
+      if (end.pedestrians) {
+        const p = end.pedestrians;
+        console.log(`Pedestrians  ${p.walking} walking  ${p.visiting} visiting  ${p.offPavement} off pavement`);
+        console.log(`Lots  ${p.arrivals} arrivals  ${p.unreachableLots} unreachable lots`);
+        console.log(`Crossings  ${p.crossings} marked  ${p.unmarkedCrossings} unmarked`);
+      }
       const running = server.samples?.slice().reverse().find(s => !s.paused) ?? end;
       console.log(`Server at tick ${running.tick}  ${running.hz} Hz  p99 ${running.p99Ms} ms`);
       const view = client?.samples?.slice().reverse().find(s => s.visible && !s.paused) ?? client?.latest;

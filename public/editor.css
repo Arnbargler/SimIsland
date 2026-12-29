@@ -48,17 +48,7 @@
 #editor .map-options input[type=number], #editor .map-options select { font-size: 13px; padding: 6px }
 #editor .map-options input[type=number] { width: 76px }
 #editor .map-options input:invalid { border-color: var(--gold) }
-#editor .map-options input[type=range] { accent-color: var(--mint); width: 104px }
 #editor #street-size span:last-child { margin-left: auto }
-#editor #turn-result { font-size: 13px; letter-spacing: normal; color: var(--mint) }
-#editor #turn-scale {
-  display: grid;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--muted);
-  gap: 1px 16px;
-}
-#editor #turn-size { color: var(--text); font-weight: 500 }
 #editor .map-canvas {
   position: relative;
   overflow: hidden;
@@ -81,8 +71,7 @@
 #editor .map-help output { font: 500 13px system-ui; color: var(--mint) }
 #editor .map-help output.error { color: var(--gold) }
 #editor .map-help span { color: var(--muted); font-size: 12px }
-@media (max-width: 1170px) {
-  #editor #turn-scale { display: flex; flex-wrap: wrap; flex-basis: 100%; grid-column: 1 / -1; margin: 0 }
+@media (max-width: 1320px) {
   #editor .map-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; width: 100% }
   #editor .map-head button { flex: auto }
   #editor .map-help span { display: none }
@@ -97,7 +86,7 @@
   #editor[open] { grid-template-rows: auto auto auto minmax(140px, 1fr) auto auto }
   #editor .map-head, #editor .map-actions, #editor .map-bar, #editor .map-help { gap: 4px; padding: 8px }
   #editor .map-options > div { padding: 0 8px 8px }
-  #editor .map-options > div, #editor .map-options label, #editor #turn-result { font-size: 12px }
+  #editor .map-options > div, #editor .map-options label { font-size: 12px }
   #editor .map-actions span { width: 100%; margin-bottom: 6px }
   #editor h2 { margin-right: auto; font-size: 17px }
   #editor button { padding: 7px; font-size: 12px; gap: 4px }
@@ -108,22 +97,17 @@
 @media (max-width: 690px) {
   #editor .map-head { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)) }
   #editor .map-head button { white-space: normal; padding: 5px 3px; grid-column: span 3; align-self: stretch }
-  #editor .map-head :is([data-action="clear"], [data-action="load"], [data-action="save"]) { grid-column: span 4 }
   #editor .map-summary { grid-column: 1 / -1 }
   #editor .map-help output { min-height: 2lh }
 }
 @media (max-width: 550px) {
   #editor .map-bar { display: grid; grid-template-columns: repeat(4, 1fr) }
-  #editor .map-bar .map-history { grid-column: span 2; margin-left: 0 }
+  #editor .map-bar .map-history { grid-column: span 3; margin-left: 0 }
   #editor .map-bar button { padding: 6px 4px }
   #editor .map-bar button svg { display: none }
   #editor #lot-size { display: grid; grid-template-columns: 1fr 1fr }
   #editor #lot-size label { justify-content: space-between }
   #editor #lot-size label:last-child { justify-content: start }
-  #editor #turn-panel { display: grid; grid-template-columns: 1fr 1.2fr }
-  #editor #turn-panel label:has(select) { display: grid }
-  #editor #turn-panel select { min-width: 0; width: 100%; font-size: 12px }
-  #editor #turn-panel label:has(input), #editor #turn-result { grid-column: 1 / -1 }
 }
 @media (max-width: 374px) {
   #editor .map-head small { font-size: 12px }

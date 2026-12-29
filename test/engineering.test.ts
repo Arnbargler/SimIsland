@@ -4,12 +4,12 @@ import { clearSegment, generateArena, plan, validGoal } from '../src/arena.js';
 import { expanded, overlaps, polygon } from '../src/geometry.js';
 import { engineeringMap, lotGeometry, validateMap, type IslandMap } from '../src/map.js';
 import { compileNetwork, cornerRadius, halfStreet, junctionReach, maxBend, sidewalkWidth, streetPoint, streetProfiles, type Road } from '../src/network.js';
-import { defaultScenario } from '../src/protocol.js';
+import { legacyScenario } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 
 function district(roads: Road[]) {
   const map: IslandMap = { version: 1, lots: [], roads };
-  return generateArena({ ...defaultScenario, count: 20, map });
+  return generateArena({ ...legacyScenario, count: 20, map });
 }
 
 test('the two profiles share sidewalks and the map enables only the tested profile', () => {
@@ -83,7 +83,7 @@ test('a crossing on a sloped bend is walkable in both directions and adjacent as
 });
 
 test('the default lab connects every lot and reproduces a redirect onto a curved street', () => {
-  const world = generateArena({ ...defaultScenario, count: 30 });
+  const world = generateArena({ ...legacyScenario, count: 30 });
   const map = engineeringMap();
   assert.deepEqual(world.scenario.map, map);
   for (const lot of map.lots) {

@@ -1,6 +1,6 @@
 import {
   bounds, crossingTestMap, crossingWidth, districtBounds, engineeringMap, halfStreet, laneWidth,
-  editableMap, lotGeometry, networkMap, starterMap, streetPoint, validateMap,
+  editableMap, lotGeometry, networkMap, starterMap, streetPoint, twoLotMap, validateMap,
   type IslandMap, type Lot, type Road,
 } from './map.js';
 import { corners, polygon } from './geometry.js';
@@ -9,7 +9,6 @@ import { pathMetrics } from './roadPath.js';
 import { crosswalkChange, distance as separation, roadProposal, type Piece } from './roadTools.js';
 import { snapRadius, streetTarget, type Span, type Target } from './streetDraft.js';
 import { bendConflicts } from './turns.js';
-import { createTurnPanel } from './turnPanel.js';
 import type { Point, Rect } from './world.js';
 
 const guides = {
@@ -17,7 +16,6 @@ const guides = {
   roads: 'Snap to a blue end or a gold junction, or start on open ground.',
   lot: 'Click near the lot centre. A walkway connects to the sidewalk automatically.',
   crossing: 'Click a road to add a crosswalk. Click existing stripes to remove them.',
-  turn: 'Click a perpendicular junction to inspect turns. Choose District to zoom out.',
   erase: 'Remove a crosswalk, lot or road. Removing a road also removes its lots.',
 };
 type Tool = keyof typeof guides;
@@ -151,6 +149,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   dialog.innerHTML = `
     <div class="map-head">
       <div class="map-summary"><h2 id="map-title">Map editor</h2><small id="map-count"></small></div>
+      <button data-action="two-lots" title="Two lots on opposite sides of one marked crosswalk">Two lots</button>
       <button data-action="engineering">Road lab</button>
       <button data-action="network">Road network</button>
       <button data-action="crossing-test">Crossing test</button>
@@ -165,7 +164,6 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <button data-tool="roads">${icon('M7 2L3 22M17 2l4 20M12 2v4m0 4v4m0 4v4')}Roads</button>
       <button data-tool="lot">${icon('M3 3h18v18H3zM7 7h10v9H7zM12 16v5')}Lot</button>
       <button data-tool="crossing">${icon('M2 4h20M2 20h20M4 7v10M8 7v10M12 7v10M16 7v10M20 7v10')}Crosswalk</button>
-      <button data-tool="turn">${icon('M6 21v-6a9 9 0 0 1 9-9h6M16 1l5 5-5 5M6 10V2')}Turns</button>
       <button data-tool="erase">${icon('M3 14L14 3l7 7-11 11H8l-5-5zM8 9l7 7M10 21h12')}Erase</button>
       <div class="map-history">
         <button data-action="undo" title="Undo (Ctrl+Z)">${icon('M9 4L3 10l6 6M3 10h12a6 6 0 0 1 0 12')}Undo</button>
@@ -191,7 +189,6 @@ export function createEditor(apply: (map: IslandMap) => void) {
         <label>Setback (m) <input id="lot-setback" type="number" min="0" max="100" step="0.5" value="0" required></label>
         <label><input id="lot-driveway" type="checkbox">Driveway</label>
       </div>
-      <div id="turn-panel" hidden></div>
     </div>
     <div class="map-canvas">
       <canvas aria-label="Island map. Click to edit, drag to pan and scroll to zoom."></canvas>
@@ -224,8 +221,6 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const setbackField = dialog.querySelector<HTMLInputElement>('#lot-setback')!;
   const drivewayField = dialog.querySelector<HTMLInputElement>('#lot-driveway')!;
   const lotFields = [widthField, depthField, setbackField];
-  const turnPanel = dialog.querySelector<HTMLElement>('#turn-panel')!;
-  const turns = createTurnPanel(turnPanel, draw);
   const tools = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-tool]'));
   const undo: IslandMap[] = [], redo: IslandMap[] = [];
   let draft: IslandMap, network: Network;
@@ -322,7 +317,6 @@ export function createEditor(apply: (map: IslandMap) => void) {
     ctx.translate(w() / 2 - x * zoom, h() / 2 - z * zoom);
     ctx.scale(zoom, zoom);
     paint(ctx, show?.map ?? draft, show?.network ?? network, zoom);
-    if (tool === 'turn') turns.paint(ctx, zoom);
     if (proposal) {
       ctx.strokeStyle = warning || proposal.erase ? '#ff927c' : '#72ffcf';
       ctx.fillStyle = ctx.strokeStyle + '36';
@@ -409,8 +403,6 @@ export function createEditor(apply: (map: IslandMap) => void) {
     for (const button of tools) button.setAttribute('aria-pressed', String(button.dataset.tool === value));
     dialog.querySelector<HTMLElement>('#street-size')!.hidden = value !== 'roads';
     dialog.querySelector<HTMLElement>('#lot-size')!.hidden = value !== 'lot';
-    turnPanel.hidden = value !== 'turn';
-    if (value === 'turn') turns.update(draft, network);
     draw();
   }
   for (const button of tools) button.onclick = () => choose(button.dataset.tool as Tool);
@@ -448,6 +440,10 @@ export function createEditor(apply: (map: IslandMap) => void) {
     commit({ version: 1, roads: [], lots: [] });
     choose('roads');
     district();
+  };
+  action('two-lots').onclick = () => {
+    preset(twoLotMap());
+    hint('Apply keeps your population. For a quieter test, set 24 walkers in Scenario (G).');
   };
   action('starter').onclick = () => preset(starterMap());
   action('crossing-test').onclick = () => preset(crossingTestMap());
@@ -503,12 +499,6 @@ export function createEditor(apply: (map: IslandMap) => void) {
   }
   function place(p: Point) {
     if (dialog.inert || tool === 'pan') return;
-    if (tool === 'turn') {
-      const junction = turns.select(p);
-      if (!junction) return hint('Turns currently supports perpendicular junctions between axis-aligned roads.', true);
-      fit({ minX: junction.x - 36, maxX: junction.x + 36, minZ: junction.z - 36, maxZ: junction.z + 36 }, 0);
-      return;
-    }
     if (tool === 'roads') {
       if (!anchor) {
         if (!contains(bounds, p)) return hint('Choose a point inside the island.', true);
@@ -674,15 +664,12 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, 
   for (const crossing of network.crossings) band(crossing.stripes, '#d7e5e5');
   for (const road of map.roads) {
     for (const lot of map.lots.filter(l => l.road === road.id)) {
-      const { footprint, pad, access, walk, drive } = lotGeometry(road, lot);
+      const { footprint, pad, threshold, walk, drive } = lotGeometry(road, lot);
       box(footprint, '#214d4b', '#548984');
       if (drive) box(drive, '#53676f');
       box(walk, '#a2bec2');
       box(pad, '#456373', '#7293a1');
-      ctx.fillStyle = '#9cc4c6';
-      ctx.beginPath();
-      ctx.arc(access.x, access.z, 1.2, 0, 2 * Math.PI);
-      ctx.fill();
+      box(threshold, '#b2fce0');
       if (Math.min(lot.width, lot.depth) * zoom > 50) {
         ctx.fillStyle = '#deecf4';
         ctx.font = `600 ${12 / zoom}px monospace`;

@@ -20,7 +20,6 @@ const files = new Map([
   ['/geometry.js', 'dist/src/geometry.js'],
   ['/lots.js', 'dist/src/lots.js'],
   ['/turns.js', 'dist/src/turns.js'],
-  ['/turnPanel.js', 'dist/src/turnPanel.js'],
   ['/map.js', 'dist/src/map.js'],
   ['/editor.js', 'dist/src/editor.js'],
   ['/streetDraft.js', 'dist/src/streetDraft.js'],
@@ -114,14 +113,15 @@ function parse(text: string): Request | null {
       break;
     case 'reset':
       if (scenario?.version !== 2) break;
-      const { count, layout, seed } = scenario;
+      const { count, layout, seed, travel } = scenario;
+      if (travel !== undefined && (layout !== 'island' || (travel !== 'lots' && travel !== 'free'))) break;
       if (Number.isInteger(count) && count > 0 && count <= 1000 &&
           Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff &&
           (layout === 'open' || layout === 'passage' || layout === 'island')) {
         if (layout === 'island') {
           try {
             const map = validateMap(scenario.map);
-            return { type, runId, scenario: { version: 2, count, layout, seed, map } };
+            return { type, runId, scenario: { version: 2, count, layout, seed, map, ...(travel && { travel }) } };
           } catch { break; }
         }
         return { type, runId, scenario: { version: 2, count, layout, seed } };

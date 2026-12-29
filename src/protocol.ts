@@ -5,7 +5,9 @@ import type { Scenario } from './arena.js';
 export const HZ = 60;
 export const EVERY = 2;
 export const HISTORY = 300;
-export const defaultScenario: Scenario = { version: 2, layout: 'island', seed: 42, count: 1000 };
+// An omitted travel mode retains the free-roaming simulation used by older recordings.
+export const legacyScenario: Scenario = { version: 2, layout: 'island', seed: 42, count: 1000 };
+export const defaultScenario: Scenario = { ...legacyScenario, travel: 'lots' };
 
 export interface Build {
   build: string;
@@ -39,6 +41,16 @@ export interface Recording extends Capture {
 
 export interface Move extends Command { entity: number }
 
+export interface PedestrianStats {
+  walking: number;
+  visiting: number;
+  arrivals: number;
+  crossings: number; // completed on a marked crosswalk
+  unmarkedCrossings: number;
+  offPavement: number;
+  unreachableLots: number;
+}
+
 export interface Stats {
   tick: number;
   paused: boolean;
@@ -66,6 +78,7 @@ export interface Stats {
   blocked: number;
   longestWaitTicks: number;
   longestWaitId: number;
+  pedestrians?: PedestrianStats;
 }
 
 export interface ClientSample {
@@ -109,7 +122,12 @@ export interface Incident extends Capture {
   };
 }
 
-export interface Inspection {
+export interface VisitStatus {
+  destinationLot?: number;
+  visitingTicks?: number;
+}
+
+export interface Inspection extends VisitStatus {
   entity: number;
   position: Point;
   route: Point[];
@@ -136,7 +154,7 @@ export type ServerMessage =
        scenario: Scenario; paused: boolean; mapApplied?: true } & Build)
   | { type: 'state'; runId: number; paused: boolean; tick: number }
   | { type: 'stats'; stats: Stats }
-  | { type: 'focus'; entity: number; goal: Point; route: Point[]; waitTicks: number; trips: number }
+  | ({ type: 'focus'; entity: number; goal: Point; route: Point[]; waitTicks: number; trips: number } & VisitStatus)
   | { type: 'accepted'; tick: number; seq: number; entity: number }
   | { type: 'error'; message: string }
   | { type: 'recording'; recording: Incident };

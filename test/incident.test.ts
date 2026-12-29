@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena, plan } from '../src/arena.js';
+import { twoLotMap } from '../src/map.js';
 import { inspect, Monitor } from '../src/monitor.js';
-import { encodePose, decodePose } from '../src/poses.js';
-import { defaultScenario, HISTORY, type Incident } from '../src/protocol.js';
+import { encodePose, decodePose, VISITING } from '../src/poses.js';
+import { defaultScenario, legacyScenario, HISTORY, HZ, type Incident } from '../src/protocol.js';
 import { Session } from '../src/session.js';
 import { verify } from '../src/replay.js';
 
@@ -19,8 +20,47 @@ test('binary snapshots preserve stable indexing, signed blockers and long tick v
   assert.throws(() => decodePose(data.slice(1)));
 });
 
+test('visitors retain their positions and change only the transmitted status', () => {
+  const x = Float64Array.of(1, 3, 5), z = Float64Array.of(2, 4, 6);
+  const blockers = Int32Array.of(-1, 0, 2);
+  const remaining = Uint32Array.of(0, 120, 0);
+  const during = decodePose(encodePose(1, 20, x, z, blockers, remaining));
+  assert.deepEqual([...during.positions], [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual([...during.blocked], [-1, VISITING, 2]);
+  assert.deepEqual([...blockers], [-1, 0, 2]);
+  remaining[1] = 0;
+  const after = decodePose(encodePose(1, 140, x, z, blockers, remaining));
+  assert.deepEqual(after.positions, during.positions);
+  assert.deepEqual([...after.blocked], [-1, 0, 2]);
+});
+
+test('export during a real visit retains the selected dot, destination and remaining visit time', () => {
+  const run = new Session(generateArena({ ...defaultScenario, count: 40, map: twoLotMap() }));
+  const { crowd } = run;
+  while (!crowd.completed && run.tick < HZ * 120) run.step();
+  const visits = crowd.visits!;
+  const i = visits.remaining.findIndex(ticks => ticks > 0);
+  assert.ok(i >= 0, 'at least one pedestrian entered a lot');
+  const meter = new Monitor(0, 0);
+  const recording: Incident = { ...run.capture(), build: 'test', runtime: process.version, focus: i + 1,
+    inspection: inspect(crowd, i + 1), performance: { server: meter.read(crowd, true, 1, 0, true) } };
+  const { selected } = recording.inspection;
+  const { latest, samples } = recording.performance.server;
+  const pose = decodePose(encodePose(1, run.tick, crowd.x, crowd.z, crowd.blockedBy, visits.remaining));
+  assert.equal(pose.blocked[i], VISITING);
+  assert.equal(pose.positions[i * 2], Math.fround(selected.position.x));
+  assert.equal(pose.positions[i * 2 + 1], Math.fround(selected.position.z));
+  assert.equal(selected.blockedBy, null);
+  assert.equal(selected.waitTicks, 0);
+  assert.equal(selected.destinationLot, visits.destination[i]);
+  assert.equal(selected.visitingTicks, visits.remaining[i]);
+  assert.equal(latest.pedestrians!.visiting, pose.blocked.filter(b => b === VISITING).length);
+  assert.deepEqual(samples.at(-1)?.pedestrians, latest.pedestrians);
+  assert.equal(verify(JSON.parse(JSON.stringify(recording))).digest, run.checkpoint().digest);
+});
+
 test('diagnostics bound history, report active waits and retain a partial interval', () => {
-  const { crowd } = new Session(generateArena({ ...defaultScenario, count: 12 }));
+  const { crowd } = new Session(generateArena({ ...legacyScenario, count: 12 }));
   const meter = new Monitor(2, 3);
   for (let i = 0; i <= HISTORY; i++) {
     meter.step(1, 0, true);
@@ -42,7 +82,7 @@ test('diagnostics bound history, report active waits and retain a partial interv
 });
 
 test('replay detects a changed direction even across consecutive updates and a regular checkpoint', () => {
-  const world = generateArena({ ...defaultScenario, layout: 'passage', count: 70, seed: 78 });
+  const world = generateArena({ ...legacyScenario, layout: 'passage', count: 70, seed: 78 });
   const run = new Session(world);
   const meter = new Monitor(0, 0);
   for (let tick = 1; tick <= 175; tick++) {

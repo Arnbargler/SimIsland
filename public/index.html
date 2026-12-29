@@ -16,7 +16,7 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.1.6</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.1.7</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
     <button id="settings" disabled>Scenario <kbd>G</kbd></button>
@@ -45,9 +45,9 @@
     </section>
     <aside>
       <section class="journey">
-        <div class="section-title"><h2>Shape inspector</h2><span id="status">Waiting</span></div>
+        <div class="section-title"><h2 id="inspector">Shape inspector</h2><span id="status">Waiting</span></div>
         <form id="find">
-          <label for="entity">Shape ID</label>
+          <label id="entity-label" for="entity">Shape ID</label>
           <input type="number" id="entity" min="1" max="1000" value="1" required>
           <button id="focus" disabled>Locate</button>
         </form>
@@ -58,10 +58,19 @@
       </section>
       <section class="population">
         <div class="section-title"><h2>Population</h2><span id="count"></span></div>
-        <div class="row"><span>Moving</span><output id="moving">—</output></div>
+        <div id="activity" class="row">
+          <span id="moving-label">Moving</span><output id="moving">—</output>
+          <span class="visiting">Visiting</span><output id="visiting">—</output>
+        </div>
         <div class="row"><span>Blocked</span><output id="blocked">—</output></div>
-        <div class="row"><span>Shapes with arrivals</span><output id="arrivals">—</output></div>
-        <div class="row"><span>All completed trips</span><output id="completed">—</output></div>
+        <div class="row"><span id="arrivals-label">Shapes with arrivals</span><output id="arrivals">—</output></div>
+        <div class="row"><span id="completed-label">All completed trips</span><output id="completed">—</output></div>
+        <div id="pedestrian-stats" hidden>
+          <div class="row" title="Walkers currently outside the preferred paths"><span>Off preferred paths</span><output id="off-pavement">—</output></div>
+          <div class="row" title="Completed road crossings on a crosswalk"><span>Marked crossings</span><output id="crossings">—</output></div>
+          <div class="row" title="Completed road crossings away from a crosswalk"><span>Unmarked crossings</span><output id="unmarked">—</output></div>
+        </div>
+        <div id="unreachable-row" class="row" hidden><span>Unreachable lots</span><output id="unreachable">—</output></div>
         <div class="row"><span>Longest current wait</span><button id="longest" disabled>—</button></div>
       </section>
       <section class="performance" id="performance">
@@ -89,7 +98,13 @@
           <option value="passage">Crowded passage</option>
         </select>
       </label>
-      <label>Shapes · 1 to 1,000<input id="population" type="number" min="1" max="1000" required></label>
+      <label id="travel-setting">Travel
+        <select id="travel">
+          <option value="lots">Lot visits</option>
+          <option value="free">Free roaming</option>
+        </select>
+      </label>
+      <label>Population · 1 to 1,000<input id="population" type="number" min="1" max="1000" required></label>
       <label>Seed<input id="seed" type="number" min="0" max="4294967295" required></label>
       <p>Starting a new run resets the world for everyone. Export any replay you want to keep first.</p>
       <div class="buttons">

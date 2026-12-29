@@ -5,8 +5,8 @@ import { overlaps } from '../src/geometry.js';
 import { compileNetwork, laneWidth, roadSections, stopDistance, streetPoint } from '../src/network.js';
 import { biasLimit, directedLanes, movements, sweep, vehicleBody, vehicles } from '../src/turns.js';
 
-// Run the same lane-position and body checks as the Turns inspector.
-// A conflict at an extreme slider setting is a valid diagnostic.
+// Keep lane-position and body clearance checks in the automated suite.
+// A conflict at an extreme offset is a valid diagnostic.
 const network = compileNetwork(engineeringMap().roads);
 for (const profile of vehicles) {
   test(profile.name + ' • all road lab approaches at every 5 cm offset', t => {

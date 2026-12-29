@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clearSegment, generateArena, initialRoutes, plan, validGoal } from '../src/arena.js';
 import { bounds, lotGeometry, roadGeometry, starterMap, validateMap, type IslandMap } from '../src/map.js';
-import { defaultScenario } from '../src/protocol.js';
+import { legacyScenario } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 import type { Point } from '../src/world.js';
 
@@ -11,7 +11,7 @@ function compile(map: IslandMap, count = 10) {
 }
 
 test('starter district and reloaded placements produce the same world and seed', () => {
-  const original = generateArena({ ...defaultScenario, map: starterMap() });
+  const original = generateArena({ ...legacyScenario, map: starterMap() });
   assert.deepEqual(original.bounds, { minX: -500, minZ: -500, maxX: 500, maxZ: 500 });
   const map = starterMap();
   assert.equal(map.roads.length, 1);

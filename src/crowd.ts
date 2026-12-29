@@ -1,7 +1,10 @@
 import type { Hash } from 'node:crypto';
 import type { Waypoint } from './navigation.js';
 import type { Point } from './world.js';
-import { HZ } from './protocol.js';
+import { chooseVisit, startCrossing, type Traverse, walkRoute } from './walking.js';
+import { inside } from './walkSurface.js';
+import { sample } from './sample.js';
+import { HZ, type PedestrianStats } from './protocol.js';
 import { type Arena, approach, clearSegment, initialRoutes, nextGoal, plan, rejoin, speed } from './arena.js';
 
 interface Override { entity: number; point: Point; route: Waypoint[] }
@@ -27,6 +30,13 @@ export class Crowd {
   tick = 0;
   moving = 0;
   completed = 0;
+  readonly visits?: {
+    destination: Int32Array;
+    remaining: Uint32Array;
+    crossing: (Traverse | null)[];
+    crossings: number;
+    unmarkedCrossings: number;
+  };
   readonly x: Float64Array;
   readonly z: Float64Array;
   readonly blockedBy: Int32Array;
@@ -52,7 +62,12 @@ export class Crowd {
     this.x = Float64Array.from(arena.starts, p => p.x);
     this.z = Float64Array.from(arena.starts, p => p.z);
     this.paths = routes.slice();
-    this.distance = Float64Array.from(this.x, (_, i) => speed(arena.scenario.seed, i + 1) / HZ);
+    if (arena.walks) {
+      this.visits = { destination: arena.walks.destinations.slice(), remaining: new Uint32Array(n),
+        crossing: Array(n).fill(null), crossings: 0, unmarkedCrossings: 0 };
+    }
+    this.distance = Float64Array.from(this.x, (_, i) => (arena.ground
+      ? 1.15 + .65 * sample(arena.scenario.seed, i + 1, 0, 1) : speed(arena.scenario.seed, i + 1)) / HZ);
     this.blockedBy = new Int32Array(n);
     this.waitTicks = new Uint32Array(n);
     this.trips = new Uint32Array(n);
@@ -65,7 +80,7 @@ export class Crowd {
     this.aimZ = new Float64Array(n);
     // Include both step lengths in the broad phase. A pair that can
     // contact this tick must begin in the same or an adjacent cell.
-    this.cellSize = arena.radius * 4 + 2 * Math.max(...this.distance);
+    this.cellSize = arena.ground ? 1.8 : arena.radius * 4 + 2 * Math.max(...this.distance);
     const { minX, maxX, minZ, maxZ } = arena.bounds;
     this.stride = Math.ceil((maxX - minX) / this.cellSize) + 2;
     this.cells = new Int32Array(this.stride * (Math.ceil((maxZ - minZ) / this.cellSize) + 2));
@@ -75,6 +90,26 @@ export class Crowd {
 
   route(entity: number): Waypoint[] { return this.paths[entity - 1]; }
   goal(entity: number): Point { return this.paths[entity - 1].at(-1)!; }
+
+  pedestrianStats(): PedestrianStats | undefined {
+    if (!this.visits) return;
+    let visiting = 0, offPavement = 0;
+    const { preferred } = this.arena.ground!;
+    for (let i = 0; i < this.x.length; i++) if (!inside(preferred, this.x[i], this.z[i])) offPavement++;
+    for (const ticks of this.visits.remaining) if (ticks) visiting++;
+    return { walking: this.x.length - visiting, visiting, offPavement, crossings: this.visits.crossings, unmarkedCrossings: this.visits.unmarkedCrossings,
+      arrivals: this.completed, unreachableLots: this.arena.walks!.unreachableLots };
+  }
+
+  private depart(i: number) {
+    const walks = this.arena.walks!, { destination } = this.visits!;
+    const lot = destination[i], node = walks.entrances.find(e => e.id === lot)!.node;
+    const origin = { node, lot }, seed = this.arena.scenario.seed;
+    const trip = chooseVisit(walks, origin, seed, i + 1, this.trips[i]);
+    destination[i] = trip.destination;
+    this.paths[i] = walkRoute(walks, this.goal(i + 1), origin, trip.destination, trip.goal, seed, i + 1);
+    this.lastX[i] = this.lastZ[i] = 0;
+  }
 
   private cell(i: number) {
     const { minX, minZ } = this.arena.bounds;
@@ -133,7 +168,7 @@ export class Crowd {
     // axis projections as well as the usual headings to catch a slide
     // along a straight wall. Every candidate still sweeps the actual
     // collision tiles, including rounded corners and sloped kerbs.
-    const slide = reason === -1 && this.arena.district;
+    const slide = reason === -1 && (this.arena.district || this.visits);
     const candidates = headings.length + (slide ? 2 : 0);
     let best = 0;
     for (let k = 0; k < candidates; k++) {
@@ -172,7 +207,11 @@ export class Crowd {
     // the next leg. Only actual arrival at the final point earns a trip.
     while (path.length > 1) {
       const ax = path[0].x - x, az = path[0].z - z;
-      const passed = !this.arena.district && Math.abs(path[0].x) <= approach && ax * (path[1].x - path[0].x) < 0;
+      // A walker who passed a guide to avoid someone can rejoin the
+      // next leg anywhere along it without doubling back to the paint.
+      const passed = path[0].detour ? false : this.visits
+        ? (path[1].x - x) ** 2 + (path[1].z - z) ** 2 < (path[1].x - path[0].x) ** 2 + (path[1].z - path[0].z) ** 2
+        : !this.arena.district && Math.abs(path[0].x) <= approach && ax * (path[1].x - path[0].x) < 0;
       const reach = path[0].passRadius ?? 5;
       if ((!passed && ax * ax + az * az > reach * reach) ||
           !clearSegment(this.arena, x, z, path[1].x, path[1].z)) break;
@@ -186,6 +225,62 @@ export class Crowd {
     this.aimZ[i] = length ? az / length : 0;
   }
 
+  // Local steering sees one or two bodies. When a whole group is
+  // standing across the route, look along the row for a gap wide enough
+  // to pass. The row can extend past a kerb or the edge of the stripes.
+  private skirtGroup(i: number) {
+    const path = this.paths[i];
+    if (path[0].detour || this.visits?.remaining[i]) return;
+    const x = this.x[i], z = this.z[i], ux = this.aimX[i], uz = this.aimZ[i];
+    const count = this.neighbours(i);
+    const diameter = 2 * this.arena.radius;
+    let front = Infinity;
+    for (let k = 0; k < count; k++) {
+      const j = this.nearby[k], dx = this.x[j] - x, dz = this.z[j] - z;
+      const d = dx * ux + dz * uz;
+      if (d < .4 || d >= front || Math.abs(dz * ux - dx * uz) >= diameter) continue;
+      if (this.lastX[j] ** 2 + this.lastZ[j] ** 2 < (.3 * this.distance[j]) ** 2) front = d;
+    }
+    if (!Number.isFinite(front)) return;
+    // Look through intermediate guides covered by the group. The final
+    // destination must stay in the route, even if someone occupies it.
+    let resume = 0;
+    while (resume < path.length && (path[resume].x - x) * ux + (path[resume].z - z) * uz < front + .6) resume++;
+    if (resume === path.length) return;
+    const row: number[] = [];
+    for (let j = 0; j < this.x.length; j++) {
+      if (j === i) continue;
+      const dx = this.x[j] - x, dz = this.z[j] - z;
+      if (Math.abs(dx * ux + dz * uz - front) > diameter) continue;
+      if (this.lastX[j] ** 2 + this.lastZ[j] ** 2 < (.4 * this.distance[j]) ** 2) row.push(dz * ux - dx * uz);
+    }
+    if (row.length < 2) return;
+    row.sort((a, b) => Math.abs(a) - Math.abs(b));
+    let lo = 0, hi = 0, members = 0;
+    for (const side of row) {
+      if (side < lo - diameter || side > hi + diameter) continue;
+      members++;
+      lo = Math.min(lo, side - diameter);
+      hi = Math.max(hi, side + diameter);
+    }
+    if (members < 2) return;
+    const clear = (a: Point, b: Point) => clearSegment(this.arena, a.x, a.z, b.x, b.z);
+    let best = Infinity, bypass: Waypoint[] | undefined;
+    for (const side of [hi + .26, lo - .26]) {
+      const at = (d: number): Waypoint => ({ x: x + ux * d - uz * side, z: z + uz * d + ux * side,
+        detour: true, passRadius: .27 });
+      const a = at(Math.max(0, front - 1)), b = at(front + 1);
+      const cost = Math.abs(side) + (inside(this.arena.ground!.asphalt, a.x, a.z) ? 1 : 0);
+      if (cost >= best || !clear({ x, z }, a) || !clear(a, b) || !clear(b, path[resume])) continue;
+      best = cost;
+      bypass = [a, b];
+    }
+    if (!bypass) return;
+    this.paths[i] = [...bypass, ...path.slice(resume)];
+    this.best[i] = Infinity;
+    this.aim(i);
+  }
+
   private propose(i: number) {
     const path = this.paths[i];
     const x = this.x[i], z = this.z[i];
@@ -194,14 +289,48 @@ export class Crowd {
     const length = Math.sqrt(remainingSq);
     const count = this.neighbours(i);
     if (this.best[i] === Infinity) this.best[i] = length;
-    const step = this.distance[i];
+    // Walking over grass costs time. A kerb or painted stripe never
+    // rejects a motion candidate, even well outside the planned route.
+    const ground = this.arena.ground;
+    const grass = ground && !inside(ground.preferred, x, z) && !inside(ground.asphalt, x, z);
+    const step = this.distance[i] * (grass ? .8 : 1);
     const ux = this.aimX[i], uz = this.aimZ[i];
     let vx = length > step ? ux * step : ax, vz = length > step ? uz * step : az;
     let nearest = 0, closest = Infinity;
     // Settle directly only with room for the whole final half metre.
     // Checking just one step here lets two neighbours alternate between
     // closing in on conflicting goals and backing away from contact.
-    if (count && length && (length > .5 || this.blocker(i, count, ax, az))) {
+    if (ground && count && length && (length > .45 || this.blocker(i, count, ax, az))) {
+      // Resolve personal space in metres and anticipate opposing walkers.
+      // Approach slowly behind a queue. Do not push a stopped queue into
+      // a crossing or into the side of an entrance.
+      let slow = 1, turn = 0, pushX = 0, pushZ = 0;
+      for (let k = 0; k < count; k++) {
+        const j = this.nearby[k];
+        const rx = x - this.x[j], rz = z - this.z[j];
+        const sep = Math.sqrt(rx * rx + rz * rz);
+        const ahead = -(rx * ux + rz * uz), side = rz * ux - rx * uz;
+        const facing = ux * this.aimX[j] + uz * this.aimZ[j];
+        const pressure = Math.max(0, .8 - sep) * (ahead > 0 ? 5 : 3.5) / sep;
+        pushX += rx * pressure;
+        pushZ += rz * pressure;
+        if (ahead > 0 && Math.abs(side) < .77) {
+          const close = Math.min(1, (this.cellSize - sep) * 1.5);
+          const weight = (1 - .8 * Math.max(0, facing)) * close;
+          turn += (side < -.29 ? -1 : 1) * (1.22 - Math.abs(side) * 1.54) * weight;
+          slow = Math.min(slow, Math.max(.15, (sep - .63 + .75 * Math.abs(side)) * 2.6));
+        }
+        if (sep < closest && (ahead > 0 || pressure > 0)) { closest = sep; nearest = j + 1; }
+      }
+      vx = ux * slow - uz * turn + pushX;
+      vz = uz * slow + ux * turn + pushZ;
+      const scale = step / Math.max(1, Math.sqrt(vx * vx + vz * vz));
+      vx = .4 * vx * scale + .6 * this.lastX[i];
+      vz = .4 * vz * scale + .6 * this.lastZ[i];
+      const limit = Math.min(1, step / Math.hypot(vx, vz));
+      vx *= limit;
+      vz *= limit;
+    } else if (!ground && count && length && (length > .5 || this.blocker(i, count, ax, az))) {
       let crossing = 0, visible = 0;
       vx = ux;
       vz = uz;
@@ -263,7 +392,8 @@ export class Crowd {
     // waypoint. A small avoidance nudge alone doesn't clear a queue.
     const rx = path[0].x - (x + this.dx[i]), rz = path[0].z - (z + this.dz[i]);
     const left = Math.sqrt(rx * rx + rz * rz);
-    if (!left || (!reason && !nearest) || left <= this.best[i] - .02) {
+    const progress = ground ? step * .2 : .02;
+    if (!left || (!reason && !nearest) || left <= this.best[i] - progress) {
       this.best[i] = left;
       this.blockedBy[i] = this.waitTicks[i] = 0;
       if (this.dx[i] || this.dz[i]) this.moving++;
@@ -276,6 +406,7 @@ export class Crowd {
   step(override?: Override) {
     const n = this.x.length;
     if (override) {
+      if (this.visits) throw new Error('Lot trips cannot be redirected.');
       if (override.entity < 1 || override.entity > n || !Number.isInteger(override.entity)) {
         throw new Error('Unknown entity');
       }
@@ -293,26 +424,50 @@ export class Crowd {
     this.moving = 0;
     for (let i = 0; i < n; i++) {
       // Freeze everyone's route direction before any neighbour reads it.
+      if (this.visits?.remaining[i]) {
+        this.visits.remaining[i]--;
+        if (!this.visits.remaining[i]) this.depart(i);
+      }
       this.aim(i);
       const cell = this.cell(i);
       this.next[i] = this.cells[cell];
       this.cells[cell] = i;
     }
+    if (this.arena.ground && this.tick) for (let i = 0; i < n; i++) this.skirtGroup(i);
     // Rotate priority deterministically. Earlier movers must be safe
     // even if later ones stand still. Later movers sweep against the
     // earlier accepted velocities. A zero step is always safe.
-    for (let k = 0; k < n; k++) this.propose((k + this.tick) % n);
+    for (let k = 0; k < n; k++) {
+      const i = (k + this.tick) % n;
+      if (!this.visits?.remaining[i]) this.propose(i);
+    }
     for (let i = 0; i < n; i++) {
+      // Visitors keep their position, identity and collision body.
+      if (this.visits?.remaining[i]) continue;
       const x = this.x[i], z = this.z[i];
       const tx = x + this.dx[i], tz = z + this.dz[i];
       this.x[i] = tx;
       this.z[i] = tz;
       const path = this.paths[i];
+      if (this.visits) {
+        const ground = this.arena.ground!, entry = this.visits.crossing[i];
+        if (inside(ground.asphalt, tx, tz)) {
+          const marked = inside(ground.preferred, tx, tz);
+          if (!entry) this.visits.crossing[i] = startCrossing(ground, tx, tz, marked);
+          else if (!marked) entry.marked = false;
+        } else if (entry) {
+          if ((tx - entry.x) * entry.nx + (tz - entry.z) * entry.nz < 0) {
+            if (entry.marked) this.visits.crossings++;
+            else this.visits.unmarkedCrossings++;
+          }
+          this.visits.crossing[i] = null;
+        }
+      }
       if (tx !== path[0].x || tz !== path[0].z) {
         // Repair only the accepted move. Keep the original route suffix
         // and goal, and never count the detour as a completed trip.
         if (this.arena.walls.length && !clearSegment(this.arena, tx, tz, path[0].x, path[0].z)) {
-          const via = rejoin(this.arena, { x: tx, z: tz }, path[0], { x, z });
+          const via = this.visits ? { x, z } : rejoin(this.arena, { x: tx, z: tz }, path[0], { x, z });
           this.paths[i] = [via, ...path];
           this.best[i] = Infinity;
         }
@@ -321,6 +476,11 @@ export class Crowd {
       this.best[i] = Infinity;
       if (path.length > 1) {
         this.paths[i] = path.slice(1);
+      } else if (this.visits) {
+        this.completed++;
+        const trip = ++this.trips[i];
+        this.visits.remaining[i] = HZ * 4 + Math.floor(HZ * 9 * sample(this.arena.scenario.seed, i + 1, trip, 8));
+        this.waitTicks[i] = this.blockedBy[i] = 0;
       } else {
         this.completed++;
         const goal = nextGoal(this.arena, i + 1, ++this.trips[i], path[0]);
@@ -336,9 +496,36 @@ export class Crowd {
     for (const values of [this.x, this.z, this.blockedBy, this.waitTicks, this.trips, this.best, this.dx, this.dz]) {
       hash.update(values);
     }
+    if (this.visits) {
+      const { destination, remaining, crossing, crossings, unmarkedCrossings } = this.visits;
+      hash.update(destination).update(remaining).update(JSON.stringify([crossings, unmarkedCrossings, crossing]));
+      // A kilometre of sidewalk can involve hundreds of guides. Hash
+      // exact numeric values in batches without stringifying every leg
+      // at each one-second checkpoint. Preserve legacy recordings below.
+      const buffer = new Float64Array(8192);
+      let used = 0;
+      for (const path of this.paths) {
+        buffer[used++] = path.length;
+        for (const p of path) {
+          if (used + 3 > buffer.length) {
+            hash.update(buffer.subarray(0, used));
+            used = 0;
+          }
+          buffer[used++] = p.x;
+          buffer[used++] = p.z;
+          buffer[used++] = p.detour ? -2 : p.passRadius ?? -1;
+        }
+        if (used === buffer.length) {
+          hash.update(buffer);
+          used = 0;
+        }
+      }
+      hash.update(buffer.subarray(0, used));
+      return;
+    }
     // Do not depend on object property insertion order across transports.
     for (const path of this.paths) {
-      hash.update(JSON.stringify(path.map(p => p.passRadius === undefined ? [p.x, p.z] : [p.x, p.z, p.passRadius])));
+      hash.update(JSON.stringify(path.map(p => p.detour ? [p.x, p.z, p.passRadius, true] : p.passRadius === undefined ? [p.x, p.z] : [p.x, p.z, p.passRadius])));
     }
   }
 }

@@ -1,8 +1,8 @@
 # SimIsland
 
-**Stage 2.1.6 is ready for LAN testing.** An open editor draft survives reconnects and changes to the shared run. Press **E → Roads** on Thinker. With **Snap** enabled, blue rings mark open ends and gold rings mark existing junctions. Add branches to either, including a diagonal between two occupied corners. Road ends also snap to the sides of circular curves. Place crosswalks manually.
+**[Stage 2.1.7](STAGE-2.1.7.md) is ready for LAN testing.** The Road lab starts with 1,000 pedestrians travelling between 22 lots. Select a dot to see its route and destination. Watch it walk in, stay visible during its visit and head out again.
 
-**Functional before pretty.** Colossus runs the 1 km² island with 1,000 pedestrians. The blue rectangles are solid building pads. Vehicles are 2D clearance previews. Moving traffic stays on hold while we review the editor. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
+**Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. You place crosswalks by hand. Walkers prefer them and the sidewalks, and can step onto grass or unmarked asphalt to pass. Vehicle clearance checks run in the test suite. Moving vehicles remain on hold while we test pedestrian traffic. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
 ## Start on Colossus
 
@@ -24,11 +24,11 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. **Save map** before refreshing an existing draft. Press **Ctrl+Shift+R** and check **Stage 2.1.6**. Press **E**, then choose **Clear map** or load the [diagonal example](examples/diagonal-blocks.json). The live run continues.
-2. Under **Roads**, draw a **Straight** with two clicks. Snap **90° right** to the open end. Move the pointer to size the bend, then click. Try **Angled**, **45°** and **90° left**.
-3. Select **Curve**. Click the start, a point the road should pass through, then the end. Watch the preview change as you move. Right-click or press **Esc** to go back one point.
-4. Connect two gold rings with **Angled**, or start a branch on the side of a curve. Check that the crosswalk count stays at zero. Choose **Crosswalk** and click a road to place stripes. Click the stripes to remove them. Try several on a single road. Give each enclosed block a walking route out.
-5. **Save map**, **Clear map**, **Load map**, then **Apply & restart**. Check the layout with **Collision** and inspect a walker with **Route**. Use **B** for performance and export a replay if anything looks wrong.
+1. **Save map** before refreshing an existing draft. Press **Ctrl+Shift+R** and look for **Stage 2.1.7**.
+2. Click a walker or use **Locate**. The amber ring follows the selection. Follow the route through a doorway. Visitors turn lilac, and the selected dot stays amber with a **Visiting** countdown.
+3. For a quieter test, set the population to **24** in **G → Scenario**, start the run, then choose **E → Two lots → Apply & restart**. After the first visit every trip goes to the opposite side. Remove the crosswalk to see how routes change. Applying a map keeps the current population. Leaving it at 1,000 can overwhelm these two entrances.
+4. Draw your own roads and place lots. Add **Crosswalk** stripes where needed. Even with no stripes, walkers can still cross the road. Watch **Marked crossings**, **Unmarked crossings** and **Off preferred paths**. Zero or one lot uses free roaming.
+5. Use **B** for performance. If a queue looks interesting, select someone in it and choose **Export replay**. The recording includes the map, destinations for inspected walkers, trip and visit counters, completed crossings, waits and performance samples.
 
 ### Editing across reconnects
 
@@ -41,12 +41,12 @@ Keep the editor open if the server restarts or another browser changes the run. 
 | Control | Effect |
 |---|---|
 | Click a shape or enter its ID and use **Locate** | Inspect its position, goal, trips, wait and blocker. Locate also zooms in. |
-| Click open ground or Shift-click through another shape | Set a new destination for the selected ID. |
+| Click open ground or Shift-click through another shape | Redirect the selected ID in free roaming, open space or passage mode. Lot trips are autonomous. |
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
-| **E** or **Map editor** | Draw roads, place crosswalks, fit lots, inspect turns or save and load maps. See the [road editor guide](STAGE-2.1.5.md). |
+| **E** or **Map editor** | Draw roads, place crosswalks, fit lots or save and load maps. See the [road editor guide](STAGE-2.1.5.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
 | **B** or **Stats** | Toggle performance readings. Recording continues while hidden. |
-| **G** or **Scenario** | Change layout, seed and population from 1 to 1,000. **Start new run** resets the world and recording for everyone. |
+| **G** or **Scenario** | Change layout, travel mode, seed and population from 1 to 1,000. **Start new run** resets the world and recording for everyone. |
 | **Pause** / **Resume**, **Step** | Freeze or advance the shared simulation. Space toggles pause and period steps once when paused. |
 
 Selection, camera and overlays belong to the individual browser. The server shares destinations, clock and scenario. Hover over worker labels for timing details.
@@ -67,9 +67,11 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 |---|---|
 | `npm test` | Map validation and rotation, clearance, swept collision, replay, metrics, multi-client controls and Stage 0 compatibility |
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
+| `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. |
+| `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
 | `npm run test:vehicles` | Sweep all five vehicles through 40 movements at every allowed offset, then check both bends in both directions. |
 | `npm run test:editor` | Replay the seven-piece loop for ten minutes, then a ten-road map with all six tools and four manual crosswalks for five minutes. Check every pedestrian step. |
-| `npm run test:engineering` | Simulate 25 minutes on Road lab. Check 90 million steps, both crossing directions, exact arrivals and replay. |
+| `npm run test:engineering` | Simulate 25 minutes of legacy free roaming on Road lab. Check 90 million steps, both crossing directions, exact arrivals and replay. |
 | `BENCH_LAYOUT=engineering npm run benchmark` | Measure delivery and replay on Road lab with two and four local clients. |
 | `npm run test:network` | Check the 25-minute network run, including speed, clearance, exact arrivals, both directions on all 21 crossings and replay. |
 | `BENCH_LAYOUT=network npm run benchmark` | Test the straight network with two and four loopback clients, one redirect and replay verification. |
@@ -81,6 +83,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.1.7 sidewalks, visible lot visits and congestion tests](STAGE-2.1.7.md)
 - [Stage 2.1.5 shared junctions, curve branches and the diagonal test](STAGE-2.1.5.md)
 - [Stage 2.1.4 road pieces, three-point curves and manual crosswalks](STAGE-2.1.4.md)
 - [Stage 2.1.3 street drawing, snapping and end-to-end connections](STAGE-2.1.3.md)

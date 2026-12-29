@@ -9,7 +9,7 @@ import type { Point, Rect } from '../src/world.js';
 
 // Independent sweep along X, without the crowd's neighbour grid or its
 // collision predicate. Positions change little per tick, so keep the order.
-function checkPairs(run: Session, x: Float64Array, z: Float64Array, order: number[], reach: number) {
+export function checkPairs(run: Session, x: Float64Array, z: Float64Array, order: number[], reach: number) {
   const c = run.crowd, minSq = (2 * run.world.radius - 1e-10) ** 2;
   for (let k = 1; k < order.length; k++) {
     const i = order[k];
