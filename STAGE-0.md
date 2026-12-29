@@ -1,6 +1,6 @@
 # Stage 0 handoff
 
-**Ready for Thinker review.** See the [launch commands and checklist](README.md#run-on-thinker). The tested source ships with this report. The running Git revision and Node version appear in the footer and in each recording.
+**Ready for LAN review.** [Start the server on Colossus](README.md#start-on-colossus) and [open the browser on Thinker](README.md#thinker-checklist). The server's Git revision and Node version appear in the footer and in each recording.
 
 ## What passed
 
@@ -34,4 +34,4 @@ The headless Chromium test used **software rendering** at 1920 × 1080. It showe
 
 The live simulation accepts at most one move per tick. It waits for the required navigation result at the boundary. The route planner handles one rectangle, with conservative clearance at corners. The server holds the run in memory and starts fresh after restart. The offline tool checks recorded commands and state digests without displaying a movie.
 
-Before stage 1, review movement, timing and offline replay on Thinker. If a trip looks wrong, export it before restarting the server. Retain the build and Node version alongside the JSON. The next proposed experiment is 1,000 selectable moving shapes, with open and crowded fixtures.
+Before stage 1, check movement and display timing in Thinker's browser, then verify the exported replay on Colossus. If a trip looks wrong, export it before restarting the server. Retain the build and Node version alongside the JSON. The next proposed experiment is 1,000 selectable moving shapes, with open and crowded fixtures.

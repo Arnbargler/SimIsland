@@ -20,6 +20,8 @@ This is the design for the first implementation. The [55 decisions](DECISIONS.md
 
 ## Runtime and ownership
 
+**Colossus hosts SimIsland. Thinker runs the browser.** Build and run the server and all four workers on Colossus. Serve the client and its dependencies from that same host. Thinker renders the scene and sends commands over a WebSocket using the page's host and port. A browser refresh reconnects to the running world. See the [LAN launch instructions](README.md#start-on-colossus).
+
 Use TypeScript for the browser, Node.js server, shared protocols, workers, tests and tools. Serve Three.js and the browser bundle locally with native HTML and CSS controls. Use WebSockets on the LAN. Prefer an established library when its correctness, maintenance or performance warrants the dependency. Test it on a representative case and lock versions. Keep the simulation independent of Three.js, the DOM and sockets so headless tests run the same rules.
 
 A small Node.js supervisor starts and stops four dedicated worker threads and reports failures. Each does real work even in the smallest running example.

@@ -15,7 +15,7 @@ The cost of starting fresh is rebuilding roads, buildings, lighting and inspecto
 ## One place to develop and test
 
 - Agree on the objective, limits and acceptance checks for each phase. Work independently inside those limits. Review the evidence and outstanding problems before starting the next phase.
-- Use `main` as the single integration branch and the one Thinker pulls. Hand off runnable milestones there. Tag accepted builds for rollback.
+- Colossus pulls `main`, builds the project and runs the server. Thinker opens the browser client served by Colossus. Hand off runnable milestones on `main` and tag accepted builds for rollback.
 - Keep the plan current. Each handoff names the tested commit, commands, checks, measured results, remaining issues and next proposal. Resolve experimental switches by keeping a useful setting or removing the experiment.
 - Use one versioned scenario format for live runs, developer controls, tests, benchmarks and replays. Compile generated and manually placed worlds the same way.
 - Use plain, distinguishable geometry through stage 5. Permit a small visual experiment when it answers a specific engineering question. Save catalogue production and visual polish for stage 6.

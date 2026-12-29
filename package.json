@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && node dist/src/server.js",
+    "start:lan": "npm run build && node dist/src/server.js --lan",
     "test": "npm run build && node --test dist/test/*.test.js",
     "replay": "npm run --silent build && node dist/src/replay.js",
     "benchmark": "npm run --silent build && node dist/src/benchmark.js"

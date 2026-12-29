@@ -7,8 +7,11 @@ import { startServer } from '../src/supervisor.js';
 
 // Start buffering at connection time so an ack and a snapshot delivered in
 // the same network read are both available to the test.
-function connect(url: string, signal: AbortSignal) {
-  const socket = new WebSocket(url);
+function connect(url: string, signal: AbortSignal, browserHost?: string) {
+  // Send the headers a LAN browser would use without depending on local DNS.
+  const socket = new WebSocket(url, browserHost ? {
+    headers: { Host: browserHost }, origin: `http://${browserHost}`,
+  } : {});
   const incoming = on(socket, 'message', { signal, close: ['close'] });
   return {
     close: () => socket.terminate(),
@@ -31,7 +34,7 @@ test('two browsers share a delayed detour and its recording replays offline', {
 }, async t => {
   const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 60 });
   const address = `127.0.0.1:${app.port}`;
-  const driver = connect(`ws://${address}/live`, t.signal);
+  const driver = connect(`ws://${address}/live`, t.signal, `colossus.local:${app.port}`);
   const observer = connect(`ws://${address}/live`, t.signal);
   t.after(async () => {
     driver.close();
