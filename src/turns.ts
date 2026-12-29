@@ -1,5 +1,5 @@
 import { overlaps, polygon } from './geometry.js';
-import { halfStreet, laneWidth, stopDistance, streetPoint, type compileNetwork } from './network.js';
+import { junctionReach, laneWidth, stopDistance, streetPoint, type compileNetwork } from './network.js';
 import type { Point } from './world.js';
 
 type Network = ReturnType<typeof compileNetwork>;
@@ -10,7 +10,7 @@ export const vehicles = [
   { name: 'Small car',   width: 1.72, wheelbase: 2.45, front: .77, rear: .73, lock: 35 },
   { name: 'Sedan',       width: 1.88, wheelbase: 2.83, front: .94, rear: 1.03, lock: 35 },
   { name: 'Pickup',      width: 2.04, wheelbase: 3.70, front: .95, rear: 1.35, lock: 35 },
-  { name: 'Bus',         width: 2.55, wheelbase: 6.10, front: 2.55, rear: 3.35, lock: 36 },
+  { name: 'Minibus',     width: 2.10, wheelbase: 3.50, front: 1.00, rear: 1.50, lock: 36, passengers: 9 },
   { name: 'Fire engine', width: 2.50, wheelbase: 5.15, front: 2.25, rear: 2.75, lock: 38 },
 ];
 type Vehicle = typeof vehicles[number];
@@ -66,29 +66,54 @@ function rectangle(p: Point, d: Point, back: number, front: number, left: number
     offset(p, d, front, right), offset(p, d, back, right)]);
 }
 
-// Sample rear axle poses between the lane ends. The two straights meet
-// a quarter circle tangent to both and concentric with the inner kerb.
+export function vehicleBody(p: Point, heading: Point, vehicle: Vehicle) {
+  return rectangle(p, heading, -vehicle.rear, vehicle.wheelbase + vehicle.front,
+    -vehicle.width / 2, vehicle.width / 2);
+}
+
+// Choose the connector from the whole body's centred sweep. The outer
+// front corner of a long vehicle can run wide even if its axle clears.
+// A compound turn uses a tighter first arc and unwinds onto a tangent
+// exit arc. Keep that choice fixed while testing different lane offsets.
+interface Arc { radius: number; until: number }
+const quarter = Math.PI / 2;
+const degree = Math.PI / 180;
+const wideTurns = {
+  right: [{ radius: 6.7, until: 74 * degree }, { radius: 45, until: quarter }],
+  left: [{ radius: 7, until: 72 * degree }, { radius: 56, until: quarter }],
+};
+
+function connector(sign: number, inset: number, vehicle: Vehicle): Arc[] {
+  if (!sign) return [];
+  const centred = junctionReach - sign * laneWidth / 2;
+  const outer = Math.hypot(centred + vehicle.width / 2, vehicle.wheelbase + vehicle.front);
+  const limit = sign > 0 ? junctionReach : junctionReach + laneWidth;
+  if (outer > limit) return sign > 0 ? wideTurns.right : wideTurns.left;
+  return [{ radius: junctionReach - inset, until: quarter }];
+}
+
 export function sweep(network: Network, movement: Movement, vehicle: Vehicle) {
   const { junction, entry, exit, sign } = movement;
   const d = entry.heading, e = exit.heading;
   const start = entry.points.at(-1)!, end = exit.points[0];
-  const centre = offset(offset(junction, d, -halfStreet), e, halfStreet);
-  const first = offset(start, d, stopDistance - halfStreet);
-  const radius = sign ? Math.hypot(first.x - centre.x, first.z - centre.z) : Infinity;
+  // Work in a local frame aligned with the incoming and outgoing roads.
+  const inset = (start.x - junction.x) * e.x + (start.z - junction.z) * e.z;
+  const arcs = connector(sign, inset, vehicle);
+  const radius = arcs[0]?.radius ?? Infinity;
   const minimum = vehicle.wheelbase / Math.tan(vehicle.lock * Math.PI / 180);
   const nose = vehicle.wheelbase + vehicle.front;
   const reach = stopDistance + nose;
-  const approach = rectangle(junction, d, -reach, -halfStreet, -laneWidth, 0);
-  const departure = rectangle(junction, e, halfStreet, reach, -laneWidth, 0);
+  const approach = rectangle(junction, d, -reach, -junctionReach, -laneWidth, 0);
+  const departure = rectangle(junction, e, junctionReach, reach, -laneWidth, 0);
   const nearby = network.sidewalks.filter(r => r.minX < junction.x + reach && r.maxX > junction.x - reach &&
     r.minZ < junction.z + reach && r.maxZ > junction.z - reach);
 
   // The whole oriented box is checked against the sidewalk tiles at each
   // pose. This catches a kerb cutting into the side between the axles.
-  function inspect(p: Point, heading: Point, turning: boolean) {
-    const body = rectangle(p, heading, -vehicle.rear, nose, -vehicle.width / 2, vehicle.width / 2);
+  function inspect(p: Point, heading: Point, localRadius = Infinity) {
+    const body = vehicleBody(p, heading, vehicle);
     const issues: string[] = [];
-    if (turning && radius < minimum) issues.push('Steering');
+    if (localRadius < minimum) issues.push('Steering');
     if (nearby.some(tile => overlaps(body, tile))) issues.push('Kerb');
     if (overlaps(body, approach) || overlaps(body, departure)) issues.push('Opposing lane');
     return { p, heading, body, issues };
@@ -97,21 +122,40 @@ export function sweep(network: Network, movement: Movement, vehicle: Vehicle) {
   const samples: ReturnType<typeof inspect>[] = [];
   function line(p: Point, heading: Point, length: number) {
     const steps = Math.ceil(length / .25);
-    for (let i = 0; i < steps; i++) samples.push(inspect(offset(p, heading, length * i / steps), heading, false));
+    for (let i = 0; i < steps; i++) samples.push(inspect(offset(p, heading, length * i / steps), heading));
   }
 
   if (!sign) line(start, d, 2 * stopDistance);
   else {
-    const run = stopDistance - halfStreet;
-    line(start, d, run);
-    for (let i = 0; i < 90; i++) {
-      const angle = sign * i * Math.PI / 180;
-      const heading = offset({ x: 0, z: 0 }, d, Math.cos(angle), Math.sin(angle));
-      samples.push(inspect(offset(centre, heading, 0, -sign * radius), heading, true));
+    // Integrate each arc in the two road directions. The total advance
+    // defines the tangent points on both straights, including on a left turn.
+    let advance = 0, turn = 0, angle = 0;
+    for (const arc of arcs) {
+      advance += arc.radius * (Math.sin(arc.until) - Math.sin(angle));
+      turn += arc.radius * (Math.cos(angle) - Math.cos(arc.until));
+      angle = arc.until;
     }
-    line(offset(end, e, -run), e, run);
+    const approachLength = stopDistance - inset - advance;
+    const exitLength = stopDistance - inset - turn;
+    line(start, d, approachLength);
+    let origin = offset(start, d, approachLength);
+    angle = 0;
+    for (const arc of arcs) {
+      const span = arc.until - angle;
+      const steps = Math.ceil(span * Math.max(1 / degree, arc.radius / .25));
+      const position = (a: number) => offset(offset(origin, d, arc.radius * (Math.sin(a) - Math.sin(angle))),
+        e, arc.radius * (Math.cos(angle) - Math.cos(a)));
+      for (let i = 0; i < steps; i++) {
+        const a = angle + span * i / steps;
+        const heading = offset({ x: 0, z: 0 }, d, Math.cos(a), sign * Math.sin(a));
+        samples.push(inspect(position(a), heading, arc.radius));
+      }
+      origin = position(arc.until);
+      angle = arc.until;
+    }
+    line(origin, e, exitLength);
   }
-  samples.push(inspect(end, e, false));
+  samples.push(inspect(end, e));
   const issues = [...new Set(samples.flatMap(s => s.issues))];
-  return { radius, minimum, samples, issues };
+  return { radius, exitRadius: arcs[1]?.radius, minimum, samples, issues };
 }

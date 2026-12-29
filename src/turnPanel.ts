@@ -1,6 +1,6 @@
 import { corners } from './geometry.js';
 import type { IslandMap } from './map.js';
-import { halfStreet, type compileNetwork } from './network.js';
+import { junctionReach, laneWidth, sidewalkWidth, stopDistance, type compileNetwork } from './network.js';
 import { biasLimit, directedLanes, movements, sweep, vehicles, type Junction } from './turns.js';
 import type { Point } from './world.js';
 
@@ -9,19 +9,24 @@ const clear = '#72ffcf', conflict = '#ff927c';
 
 export function createTurnPanel(host: HTMLElement, redraw: () => void) {
   host.innerHTML = `
-    <label>Vehicle <select id="turn-vehicle"></select></label>
+    <label>Vehicle <select id="turn-vehicle" aria-describedby="turn-scale"></select></label>
     <label>Route <select id="turn-route"></select></label>
     <label title="Negative moves toward the centre line. Positive moves toward the kerb.">
       Lane offset <input id="turn-bias" type="range" min="-1" max="1" step="0.05" value="0">
       <span></span>
     </label>
-    <strong id="turn-result" role="status"></strong>`;
+    <strong id="turn-result" role="status"></strong>
+    <div id="turn-scale">
+      <span id="turn-size"></span>
+      <span>${laneWidth} m lane · ${sidewalkWidth} m sidewalk</span>
+    </div>`;
   const vehicle = host.querySelector<HTMLSelectElement>('#turn-vehicle')!;
   for (const v of vehicles) vehicle.add(new Option(v.name));
   vehicle.selectedIndex = 1;
   const route = host.querySelector<HTMLSelectElement>('#turn-route')!;
   const bias = host.querySelector<HTMLInputElement>('#turn-bias')!;
-  const reading = host.querySelector('span')!;
+  const reading = host.querySelector('label span')!;
+  const size = host.querySelector<HTMLElement>('#turn-size')!;
   const result = host.querySelector<HTMLElement>('#turn-result')!;
   let network: Network, junction: Junction | undefined;
   let lanes: ReturnType<typeof directedLanes> = [];
@@ -34,8 +39,9 @@ export function createTurnPanel(host: HTMLElement, redraw: () => void) {
     bias.max = String(limit);
     const shift = bias.valueAsNumber;
     reading.textContent = (shift > 0 ? '+' : '') + shift.toFixed(2) + ' m';
-    vehicle.title = (profile.wheelbase + profile.front + profile.rear).toFixed(2) + ' m long × ' +
-      profile.width.toFixed(2) + ' m wide';
+    const length = Number((profile.wheelbase + profile.front + profile.rear).toFixed(2));
+    size.textContent = `${length} m × ${profile.width} m` +
+      (profile.passengers ? ` · ${profile.passengers} passengers` : '');
     lanes = directedLanes(network, shift);
     route.disabled = !junction;
     if (!junction) {
@@ -50,10 +56,10 @@ export function createTurnPanel(host: HTMLElement, redraw: () => void) {
     route.replaceChildren(...choices.map(m => new Option(m.label)));
     route.value = choice.label;
     check = sweep(network, choice, profile);
-    const { radius, minimum, issues } = check;
+    const { radius, exitRadius, minimum, issues } = check;
     result.style.color = issues.length ? conflict : clear;
     result.textContent = (issues.join(' · ') || 'Clear') + (isFinite(radius)
-      ? ' · R ' + radius.toFixed(2) + ' m · min ' + minimum.toFixed(2) + ' m' : ' · Straight');
+      ? ' · R ' + radius.toFixed(2) + (exitRadius ? ' → ' + exitRadius : '') + ' m · min ' + minimum.toFixed(2) + ' m' : ' · Straight');
   }
 
   vehicle.onchange = route.onchange = bias.oninput = () => { inspect(); redraw(); };
@@ -66,7 +72,7 @@ export function createTurnPanel(host: HTMLElement, redraw: () => void) {
   }
 
   function select(p: Point): Point | undefined {
-    const match = network.junctions.find(j => Math.hypot(p.x - j.x, p.z - j.z) <= 22);
+    const match = network.junctions.find(j => Math.hypot(p.x - j.x, p.z - j.z) <= stopDistance);
     if (match) {
       junction = match;
       inspect();
@@ -111,7 +117,7 @@ export function createTurnPanel(host: HTMLElement, redraw: () => void) {
       ctx.strokeStyle = j === junction ? '#ffe0ad' : '#97dcf499';
       ctx.lineWidth = (j === junction ? 2 : 1) / zoom;
       ctx.beginPath();
-      ctx.arc(j.x, j.z, halfStreet, 0, 2 * Math.PI);
+      ctx.arc(j.x, j.z, junctionReach, 0, 2 * Math.PI);
       ctx.stroke();
     }
     if (check) {

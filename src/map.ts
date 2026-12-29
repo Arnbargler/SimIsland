@@ -60,13 +60,15 @@ export function networkMap(): IslandMap {
 }
 
 // Curved frontages, different building footprints and every junction type.
+// Keep enough clearance for front overhang at the apex of each bend.
+// test:vehicles checks both directions between the junctions.
 export function engineeringMap(): IslandMap {
   const roads: Road[] = [
     { id: 1, axis: 'x', x: 0, z: -100, length: 460, crossing: 0 },
     { id: 2, axis: 'x', x: 0, z: 100, length: 320, crossing: 0 },
-    { id: 3, axis: 'z', x: -160, z: 0, length: 200, crossing: 0, bend: -28 },
+    { id: 3, axis: 'z', x: -160, z: 0, length: 200, crossing: 0, bend: -21 },
     { id: 4, axis: 'z', x: 0, z: 0, length: 380, crossing: 0 },
-    { id: 5, axis: 'z', x: 160, z: 0, length: 200, crossing: 0, bend: 24 },
+    { id: 5, axis: 'z', x: 160, z: 0, length: 200, crossing: 0, bend: 20 },
   ];
   const lots: Lot[] = [];
   function add(road: number, side: Lot['side'], offset: number, width: number, depth: number,

@@ -12,10 +12,10 @@ function place(lots: Lot[], roads = [street]) {
   return validateMap({ version: 1, lots, roads });
 }
 
-test('legacy pads stay fixed and the smallest lot has room for both entrances', () => {
+test('pads follow the narrower sidewalks and the smallest lot has room for both entrances', () => {
   const original = lotGeometry(street, parcel);
-  assert.deepEqual(original.pad, { minX: 46, maxX: 74, minZ: 15, maxZ: 44 });
-  assert.deepEqual(original.access, { x: 60, z: 13 });
+  assert.deepEqual(original.pad, { minX: 46, maxX: 74, minZ: 12, maxZ: 41 });
+  assert.deepEqual(original.access, { x: 60, z: 10 });
   assert.equal(original.drive, undefined);
   const tiny = { ...parcel, width: 6, depth: 6, driveway: true, setback: 7.5 };
   place([tiny]);
@@ -113,4 +113,15 @@ test('a crossing on a curve occupies a different range on each kerb', () => {
   const lot = { ...parcel, width: 8, offset: -55, driveway: true };
   place([lot], [road]);
   assert.throws(() => place([{ ...lot, side: -1 }], [road]), /crossings/);
+});
+
+test('a building or an entrance cannot cut across a rounded sidewalk beyond the straight frontage', () => {
+  const roads: Road[] = [street, { ...street, id: 2, axis: 'z' }];
+  // The 3 m band curves away from the straight 7 m street edge.
+  const lot = { ...parcel, width: 8, depth: 10, offset: 12 };
+  assert.throws(() => place([lot], roads), /junction/);
+  assert.throws(() => place([{ ...lot, setback: 4 }], roads), /junction/);
+  place([{ ...lot, offset: 17 }], roads);
+  // Across the stem of a T the pavement is straight and the same lot fits.
+  place([{ ...lot, side: -1 }], [street, { ...roads[1], z: 150 }]);
 });

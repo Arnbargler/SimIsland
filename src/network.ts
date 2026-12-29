@@ -17,15 +17,18 @@ export interface Road {
 // Widths are simulation design values. Only the two-lane profile is in
 // service until multi-lane movements have their own clearance tests.
 export const streetProfiles = [
-  { lanes: 2, laneWidth: 4, sidewalk: 6, enabled: true },
-  { lanes: 4, laneWidth: 4, sidewalk: 6, enabled: false },
+  { lanes: 2, laneWidth: 4, sidewalk: 3, enabled: true },
+  { lanes: 4, laneWidth: 4, sidewalk: 3, enabled: false },
 ] as const;
 export const laneWidth = streetProfiles[0].laneWidth;
 export const sidewalkWidth = streetProfiles[0].sidewalk;
 export const crossingWidth = 12;
 export const halfStreet = laneWidth + sidewalkWidth;
 
-export const cornerRadius = halfStreet - laneWidth;
+// The turning kerb has its own radius. Pavement follows the same bend
+// with a constant width, independent of how much room a turn needs.
+export const cornerRadius = 9;
+export const junctionReach = laneWidth + cornerRadius;
 const straightEnd = 32;
 const minRadius = 30;
 
@@ -107,7 +110,7 @@ export function roadGeometry(road: Road) {
 }
 
 const clearance = 10;
-const arm = halfStreet + crossingWidth;
+const arm = junctionReach + crossingWidth;
 export const stopDistance = arm + 1;
 
 interface Junction extends Point {
@@ -144,12 +147,12 @@ export function junctionsFor(roads: Road[]) {
         throw new Error('Join a curved street at its end. Through junctions require a straight street.');
       }
       if ((dx > 0 && dx < arm + clearance) || (dz > 0 && dz < arm + clearance)) {
-        throw new Error('Snap to the junction or extend the street at least 32 m beyond it.');
+        throw new Error('Snap to the junction or extend the street at least ' + (arm + clearance) + ' m beyond it.');
       }
       const p = { x: v.x, z: h.z };
       if (junctions.some(j => (j.horizontal === h.id && Math.abs(j.x - p.x) < 2 * arm + clearance) ||
                               (j.vertical === v.id && Math.abs(j.z - p.z) < 2 * arm + clearance))) {
-        throw new Error('Leave at least 54 m between junction centres for the crossings.');
+        throw new Error('Leave at least ' + (2 * arm + clearance) + ' m between junction centres for the crossings.');
       }
       junctions.push({ ...p, id: 'join-' + h.id + '-' + v.id, horizontal: h.id, vertical: v.id,
         kind: dx > 0 && dz > 0 ? 'four-way' : dx > 0 || dz > 0 ? 'T' : 'corner', footprint: square(p, halfStreet) });
@@ -188,9 +191,9 @@ export function compileNetwork(input: Road[]) {
   const junctions = junctionsFor(roads);
   const links: StreetLink[] = [], passages: StreetPassages[] = [], crossings: Crossing[] = [];
   const surfaces: Rect[] = [], sidewalks: Rect[] = [], barriers: Rect[] = [], kerbs: Rect[] = [], dashes: Rect[] = [];
-  const stopLines: Rect[] = [];
+  const stopLines: Rect[] = [], cornerTiles: Rect[] = [];
   const guides: Point[] = [];
-  const w = laneWidth, h = halfStreet;
+  const w = laneWidth, h = halfStreet, k = junctionReach;
 
   for (const road of roads) {
     const l = road.length / 2;
@@ -209,13 +212,13 @@ export function compileNetwork(input: Road[]) {
         kerbs.push(...roadSections(road, -w, -w + .2, a, b), ...roadSections(road, w - .2, w, a, b));
         for (let u = a + 1; u + 3 <= b; u += 6) dashes.push(strip(road, u, u + 3, -.13, .13));
       }
-      if (road.bend) {
+      if (road.bend && !insideJoin) {
         // Sparse sidewalk vertices support navigation around a long bow.
         // Collision uses the complete set of short, shared pavement tiles.
         const n = Math.ceil((b - a) / 14);
         for (let i = 0; i <= n; i++) {
           const station = a - 2.5 + (b - a + 5) * i / n;
-          for (const sign of [-1, 1]) guides.push(streetPoint(road, station, sign * (w + 2.5)));
+          for (const sign of [-1, 1]) guides.push(streetPoint(road, station, sign * (w + sidewalkWidth / 2)));
         }
       }
     }
@@ -223,7 +226,7 @@ export function compileNetwork(input: Road[]) {
     for (let i = 1; i < cuts.length; i++) {
       const left = cuts[i - 1], right = cuts[i];
       links.push({ road: road.id, from: left.id, to: right.id, start: left.at, end: right.at });
-      const a = left.at + (left.joined ? h : 0), b = right.at - (right.joined ? h : 0);
+      const a = left.at + (left.joined ? k : 0), b = right.at - (right.joined ? k : 0);
       sidewalks.push(...roadSections(road, -h, -w, a, b), ...roadSections(road, w, h, a, b));
       // Only the inbound lane has a stop bar. It leaves a metre to the stripes.
       const laneSign = road.axis === 'x' ? 1 : -1;
@@ -258,28 +261,33 @@ export function compileNetwork(input: Road[]) {
     surfaces.push(core);
     const horizontal = roads.find(r => r.id === j.horizontal)!;
     const vertical = roads.find(r => r.id === j.vertical)!;
-    // Round only the corners between real arms. Each arc partitions a
-    // pavement square into an apron of asphalt and a walkable sector.
+    // A missing arm needs a straight pavement. Between two real arms
+    // the inner arc bounds asphalt and the second arc bounds the sidewalk.
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const point = (x: number, z: number): Point => ({ x: j.x + sx * x, z: j.z + sz * z });
-      const centre = point(h, h), inner = point(w, w);
-      if (sx * (j.x - horizontal.x) === horizontal.length / 2 ||
-          sz * (j.z - vertical.z) === vertical.length / 2) {
-        sidewalks.push(extent([centre, inner]));
+      const inner = point(w, w);
+      const hasX = sx * (j.x - horizontal.x) !== horizontal.length / 2;
+      const hasZ = sz * (j.z - vertical.z) !== vertical.length / 2;
+      if (!hasX || !hasZ) {
+        sidewalks.push(extent([point(hasX ? k : h, hasZ ? k : h), inner]));
         continue;
       }
-      const steps = 8;
-      const arc = (i: number, r = cornerRadius) => {
+      const steps = 12;
+      const arc = (i: number, r: number) => {
         const angle = i * Math.PI / (2 * steps);
-        return point(h - r * Math.cos(angle), h - r * Math.sin(angle));
+        return point(k - r * Math.cos(angle), k - r * Math.sin(angle));
       };
-      const edge = Array.from({ length: steps + 1 }, (_, i) => arc(i));
-      sidewalks.push(polygon([centre, ...edge]));
+      const outer = cornerRadius - sidewalkWidth;
+      guides.push(arc(steps / 2, cornerRadius - sidewalkWidth / 2));
       for (let i = 0; i < steps; i++) {
-        const apron = polygon([inner, edge[i], edge[i + 1]]);
+        const a = arc(i, cornerRadius), b = arc(i + 1, cornerRadius);
+        const apron = polygon([inner, a, b]);
+        const path = polygon([a, b, arc(i + 1, outer), arc(i, outer)]);
         surfaces.push(apron);
         barriers.push(apron);
-        kerbs.push(polygon([edge[i], edge[i + 1], arc(i + 1, cornerRadius + .16), arc(i, cornerRadius + .16)]));
+        sidewalks.push(path);
+        cornerTiles.push(apron, path);
+        kerbs.push(polygon([a, b, arc(i + 1, cornerRadius + .16), arc(i, cornerRadius + .16)]));
       }
     }
     for (const road of roads) {
@@ -291,8 +299,8 @@ export function compileNetwork(input: Road[]) {
       const other = road === horizontal ? vertical : horizontal;
       const across = j[other.axis] - other[other.axis];
       kerbs.push(strip(road, at + side * (w - .2), at + side * w,
-        across === -other.length / 2 ? -w : -h, across === other.length / 2 ? w : h));
+        across === -other.length / 2 ? -w : -k, across === other.length / 2 ? w : k));
     }
   }
-  return { junctions, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, stopLines, guides };
+  return { junctions, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, stopLines, guides, cornerTiles };
 }

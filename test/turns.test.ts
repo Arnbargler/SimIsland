@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compileNetwork, laneWidth, stopDistance, streetPoint } from '../src/network.js';
+import { engineeringMap } from '../src/map.js';
+import { compileNetwork, junctionReach, laneWidth, stopDistance, streetPoint } from '../src/network.js';
 import { biasLimit, directedLanes, movements, sweep, vehicles } from '../src/turns.js';
 
 function intersection(x = 0, z = 0) {
@@ -24,41 +25,63 @@ test('right-hand lane ends match the stop bars and every legal turn across all j
       assert.equal(p.x * d.x + p.z * d.z, -stopDistance);
       assert.equal(p.z * d.x - p.x * d.z, laneWidth / 2);
       assert.ok(n.stopLines.some(r => r.minX <= p.x && r.maxX >= p.x && r.minZ <= p.z && r.maxZ >= p.z));
-      const check = sweep(n, m, vehicles[1]);
-      assert.deepEqual(check.issues, [], j.kind + ' ' + m.label);
-      assert.equal(check.radius, m.sign ? 10 - m.sign * 2 : Infinity);
-      assert.deepEqual(check.samples[0].p, p);
-      assert.deepEqual(check.samples.at(-1)!.p, m.exit.points[0]);
-      for (let i = 1; i < check.samples.length; i++) {
-        const a = check.samples[i - 1], b = check.samples[i];
-        const distance = Math.hypot(a.p.x - b.p.x, a.p.z - b.p.z);
-        assert.ok(distance > 0 && distance <= .251);
-        assert.ok(a.heading.x * b.heading.x + a.heading.z * b.heading.z > .9998);
+      for (const vehicle of vehicles) {
+        const check = sweep(n, m, vehicle);
+        const label = vehicle.name + ' ' + j.kind + ' ' + m.label;
+        assert.deepEqual(check.issues, [], label);
+        assert.ok(check.radius >= check.minimum, label);
+        if (!check.exitRadius) assert.equal(check.radius, m.sign ? junctionReach - m.sign * 2 : Infinity);
+        assert.deepEqual(check.samples[0].p, p);
+        assert.deepEqual(check.samples.at(-1)!.p, m.exit.points[0]);
+        for (let i = 1; i < check.samples.length; i++) {
+          const a = check.samples[i - 1], b = check.samples[i];
+          const dx = b.p.x - a.p.x, dz = b.p.z - a.p.z;
+          const distance = Math.hypot(dx, dz);
+          assert.ok(distance > 0 && distance <= .250001, label);
+          assert.ok(a.heading.x * b.heading.x + a.heading.z * b.heading.z > .9998, label);
+          // A rear axle cannot move sideways. Its chord must follow the
+          // mean heading, including at both tangent points of a compound turn.
+          const hx = a.heading.x + b.heading.x, hz = a.heading.z + b.heading.z;
+          assert.ok(dx * hx + dz * hz > 0 && Math.abs(dx * hz - dz * hx) < 1e-8, label);
+        }
       }
     }
   }
 });
 
-test('a swept body distinguishes steering limits, kerb strikes and crossing into opposing traffic', () => {
+test('the 6 m minibus and all other profiles clear every road lab movement at zero offset', () => {
+  const n = compileNetwork(engineeringMap().roads), lanes = directedLanes(n);
+  const bus = vehicles.find(v => v.name === 'Minibus')!;
+  assert.equal(vehicles.length, 5);
+  assert.equal(bus.width, 2.1);
+  assert.equal(bus.wheelbase, 3.5);
+  assert.equal(bus.wheelbase + bus.front + bus.rear, 6);
+  assert.equal(bus.passengers, 9);
+  const routes = n.junctions.flatMap(j => movements(lanes, j));
+  assert.equal(routes.length, 40);
+  for (const vehicle of vehicles) for (const route of routes) {
+    const check = sweep(n, route, vehicle);
+    assert.deepEqual(check.issues, [], vehicle.name + ' ' + route.junction.id + ' ' + route.label);
+  }
+});
+
+test('steering limit, kerb and opposing lane checks still catch unsafe positions', () => {
   const n = intersection();
-  const [small, sedan, pickup, bus, engine] = vehicles;
   const movement = (sign: number, bias = 0) =>
     movements(directedLanes(n, bias), n.junctions[0]).find(m => m.sign === sign)!;
-  const right = movement(1), left = movement(-1);
   for (const v of vehicles) {
-    assert.ok(biasLimit(v) + v.width / 2 <= laneWidth / 2 - .2);
-    assert.deepEqual(sweep(n, movement(0, biasLimit(v)), v).issues, []);
+    const limit = biasLimit(v);
+    assert.ok(limit + v.width / 2 <= laneWidth / 2 - .2);
+    assert.deepEqual(sweep(n, movement(0, limit), v).issues, []);
+    assert.ok(sweep(n, movement(1, -limit), v).issues.includes('Opposing lane'));
+    assert.ok(sweep(n, movement(-1, limit), v).issues.includes('Kerb'));
   }
-  assert.deepEqual(sweep(n, right, small).issues, []);
-  assert.deepEqual(sweep(n, right, pickup).issues, ['Opposing lane']);
-  assert.deepEqual(sweep(n, movement(1, .2), pickup).issues, []);
-  assert.deepEqual(sweep(n, movement(-1, biasLimit(sedan)), sedan).issues, ['Kerb']);
-  assert.deepEqual(sweep(n, left, engine).issues, ['Kerb']);
-  const wide = sweep(n, right, bus);
-  assert.ok(wide.radius < wide.minimum && wide.issues.includes('Steering'));
-  assert.deepEqual(wide.samples[0].issues, []);
-  assert.ok(wide.samples.some(s => s.issues.includes('Opposing lane')));
-  assert.ok(!sweep(n, movement(1, -biasLimit(bus)), bus).issues.includes('Steering'));
+  const engine = vehicles.find(v => v.name === 'Fire engine')!;
+  const tight = sweep(n, movement(1), { ...engine, lock: 30 });
+  assert.ok(tight.radius < tight.minimum && tight.issues.includes('Steering'));
+  assert.deepEqual(tight.samples[0].issues, []);
+  assert.ok(tight.exitRadius && tight.exitRadius > tight.minimum);
+  assert.deepEqual(tight.samples.at(-1)!.issues, []);
 });
 
 test('lanes follow a curved centreline on its local normals and join at the straight end', () => {

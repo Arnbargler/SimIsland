@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clearSegment, generateArena, plan, validGoal } from '../src/arena.js';
 import { networkMap, validateMap, type IslandMap } from '../src/map.js';
-import { compileNetwork } from '../src/network.js';
+import { compileNetwork, crossingWidth, junctionReach, stopDistance } from '../src/network.js';
 import { Session, verifyIncident } from '../src/session.js';
 import type { Rect } from '../src/world.js';
 
@@ -40,30 +40,31 @@ test('each real arm has a walkable crossing and each missing arm has a continuou
       assert.equal(clearSegment(world, a.x, a.z, b.x, b.z), missing);
       assert.equal(covers(net.sidewalks, p.x, p.z), missing);
       if (missing) continue;
-      const centre = along(16), entry = along(16, -7), exit = along(16, 7);
+      const station = junctionReach + crossingWidth / 2;
+      const centre = along(station), entry = along(station, -5.5), exit = along(station, 5.5);
       const crossing = net.crossings.find(c => c.automatic && c.road === road.id &&
         covers([c.area], centre.x, centre.z));
       assert.ok(crossing && crossing.stripes.length > 0);
       assert.ok(clearSegment(world, entry.x, entry.z, exit.x, exit.z));
-      assert.ok(!validGoal(world, along(10.5)), 'disc must clear the crossing edge');
-      assert.ok(!validGoal(world, along(23)));
+      assert.ok(!validGoal(world, along(junctionReach + .5)), 'disc must clear the crossing edge');
+      assert.ok(!validGoal(world, along(stopDistance)));
     }
   }
 });
 
 test('a nearby junction suppresses a mid-block crossing until the kerb gap reaches 10 m', () => {
   const map = junction();
-  for (const crossing of [37, 38]) {
+  for (const crossing of [40, 41]) {
     map.roads[0].crossing = crossing;
     const net = compileNetwork(map.roads);
     const marked = net.crossings.filter(c => !c.automatic);
-    assert.deepEqual(marked.map(c => c.offset), crossing === 38 ? [38] : []);
-    assert.equal(validGoal(district(map), { x: crossing, z: 0 }), crossing === 38);
+    assert.deepEqual(marked.map(c => c.offset), crossing === 41 ? [41] : []);
+    assert.equal(validGoal(district(map), { x: crossing, z: 0 }), crossing === 41);
   }
-  map.roads[0].crossing = 37;
+  map.roads[0].crossing = 40;
   map.roads.pop();
-  assert.deepEqual(compileNetwork(map.roads).crossings.map(c => c.offset), [37]);
-  assert.ok(validGoal(district(map), { x: 37, z: 0 }));
+  assert.deepEqual(compileNetwork(map.roads).crossings.map(c => c.offset), [40]);
+  assert.ok(validGoal(district(map), { x: 40, z: 0 }));
 });
 
 test('reject near misses, parallel overlaps, stub arms and lots encroaching on the junction', () => {
@@ -74,15 +75,15 @@ test('reject near misses, parallel overlaps, stub arms and lots encroaching on t
   assert.throws(() => validateMap({ ...map, lots: [
     { id: 1, road: 1, offset: 0, width: 18, depth: 20, side: 1 },
   ] }));
-  const spaced = (gap: number) => ({ ...map, roads: [h, { ...v, x: -27 }, { ...v, x: gap - 27, id: 3 }] });
-  assert.throws(() => validateMap(spaced(53)));
-  assert.equal(compileNetwork(validateMap(spaced(54)).roads).junctions.length, 2);
+  const spaced = (gap: number) => ({ ...map, roads: [h, { ...v, x: -30 }, { ...v, x: gap - 30, id: 3 }] });
+  assert.throws(() => validateMap(spaced(59)));
+  assert.equal(compileNetwork(validateMap(spaced(60)).roads).junctions.length, 2);
 });
 
 test('diagonal trips use two marked arms and avoid the junction centre in both directions', () => {
   const world = district(junction());
   for (const sign of [-1, 1]) for (const automatic of [true, false]) {
-    const from = { x: 7 * sign, z: 7 * sign }, to = { x: -from.x, z: -from.z };
+    const from = { x: 8 * sign, z: 8 * sign }, to = { x: -from.x, z: -from.z };
     assert.ok(!clearSegment(world, from.x, from.z, to.x, to.z));
     const path = plan(world, from, to, automatic, 12);
     assert.ok(path);
@@ -94,7 +95,7 @@ test('diagonal trips use two marked arms and avoid the junction centre in both d
         const other = axis === 'x' ? 'z' : 'x';
         const t = previous[axis] / (previous[axis] - next[axis]);
         const at = Math.abs(previous[other] + (next[other] - previous[other]) * t);
-        assert.ok(at >= 10 + world.radius && at <= 22 - world.radius);
+        assert.ok(at >= junctionReach + world.radius && at <= junctionReach + crossingWidth - world.radius);
         traversals++;
       }
       previous = next;

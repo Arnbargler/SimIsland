@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { clearSegment, generateArena, speed } from '../src/arena.js';
 import type { IslandMap } from '../src/map.js';
-import { compileNetwork } from '../src/network.js';
+import { compileNetwork, corners, crossingWidth, laneWidth, pavementPoint, roadSections } from '../src/network.js';
 import { HZ } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
+import type { Point, Rect } from '../src/world.js';
 
 // Independent sweep along X, without the crowd's neighbour grid or its
 // collision predicate. Positions change little per tick, so keep the order.
@@ -43,16 +44,23 @@ export function walkDistrict(t: TestContext, map: IslandMap, stop: number, revis
   const arena = generateArena({ version: 2, layout: 'island', map, count, seed });
   assert.equal(arena.revision, revision);
   const { radius, bounds, walls } = arena;
-  const geometry = { radius, bounds, walls };
-  const crossings = compileNetwork(map.roads).crossings.map(({ area, road }) => {
-    const horizontal = map.roads.find(r => r.id === road)!.axis === 'x';
-    return {
-      horizontal,
-      start: (horizontal ? area.minX : area.minZ) + radius,
-      end: (horizontal ? area.maxX : area.maxZ) - radius,
-      near: (horizontal ? area.minZ : area.minX) - radius,
-      far: (horizontal ? area.maxZ : area.maxX) + radius,
-    };
+  // Measure in the crossing's own frame. On a bend use only the width
+  // shared by both kerbs, and require the whole walker to clear the most
+  // distant point of either kerb, including the apex between the ends.
+  const crossings = compileNetwork(map.roads).crossings.map(({ road, offset }) => {
+    const r = map.roads.find(r => r.id === road)!;
+    const a = pavementPoint(r, offset, 0), b = pavementPoint(r, offset, 1);
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    const nx = (b.x - a.x) / length, nz = (b.z - a.z) / length;
+    const sign = r.axis === 'x' ? 1 : -1;
+    const ux = sign * nz, uz = -sign * nx;
+    const along = (p: Point) => ux * p.x + uz * p.z;
+    const across = (p: Point) => nx * p.x + nz * p.z;
+    const left = offset - crossingWidth / 2, right = offset + crossingWidth / 2;
+    const edge = (at: number) => [-laneWidth, laneWidth].map(w => along(pavementPoint(r, at, w)));
+    const sides = roadSections(r, -laneWidth, laneWidth, left, right).flatMap(corners).map(across);
+    return { nx, nz, ux, uz, start: Math.max(...edge(left)) + radius, end: Math.min(...edge(right)) - radius,
+      near: Math.min(...sides) - radius, far: Math.max(...sides) + radius };
   });
   const entered = new Int8Array(count);
   const side = new Int8Array(count);
@@ -62,27 +70,51 @@ export function walkDistrict(t: TestContext, map: IslandMap, stop: number, revis
   const order = arena.starts.map((_, i) => i);
   const limits = order.map(i => speed(seed, i + 1) / HZ + 1e-10);
   const reach = 2 * (radius + Math.max(...limits));
+  // Independent broad phase. Each speed-checked step keeps the entire
+  // swept disc inside this block's reach. Refresh from all walls once per
+  // second, then test every step against every reachable tile without the
+  // simulation's spatial index. Apply the same bound to crossing candidates.
+  const local = order.map(() => ({ radius, bounds, walls: [] as Rect[], gates: [] as number[] }));
+  function refresh() {
+    for (const i of order) {
+      const distance = limits[i] * HZ + 1e-8;
+      const pad = radius + distance;
+      const area = local[i];
+      area.walls.length = area.gates.length = 0;
+      for (const wall of walls) {
+        if (wall.maxX >= x[i] - pad && wall.minX <= x[i] + pad &&
+            wall.maxZ >= z[i] - pad && wall.minZ <= z[i] + pad) area.walls.push(wall);
+      }
+      for (let k = 0; k < crossings.length; k++) {
+        const g = crossings[k], u = g.ux * x[i] + g.uz * z[i], v = g.nx * x[i] + g.nz * z[i];
+        if (u >= g.start - distance && u <= g.end + distance &&
+            v >= g.near - distance && v <= g.far + distance) area.gates.push(k);
+      }
+    }
+  }
   // Work backwards from the exact end so the final five minutes are whole.
   const minute = HZ * 60;
   const windows = Array.from({ length: Math.ceil(stop / minute) }, () => ({ trips: 0, forward: crossings.map(() => 0), back: crossings.map(() => 0) }));
   let peakWait = 0, longestGap = 0;
   while (run.tick < stop) {
+    if (run.tick % HZ === 0) refresh();
     run.step();
     const window = windows[windows.length - 1 - Math.floor((stop - run.tick) / minute)];
     for (let i = 0; i < count; i++) {
       const tx = c.x[i], tz = c.z[i];
       if (!((tx - x[i]) ** 2 + (tz - z[i]) ** 2 <= limits[i] ** 2) ||
-          !clearSegment(geometry, x[i], z[i], tx, tz)) {
+          !clearSegment(local[i], x[i], z[i], tx, tz)) {
         assert.fail(`Illegal step by #${i + 1} at tick ${run.tick}`);
       }
       // Count only full traversals. Touching the centreline and
       // returning to the same pavement earns none.
       const active = entered[i] - 1;
-      for (let k = active >= 0 ? active : 0; k < crossings.length; k++) {
-        const span = crossings[k], along = span.horizontal ? tx : tz, across = span.horizontal ? tz : tx;
+      for (const k of local[i].gates) {
+        if (active >= 0 && active !== k) continue;
+        const span = crossings[k], along = span.ux * tx + span.uz * tz, across = span.nx * tx + span.nz * tz;
         if (along >= span.start && along <= span.end && across > span.near && across < span.far) {
           if (!entered[i]) {
-            const before = span.horizontal ? z[i] : x[i];
+            const before = span.nx * x[i] + span.nz * z[i];
             if (before <= span.near || before >= span.far) {
               entered[i] = k + 1;
               side[i] = before <= span.near ? -1 : 1;

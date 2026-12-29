@@ -3,7 +3,7 @@ import test from 'node:test';
 import { clearSegment, generateArena, plan, validGoal } from '../src/arena.js';
 import { expanded, overlaps, polygon } from '../src/geometry.js';
 import { engineeringMap, lotGeometry, validateMap, type IslandMap } from '../src/map.js';
-import { compileNetwork, maxBend, streetPoint, streetProfiles, type Road } from '../src/network.js';
+import { compileNetwork, cornerRadius, halfStreet, junctionReach, maxBend, sidewalkWidth, streetPoint, streetProfiles, type Road } from '../src/network.js';
 import { defaultScenario } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 
@@ -14,7 +14,10 @@ function district(roads: Road[]) {
 
 test('the two profiles share sidewalks and the map enables only the tested profile', () => {
   assert.deepEqual(streetProfiles.map(p => [p.lanes, p.enabled]), [[2, true], [4, false]]);
-  assert.ok(streetProfiles.every(p => p.sidewalk > 0));
+  assert.ok(streetProfiles.every(p => p.sidewalk === 3 && p.laneWidth === 4));
+  assert.equal(halfStreet, 7);
+  assert.equal(cornerRadius, 9);
+  assert.equal(junctionReach, 13);
   const road = { id: 1, axis: 'x', x: 0, z: 0, length: 200, crossing: 0 };
   const load = (extra: object) => validateMap({ version: 1, roads: [{ ...road, ...extra }], lots: [] });
   assert.deepEqual(load({ lanes: 2, bend: 0 }).roads, [road]);
@@ -49,8 +52,8 @@ test('a rounded corner blocks the asphalt apron but leaves a pedestrian turn on 
   const network = compileNetwork(world.scenario.map!.roads);
   const j = network.junctions.find(j => j.kind === 'four-way')!;
   assert.ok(!validGoal(world, { x: j.x + 5, z: j.z + 5 }));
-  assert.ok(validGoal(world, { x: j.x + 7, z: j.z + 7 }));
-  assert.ok(clearSegment(world, j.x + 7, j.z + 14, j.x + 14, j.z + 7));
+  assert.ok(validGoal(world, { x: j.x + 8, z: j.z + 8 }));
+  assert.ok(clearSegment(world, j.x + 5.5, j.z + 14, j.x + 8, j.z + 8));
   for (const line of network.stopLines) {
     assert.ok(network.surfaces.some(s => overlaps(s, line)));
     assert.ok(!network.crossings.some(c => overlaps(c.area, line)));
@@ -106,5 +109,24 @@ test('moving a crossing leaves the kerb, lot, driveway and walkway fixed on a cu
   const initial = lotGeometry(road, lot);
   for (let crossing = -49; crossing <= 50; crossing++) {
     assert.deepEqual(lotGeometry({ ...road, crossing }, lot), initial);
+  }
+});
+
+test('a continuous 3 m pavement follows both sides of each rounded kerb', () => {
+  const network = compileNetwork(engineeringMap().roads);
+  const j = network.junctions.find(j => j.kind === 'four-way')!;
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = j.x + sx * junctionReach, z = j.z + sz * junctionReach;
+    const near = network.sidewalks.filter(tile => tile.outline?.every(p =>
+      Math.abs(Math.hypot(p.x - x, p.z - z) - (cornerRadius - sidewalkWidth / 2)) <= sidewalkWidth / 2 + 1e-8));
+    const lengths = near.map(({ outline }) => {
+      const [a, b, c, d] = outline!;
+      for (const [inner, outer] of [[a, d], [b, c]]) {
+        assert.ok(Math.abs(Math.hypot(inner.x - outer.x, inner.z - outer.z) - sidewalkWidth) < 1e-8);
+        assert.ok(Math.abs(Math.hypot(inner.x - x, inner.z - z) - cornerRadius) < 1e-8);
+      }
+      return 2 * Math.asin(Math.hypot(a.x - b.x, a.z - b.z) / (2 * cornerRadius));
+    });
+    assert.ok(Math.abs(lengths.reduce((a, b) => a + b, 0) - Math.PI / 2) < 1e-8);
   }
 });

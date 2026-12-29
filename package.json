@@ -1,6 +1,6 @@
 {
   "name": "simisland",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22" },
@@ -13,6 +13,7 @@
     "test:district": "npm run --silent build && node --test dist/test/district.js",
     "test:network": "npm run --silent build && node --test dist/test/network.js",
     "test:engineering": "npm run --silent build && node --test dist/test/engineering.js",
+    "test:vehicles": "npm run --silent build && node --test dist/test/vehicles.js",
     "replay": "npm run --silent build && node dist/src/replay.js",
     "benchmark": "npm run --silent build && node dist/src/benchmark.js"
   },

@@ -116,7 +116,7 @@ export function validateLots(roads: Road[], lots: Lot[], bounds: Rect, network: 
       if (p.minX < bounds.minX || p.maxX > bounds.maxX || p.minZ < bounds.minZ || p.maxZ > bounds.maxZ) {
         throw new Error('Keep lots and their access paths inside the island.');
       }
-      if (network.junctions.some(j => overlaps(p, j.footprint)) ||
+      if (network.junctions.some(j => overlaps(p, j.footprint)) || network.cornerTiles.some(c => overlaps(p, c)) ||
           streets.some(s => s.id !== road.id && s.tiles.some(tile => overlaps(p, tile)))) {
         throw new Error('Lot or access path overlaps a street, sidewalk or junction.');
       }
