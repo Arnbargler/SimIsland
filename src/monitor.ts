@@ -1,4 +1,5 @@
-import type { Crowd } from './crowd.js';
+import type { Session } from './session.js';
+import { Fleet } from './fleet.js';
 import { HISTORY, type Inspection, type Stats, type VisitStatus } from './protocol.js';
 import { round, timings } from './telemetry.js';
 
@@ -32,7 +33,7 @@ export class Monitor {
 
   due() { return performance.now() - this.window >= 1000; }
 
-  read(crowd: Crowd, paused: boolean, clients: number, queued: number, commit = false) {
+  read(crowd: Session['actors'], paused: boolean, clients: number, queued: number, commit = false) {
     const now = performance.now();
     const seconds = Math.max(now - this.window, 1) / 1000;
     let blocked = 0, longestWaitTicks = 0, longestWaitId = 0, distinctArrivals = 0;
@@ -52,7 +53,7 @@ export class Monitor {
       meanMs: time.meanMs, p95Ms: time.p95Ms, p99Ms: time.p99Ms, maxStepMs: time.maxMs,
     };
     const rates = previous && !commit ? previous : current;
-    const pedestrians = crowd.pedestrianStats();
+    const pedestrians = crowd instanceof Fleet ? undefined : crowd.pedestrianStats();
     const latest: Stats = {
       tick: crowd.tick, elapsedMs: Math.round(now - this.start), paused,
       hz: rates.hz, sentHz: rates.sentHz, meanMs: rates.meanMs, p95Ms: rates.p95Ms,
@@ -63,6 +64,7 @@ export class Monitor {
       clients, rssMiB: round(process.memoryUsage.rss() / 1048576),
       moving: crowd.moving, completed: crowd.completed, distinctArrivals, blocked, longestWaitTicks, longestWaitId,
       ...(pedestrians && { pedestrians }),
+      ...(crowd instanceof Fleet && { vehicles: crowd.stats() }),
     };
     if (commit) {
       this.samples.push(latest);
@@ -75,7 +77,8 @@ export class Monitor {
   }
 }
 
-export function visitStatus(crowd: Crowd, entity: number): VisitStatus {
+export function visitStatus(crowd: Session['actors'], entity: number): VisitStatus {
+  if (crowd instanceof Fleet) return { vehicle: crowd.status(entity) };
   const { visits, progress } = crowd;
   if (!visits) return {};
   return { destinationLot: visits.destination[entity - 1], visitingTicks: visits.remaining[entity - 1],
@@ -84,7 +87,7 @@ export function visitStatus(crowd: Crowd, entity: number): VisitStatus {
 
 // A small, human-readable incident summary. Replay always reconstructs
 // positions and decisions from the scenario and the accepted inputs.
-export function inspect(crowd: Crowd, focus: number) {
+export function inspect(crowd: Session['actors'], focus: number) {
   function describe(entity: number): Inspection {
     const i = entity - 1;
     return {
@@ -99,5 +102,5 @@ export function inspect(crowd: Crowd, focus: number) {
     .sort((a, b) => ticks[b] - ticks[a] || a - b)
     .slice(0, 10).map(i => describe(i + 1));
   return { selected: describe(focus), longestWaits: longest(crowd.waitTicks),
-    ...(crowd.progress && { longestStalls: longest(crowd.progress.stallTicks) }) };
+    ...(!(crowd instanceof Fleet) && crowd.progress && { longestStalls: longest(crowd.progress.stallTicks) }) };
 }

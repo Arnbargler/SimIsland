@@ -4,6 +4,7 @@ import { insetLot } from './lots.js';
 import { corners, expanded } from './geometry.js';
 import { compileNetwork } from './network.js';
 import { VISITING } from './poses.js';
+import { liveries, vehicleLayer } from './vehicleView.js';
 import type { Point, Rect } from './world.js';
 
 export interface MapView {
@@ -11,6 +12,7 @@ export interface MapView {
   walls: Rect[];
   radius: number;
   map?: IslandMap;
+  vehicles?: number[];
 }
 
 function appendFace(points: Point[], y: number, positions: number[], indices: number[]) {
@@ -107,14 +109,17 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
 }
 
 export function createScene(host: HTMLElement, world: MapView, count: number,
-                            select: (id: number) => void, move?: (point: Point | null) => void) {
-  const { bounds: b, radius: r, walls, map } = world;
+                            select: (id: number) => void, move?: (point: Point | null) => void,
+                            followingChanged?: (following: boolean) => void) {
+  const { bounds: b, walls, map, vehicles } = world;
+  // Cars use rectangular bodies. Their unit circles are overview pins only.
+  const r = vehicles ? 1 : world.radius;
   const width = b.maxX - b.minX, depth = b.maxZ - b.minZ;
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
-  canvas.setAttribute('aria-label', move ?
+  canvas.setAttribute('aria-label', vehicles ? 'Select a vehicle to follow, scroll to zoom or drag to detach' : move ?
     'Select a shape, click open ground to redirect, scroll to zoom or drag to pan' :
     'Select a pedestrian to inspect their route, scroll to zoom or drag to pan');
   host.replaceChildren(canvas);
@@ -176,6 +181,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   floor.renderOrder = -2;
   scene.add(floor);
   const atlas = map && drawDistrict(scene, map);
+  const fleet = vehicles && vehicleLayer(scene, vehicles);
 
   // Dynamic instances can cross the whole map, so do not cull against an
   // out-of-date bounding sphere. Reuse the same buffers and scratch matrix.
@@ -194,8 +200,10 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     new THREE.MeshBasicMaterial({ color: '#12232f' }), count);
   const radii = instances(new THREE.RingGeometry(r * .84, r, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ depthTest: false, transparent: true }), count);
+  bodies.visible = outlines.visible = radii.visible = !fleet;
   radii.renderOrder = 2;
-  const palette = ['#60e7bd', '#70cfeb', '#51cfca', '#8abdf5', '#81e9d6'].map(c => new THREE.Color(c));
+  const palette = (vehicles ? vehicles.map(i => liveries[i]) :
+    ['#60e7bd', '#70cfeb', '#51cfca', '#8abdf5', '#81e9d6']).map(c => new THREE.Color(c));
   const amber = new THREE.Color('#ffb54f'), coral = new THREE.Color('#ff6a61');
   const pale = new THREE.Color('#d7f2ff'), lilac = new THREE.Color('#dfb1ff');
   let showPath = true, showCollision = false;
@@ -238,7 +246,8 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
       'padding:3px 0;background:#0a1c28a8';
     host.append(scale);
   }
-  let px = 1, zoom = 1, x = cx, z = cz, fitDistrict = Boolean(district);
+  let following = !!fleet;
+  let px = 1, zoom = fleet ? 36 : 1, x = cx, z = cz, fitDistrict = !!district && !fleet;
   function updateCamera() {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
@@ -268,9 +277,20 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     camera.lookAt(x, 0, z);
     camera.updateProjectionMatrix();
   }
-  function island() { fitDistrict = false; x = cx; z = cz; zoom = 1; updateCamera(); }
+  function follow(on: boolean) {
+    if (!fleet) return;
+    following = on;
+    if (on) {
+      fitDistrict = false;
+      zoom = Math.max(36, zoom);
+      updateCamera();
+    }
+    followingChanged?.(on);
+  }
+  function island() { follow(false); fitDistrict = false; x = cx; z = cz; zoom = 1; updateCamera(); }
   function reset() {
     if (!district) return island();
+    follow(false);
     fitDistrict = true;
     updateCamera();
   }
@@ -295,6 +315,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   }
   function pick(point: Point) {
     if (!last) return 0;
+    if (fleet) return fleet.pick(point, px);
     let best = Math.max(r, px * 5) ** 2, id = 0;
     for (let i = 0; i < count; i++) {
       const dx = point.x - last[2 * i], dz = point.z - last[2 * i + 1];
@@ -311,6 +332,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     zoom = THREE.MathUtils.clamp(zoom * Math.exp(-delta * .0016), 1, map ? 120 : 14);
     if (zoom === 1) return island();
     updateCamera();
+    if (following) return;
     const after = ground(event);
     x += before.x - after.x; z += before.z - after.z;
     updateCamera();
@@ -330,6 +352,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     if (pointer !== event.pointerId) return;
     const dx = event.clientX - startX, dy = event.clientY - startY;
     if (!drag && dx * dx + dy * dy < 16) return;
+    if (!drag) follow(false);
     drag = true;
     fitDistrict = false;
     canvas.style.cursor = 'grabbing';
@@ -339,7 +362,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   canvas.addEventListener('lostpointercapture', () => { pointer = -1; canvas.style.cursor = ''; });
   canvas.addEventListener('pointerup', event => {
     if (pointer !== event.pointerId || drag) return;
-    if (picked) return select(picked);
+    if (picked) { select(picked); follow(true); return; }
     if (!move) return;
     const p = ground(event);
     if (p.x < b.minX || p.x > b.maxX || p.z < b.minZ || p.z > b.maxZ) return move(null);
@@ -347,7 +370,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   });
   canvas.addEventListener('dblclick', event => {
     const id = pick(ground(event));
-    if (id && last) focus({ x: last[2 * id - 2], z: last[2 * id - 1] });
+    if (id && last && !fleet) focus({ x: last[2 * id - 2], z: last[2 * id - 1] });
   });
 
   function path(sx: number, sz: number, route: Point[]) {
@@ -355,7 +378,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     if (!goal.visible) return;
     const end = route[route.length - 1];
     goal.position.set(end.x, .05, end.z);
-    goal.scale.setScalar(Math.max(r, px * 6));
+    goal.scale.setScalar(Math.max(fleet ? .45 : r, px * 6));
     let total = 0;
     for (let i = 0; i < route.length; i++) {
       total += Math.hypot(route[i].x - (i ? route[i - 1].x : sx), route[i].z - (i ? route[i - 1].z : sz));
@@ -383,12 +406,39 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   }
 
   return {
-    reset, focus, island,
+    reset, focus, island, follow,
     overlays(nav: boolean, collision: boolean) { showPath = nav; showCollision = collision; },
-    render(positions: Float32Array, blocked: Int16Array, selected: number, route: Point[]) {
+    render(positions: Float32Array, blocked: Int16Array, selected: number, route: Point[],
+           headings?: Float32Array, braking?: Uint8Array) {
       last = positions;
-      radii.visible = showCollision;
       clearance.visible = showCollision && walls.length > 0;
+      const sx = positions[2 * selected - 2], sz = positions[2 * selected - 1];
+      if (fleet && headings) {
+        const centre = fleet.render(positions, headings, braking, blocked, selected, showCollision, px);
+        if (following) {
+          x = centre.x; z = centre.z;
+          camera.position.set(x, width * 2, z);
+        }
+        bodies.visible = outlines.visible = px >= .55 && !showCollision;
+        if (bodies.visible) {
+          for (let i = 0; i < count; i++) {
+            mat.makeScale(px * 3, 1, px * 3);
+            bodies.setMatrixAt(i, mat.setPosition(positions[2 * i], .2, positions[2 * i + 1]));
+            bodies.setColorAt(i, i === selected - 1 ? amber : palette[i]);
+            outlines.setMatrixAt(i, mat.setPosition(positions[2 * i], .1, positions[2 * i + 1]));
+          }
+          bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
+          bodies.instanceColor!.needsUpdate = true;
+        }
+        active.visible = px >= .25;
+        active.position.set(centre.x, .25, centre.z);
+        active.scale.setScalar(px * 12);
+        blocker.visible = false;
+        path(sx, sz, route);
+        renderer.render(scene, camera);
+        return;
+      }
+      radii.visible = showCollision;
       // Use a minimum screen size at district and island zoom. The collision
       // ring always shows the physical radius, even at overview scale.
       const scale = Math.max(1, px * 1.65 / r);
@@ -409,7 +459,6 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
       bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
       bodies.instanceColor!.needsUpdate = true;
       if (showCollision) radii.instanceMatrix.needsUpdate = radii.instanceColor!.needsUpdate = true;
-      const sx = positions[2 * selected - 2], sz = positions[2 * selected - 1];
       const size = Math.max(r * 1.8, px * 10);
       active.position.set(sx, r, sz);
       active.scale.setScalar(size);
@@ -424,6 +473,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     },
     dispose() {
       resize.disconnect();
+      fleet?.dispose();
       scene.traverse(obj => {
         if (obj instanceof THREE.InstancedMesh) obj.dispose();
         if (obj instanceof THREE.Mesh) {

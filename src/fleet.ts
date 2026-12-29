@@ -1,0 +1,249 @@
+import type { Hash } from 'node:crypto';
+import { ahead, type TripPlan } from './drive.js';
+import { sampleCourse } from './driveCourse.js';
+import { overlaps } from './geometry.js';
+import { HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
+import { vehicleBody, vehicles } from './turns.js';
+
+const dt = 1 / HZ;
+const degrees = 180 / Math.PI;
+const stopping = (speed: number, deceleration: number) => speed ** 2 / (2 * deceleration);
+
+// Maximum next speed with enough room for this trapezoidal step AND a
+// full service stop afterwards. Distances are along the rear axle path.
+function approachSpeed(speed: number, gap: number, deceleration: number) {
+  const half = .5 * dt * deceleration;
+  return Math.max(0, Math.sqrt(Math.max(0, half ** 2 + 2 * deceleration * gap - 2 * half * speed)) - half);
+}
+
+// Work back from each bend in squared speed (v² = u² + 2as). Two passes
+// also carry braking constraints across the arbitrary circuit seam.
+function limits(plan: TripPlan) {
+  const { samples } = plan.course;
+  const n = samples.length - 1;
+  const caps = new Float64Array(n).fill(plan.cruise ** 2);
+  for (let k = 2 * n - 1; k >= 0; k--) {
+    const i = k % n, next = (i + 1) % n;
+    const distance = samples[i + 1].distance - samples[i].distance;
+    const curve = plan.lateral / Math.abs(samples[i].curvature);
+    caps[next] = Math.min(caps[next], curve);
+    caps[i] = Math.min(caps[i], curve, caps[next] + 2 * plan.deceleration * distance);
+  }
+  return caps;
+}
+
+function driver(plan: TripPlan) {
+  const pose = sampleCourse(plan.course, plan.start);
+  const segment = plan.course.samples.findIndex(p => p.distance > pose.distance) - 1;
+  return { plan, pose, segment, caps: limits(plan), speed: 0, destination: plan.destination, dwell: 0,
+    odometer: 0, brakeAt: 0, brakeSpeed: 0, lastStop: undefined as VehicleStatus['lastStop'] };
+}
+type Driver = ReturnType<typeof driver>;
+
+function remaining(d: Driver) {
+  const { course } = d.plan;
+  return ahead(course, d.pose.distance, course.stops[d.destination]);
+}
+
+// Compare rear axles in the follower's distance coordinate. The paths
+// differ in length (especially for the fire engine's compound turns).
+function leadGap(d: Driver, leader: Driver) {
+  const course = d.plan.course;
+  let distance = leader.pose.distance * course.length / leader.plan.course.length;
+  for (let i = 0; i < 2; i++) {
+    const p = sampleCourse(course, distance);
+    distance += (leader.pose.x - p.x) * Math.cos(p.heading) + (leader.pose.z - p.z) * Math.sin(p.heading);
+  }
+  const v = vehicles[d.plan.profile];
+  return ahead(course, d.pose.distance, (distance + course.length) % course.length)
+    - v.wheelbase - v.front - vehicles[leader.plan.profile].rear - 2;
+}
+
+function motion(d: Driver, speed: number, blocker: number, stopLine = Infinity) {
+  const { course, profile } = d.plan;
+  const left = remaining(d);
+  // A final braking step may use only part of the tick. Integrating
+  // through the whole tick would creep past an occupied turn's entry.
+  const distance = Math.min(left, stopLine, (speed + d.speed) * .5 * dt);
+  const arrived = !d.dwell && left - distance < 1e-8 && speed < 1e-5;
+  const pose = sampleCourse(course, arrived ? course.stops[d.destination] : d.pose.distance + distance);
+  const { samples } = course;
+  let i = d.segment, clearance = samples[i].clearance, curve = Math.abs(samples[i].curvature);
+  // Include every crossed interval, even at the fastest cruise setting.
+  while (samples[i + 1].distance <= pose.distance || samples[i].distance > pose.distance) {
+    i = (i + 1) % (samples.length - 1);
+    clearance = Math.min(clearance, samples[i].clearance);
+    curve = Math.max(curve, Math.abs(samples[i].curvature));
+  }
+  // Enclose translation and the maximum angular excursion of the farthest
+  // corner over the whole step in the starting body's frame.
+  const v = vehicles[profile], nose = v.wheelbase + v.front;
+  const padding = (Math.hypot(nose, v.width / 2) + distance) * curve * distance;
+  const heading = { x: Math.cos(d.pose.heading), z: Math.sin(d.pose.heading) };
+  const sweep = vehicleBody(d.pose, heading, { ...v, width: v.width + 2 * padding,
+    front: v.front + distance + padding, rear: v.rear + padding });
+  return { pose, segment: i, speed: arrived ? 0 : speed, distance, blocker, arrived, clearance, sweep };
+}
+
+export class Fleet {
+  readonly drivers: Driver[];
+  readonly x: Float64Array;
+  readonly z: Float64Array;
+  readonly headings: Float64Array;
+  readonly braking: Uint8Array;
+  readonly blockedBy: Int32Array;
+  readonly waitTicks: Uint32Array;
+  readonly trips: Uint32Array;
+  tick = 0;
+  completed = 0;
+  moving = 0;
+  private minClearance: number;
+  private maxSpeed = 0;
+  private safetyStops = 0;
+
+  constructor(plans: TripPlan[]) {
+    this.drivers = plans.map(driver);
+    this.x = Float64Array.from(this.drivers, d => d.pose.x);
+    this.z = Float64Array.from(this.drivers, d => d.pose.z);
+    this.headings = Float64Array.from(this.drivers, d => d.pose.heading);
+    this.braking = new Uint8Array(plans.length);
+    this.blockedBy = new Int32Array(plans.length);
+    this.waitTicks = new Uint32Array(plans.length);
+    this.trips = new Uint32Array(plans.length);
+    this.minClearance = Math.min(...this.drivers.map(d => d.pose.clearance));
+  }
+
+  private propose(d: Driver, i: number) {
+    if (d.dwell) return motion(d, 0, 0);
+    const { plan, pose, speed, caps } = d;
+    const { course, deceleration } = plan;
+    const free = Math.min(plan.cruise, speed + plan.acceleration * dt);
+    // Preview the speed limit at the end of the proposed step.
+    let j = d.segment;
+    const next = (pose.distance + .5 * (free + speed) * dt) % course.length;
+    while (course.samples[j + 1].distance <= next || course.samples[j].distance > next) j = (j + 1) % caps.length;
+    const fraction = (next - course.samples[j].distance) / (course.samples[j + 1].distance - course.samples[j].distance);
+    const bend = Math.sqrt(caps[j] * (1 - fraction) + caps[(j + 1) % caps.length] * fraction);
+    let target = Math.min(free, bend, approachSpeed(speed, remaining(d), deceleration));
+    let blocker = 0, stopLine = Infinity;
+    const constrain = (limit: number, other: number) => {
+      if (limit <= target) { target = Math.max(0, limit); blocker = other + 1; }
+    };
+
+    for (const [k, leader] of this.drivers.entries()) {
+      if (i === k || plan.direction !== leader.plan.direction) continue;
+      if (Math.hypot(pose.x - leader.pose.x, pose.z - leader.pose.z) > 80) continue;
+      const gap = leadGap(d, leader);
+      const space = gap + stopping(leader.speed, leader.plan.deceleration);
+      // A proportional headway controller otherwise creeps forever at
+      // sub-millimetre gaps when a standing queue backs up.
+      const follow = !leader.speed && gap <= .001 ? 0 : leader.speed + (gap - speed) / 1.5;
+      constrain(Math.min(approachSpeed(speed, space, deceleration), follow), k);
+    }
+
+    // Only pairs with overlapping turn sweeps need to take turns. An
+    // occupied path stays occupied until the rear axle reaches the exit.
+    // On approach, the smaller remaining braking margin goes first.
+    for (const { other, here, there } of plan.conflicts) {
+      if (pose.distance > here.start && pose.distance < here.end) continue;
+      const gap = ahead(course, pose.distance, here.start);
+      const margin = gap - stopping(speed, deceleration);
+      if (margin > 2) continue;
+      const oncoming = this.drivers[other], p = oncoming.pose.distance;
+      const theirs = ahead(oncoming.plan.course, p, there.start) - stopping(oncoming.speed, oncoming.plan.deceleration);
+      if ((p > there.start && p < there.end) || theirs < margin || (theirs === margin && other < i)) {
+        stopLine = Math.min(stopLine, gap);
+        constrain(approachSpeed(speed, gap, deceleration), other);
+      }
+    }
+    return motion(d, Math.max(0, speed - deceleration * dt, target), blocker, stopLine);
+  }
+
+  step() {
+    const proposals = this.drivers.map((d, i) => this.propose(d, i));
+    // Last physical check. A rejected step keeps the original pose. A
+    // stationary box is a subset of its sweep, so no retry order is needed.
+    for (let i = 0; i < proposals.length; i++) {
+      for (let j = 0; j < i; j++) {
+        if (!overlaps(proposals[i].sweep, proposals[j].sweep)) continue;
+        for (const k of [i, j]) {
+          const d = this.drivers[k], p = proposals[k];
+          if (p.distance === 0) continue;
+          if (!this.blockedBy[k]) this.safetyStops++;
+          Object.assign(p, { pose: d.pose, segment: d.segment, distance: 0, speed: 0,
+            arrived: false, blocker: (k === i ? j : i) + 1, clearance: d.pose.clearance });
+        }
+      }
+    }
+    this.tick++;
+    this.moving = 0;
+    for (const [i, d] of this.drivers.entries()) {
+      const p = proposals[i];
+      const braking = p.speed < d.speed - 1e-7;
+      if (braking && !this.braking[i]) {
+        d.brakeAt = d.odometer;
+        d.brakeSpeed = d.speed;
+      }
+      d.odometer += p.distance;
+      d.pose = p.pose;
+      d.segment = p.segment;
+      d.speed = p.speed;
+      this.x[i] = p.pose.x;
+      this.z[i] = p.pose.z;
+      this.headings[i] = p.pose.heading;
+      this.braking[i] = Number(braking);
+      this.blockedBy[i] = !p.speed && !p.arrived ? p.blocker : 0;
+      this.waitTicks[i] = this.blockedBy[i] ? this.waitTicks[i] + 1 : 0;
+      this.minClearance = Math.min(this.minClearance, p.clearance);
+      this.maxSpeed = Math.max(this.maxSpeed, d.speed);
+      if (d.speed > 0) this.moving++;
+      if (d.dwell) {
+        if (--d.dwell === 0) d.destination = (d.destination + 1) % d.plan.course.stops.length;
+      } else if (p.arrived) {
+        d.dwell = 2 * HZ;
+        d.lastStop = { speed: d.brakeSpeed * 3.6, distance: d.odometer - d.brakeAt };
+        this.trips[i]++;
+        this.completed++;
+      }
+    }
+  }
+
+  goal(entity: number) {
+    const d = this.drivers[entity - 1];
+    const { x, z } = sampleCourse(d.plan.course, d.plan.course.stops[d.destination]);
+    return { x, z };
+  }
+
+  route(entity: number) {
+    const d = this.drivers[entity - 1], points = [];
+    const length = remaining(d);
+    for (let at = length % 2 || 2; at < length; at += 2) {
+      const { x, z } = sampleCourse(d.plan.course, d.pose.distance + at);
+      points.push({ x, z });
+    }
+    points.push(this.goal(entity));
+    return points;
+  }
+
+  status(entity: number): VehicleStatus {
+    const i = entity - 1, d = this.drivers[i];
+    const { profile, direction, deceleration } = d.plan;
+    return { profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
+      steering: Math.atan(d.pose.curvature * vehicles[profile].wheelbase) * degrees, offset: d.pose.offset,
+      clearance: d.pose.clearance, braking: !!this.braking[i], stoppingDistance: stopping(d.speed, deceleration),
+      remaining: remaining(d), dwellTicks: d.dwell, lastStop: d.lastStop };
+  }
+
+  stats(): VehicleStats {
+    return { braking: this.braking.reduce((sum, n) => sum + n, 0), stopped: this.drivers.filter(d => d.dwell).length,
+      minClearance: this.minClearance, maxSpeed: this.maxSpeed * 3.6, sweptChecks: this.tick * this.drivers.length,
+      safetyStops: this.safetyStops };
+  }
+
+  hashInto(hash: Hash) {
+    hash.update(JSON.stringify([this.tick, this.completed, this.stats(), this.drivers.map((d, i) => [
+      d.pose, d.segment, d.speed, d.destination, d.dwell, d.odometer, d.brakeAt, d.brakeSpeed, d.lastStop,
+      this.trips[i], this.waitTicks[i], this.blockedBy[i], this.braking[i],
+    ])]));
+  }
+}

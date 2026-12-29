@@ -1,4 +1,5 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
+import { Fleet } from '../fleet.js';
 import { Session } from '../session.js';
 import { inspect, Monitor, visitStatus } from '../monitor.js';
 import { validGoal, type Arena, type Scenario } from '../arena.js';
@@ -42,28 +43,31 @@ function request<T>(port: MessagePort, job: unknown) {
 }
 
 function init(id: number, mapApplied = false) {
-  const { bounds, revision, walls, radius, scenario } = session.world;
+  const { bounds, revision, walls, radius, scenario, fleet } = session.world;
   observers.set(id, 1);
-  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius, map: scenario.map },
+  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius, map: scenario.map,
+    ...(fleet && { vehicles: fleet.map(driver => driver.profile) }) },
     paused, ...(mapApplied && { mapApplied: true }) });
 }
 
 function focus(id: number, entity: number) {
-  const { crowd } = session;
+  const crowd = session.actors;
   send(id, { type: 'focus', entity, goal: crowd.goal(entity), route: crowd.route(entity),
     waitTicks: crowd.waitTicks[entity - 1], trips: crowd.trips[entity - 1], ...visitStatus(crowd, entity) });
 }
 
 function publish(id: number | null = null) {
-  const { tick, x, z, blockedBy, visits } = session.crowd;
-  const body = encodePose(runId, tick, x, z, blockedBy, visits?.remaining);
+  const actors = session.actors;
+  const { tick, x, z, blockedBy } = actors;
+  const body = actors instanceof Fleet ? encodePose(runId, tick, x, z, blockedBy, undefined, actors)
+    : encodePose(runId, tick, x, z, blockedBy, actors.visits?.remaining);
   net.postMessage({ id, body, replaceable: !paused }, [body]);
   if (id !== null) focus(id, observers.get(id)!);
   else for (const [client, entity] of observers) focus(client, entity);
 }
 
 function readings(commit = false) {
-  return monitor.read(session.crowd, paused, observers.size, events.length + moves.length, commit);
+  return monitor.read(session.actors, paused, observers.size, events.length + moves.length, commit);
 }
 
 // Build the candidate off the active session. A rejected draft leaves the
@@ -73,7 +77,8 @@ async function reset(scenario: Scenario, mapAuthor?: number): Promise<string | u
   if ('error' in built) return built.error;
   const { world, generationMs } = built;
   const start = performance.now();
-  const result = await request<{ routes: Waypoint[][] } | { error: string }>(nav, { world });
+  const result = world.fleet ? { routes: [] }
+    : await request<{ routes: Waypoint[][] } | { error: string }>(nav, { world });
   if ('error' in result) return result.error;
   const { routes } = result;
   const routeMs = performance.now() - start;
@@ -137,10 +142,10 @@ async function control(event: NetworkEvent) {
   // Apply in queue order using the active settings, even if another
   // browser restarted the simulation while this draft was being edited.
   if (event.type === 'applyMap') {
-    const { seed, count } = session.world.scenario;
+    const { seed, count, drive } = session.world.scenario;
     const { map } = event;
     const error = await reset({ version: 2, layout: 'island', seed, count, map,
-      travel: map.lots.length >= 2 ? 'lots' : 'free' }, id);
+      ...(drive ? { travel: 'vehicles', drive } : { travel: map.lots.length >= 2 ? 'lots' : 'free' }) }, id);
     if (error) reject(id, error);
     return;
   }
@@ -154,6 +159,7 @@ async function control(event: NetworkEvent) {
       observers.set(id, event.entity);
       return focus(id, event.entity);
     case 'move':
+      if (session.world.fleet) return reject(id, 'Drivers follow the circuit. Select a vehicle to inspect it.');
       if (session.world.walks) {
         return reject(id, 'Pedestrians choose their own lots. Switch to free roam to redirect a dot.');
       }
@@ -166,8 +172,8 @@ async function control(event: NetworkEvent) {
       const selected = observers.get(id) ?? 1;
       send(id, { type: 'recording', recording: {
         ...session.capture(), ...info, focus: selected,
-        ...(session.crowd.progress && { congestion: session.crowd.progress.locations() }),
-        inspection: inspect(session.crowd, selected), performance: { server: readings() },
+        ...(!session.world.fleet && session.crowd.progress && { congestion: session.crowd.progress.locations() }),
+        inspection: inspect(session.actors, selected), performance: { server: readings() },
       } });
       return;
     }

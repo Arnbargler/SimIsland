@@ -13,6 +13,7 @@ const navDelay = Number(process.env.NAV_DELAY_MS ?? 0);
 const fixtures = {
   island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap,
   engineering: engineeringMap, pedestrians: () => editableMap(engineeringMap()),
+  vehicles: () => editableMap(engineeringMap()),
 };
 type Fixture = keyof typeof fixtures;
 const layout = process.env.BENCH_LAYOUT;
@@ -20,15 +21,17 @@ const clients = process.env.BENCH_CLIENTS;
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
 assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
 assert.ok(!layout || Object.hasOwn(fixtures, layout),
-  'BENCH_LAYOUT must be open, passage, island, crossing, network, engineering or pedestrians');
+  'BENCH_LAYOUT must be open, passage, island, crossing, network, engineering, pedestrians or vehicles');
 assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
 
 async function measure(fixture: Fixture, count: number) {
   const map = fixtures[fixture]?.();
   const layout: Layout = fixture === 'open' || fixture === 'passage' ? fixture : 'island';
   const pedestrians = fixture === 'pedestrians';
-  const scenario: Scenario = { version: 2, layout, seed: 42, count: 1000, ...(map && { map }),
-    ...(pedestrians && { travel: 'lots' }) };
+  const vehicles = fixture === 'vehicles';
+  const scenario: Scenario = { version: 2, layout, seed: 42, count: vehicles ? 12 : 1000, ...(map && { map }),
+    ...(pedestrians && { travel: 'lots' }),
+    ...(vehicles && { travel: 'vehicles', drive: { profile: -1, speed: 40, direction: 0 } }) };
   const app = await startServer({ host: '127.0.0.1', port: 0, navDelay, scenario });
   const signal = AbortSignal.timeout(seconds * 1000 + navDelay + 15000);
   const peers = Array.from({ length: count }, () => {
@@ -60,7 +63,8 @@ async function measure(fixture: Fixture, count: number) {
           continue;
         }
         const now = performance.now();
-        const pose = decodePose(new Uint8Array(raw).buffer);
+        const pose = decodePose(new Uint8Array(raw).buffer, vehicles);
+        if (vehicles) assert.equal(pose.headings?.length, scenario.count);
         assert.equal(pose.runId, runId);
         assert.equal(pose.positions.length, scenario.count * 2);
         if (packets) {
@@ -70,7 +74,7 @@ async function measure(fixture: Fixture, count: number) {
           first = now;
           firstTick = pose.tick;
           // Include any injected route delay in the measured delivery gaps.
-          if (!index) send(pedestrians ? { type: 'select', entity: 1000 }
+          if (!index) send(pedestrians || vehicles ? { type: 'select', entity: scenario.count }
             : { type: 'move', entity: 1000, point: { x: 50, z: 10 } });
         }
         longest = Math.max(longest, now - last);
@@ -108,6 +112,16 @@ async function measure(fixture: Fixture, count: number) {
       });
       const result = verify(recording);
       console.log(`MATCH at tick ${result.tick} across ${result.checkpoints} checkpoints`);
+      if (vehicles) {
+        assert.ok(s.vehicles);
+        assert.equal(recording.focus, scenario.count);
+        assert.ok(recording.inspection.selected.vehicle);
+        assert.equal(recording.commands.length, 0);
+        assert.equal(s.vehicles.sweptChecks, scenario.count * result.tick);
+        assert.equal(s.completed, result.completed);
+        console.log('Vehicles', s.vehicles);
+        return;
+      }
       if (pedestrians) {
         assert.ok(s.pedestrians);
         assert.equal(s.pedestrians.walking + s.pedestrians.visiting, scenario.count);

@@ -58,6 +58,7 @@ h2 { font-size: 18px }
 #status { font-size: 12px; font-weight: 550; color: var(--mint); background: #1d3a38; padding: 4px 10px; border-radius: 20px }
 #status.visiting { background: #382947; color: var(--lilac) }
 #status.stalled { color: var(--gold); background: #412f23 }
+#status.braking { color: #ffb4a6; background: #472b2c }
 #activity:not(.lot-trips) :is(.visiting, #visiting) { display: none }
 #delays:not(.tracking) :is(#stall-label, #stalled), #delays:not(.tracking) ~ #stall-stats { display: none }
 #activity.lot-trips, #delays.tracking { justify-content: start; gap: 9px }
@@ -67,7 +68,7 @@ h2 { font-size: 18px }
 }
 #activity.lot-trips .visiting, #stall-label { margin-left: auto }
 #activity.lot-trips .visiting::before { background: var(--lilac) }
-#unreachable-row, #unreachable, #stalled.active { color: var(--gold) }
+#unreachable-row, #unreachable, #stalled.active, #safety.active, #settings-error { color: var(--gold) }
 .row { font-size: 13px; padding: 4px 0; color: #b6c3d0 }
 output { color: var(--text); font-size: 13px }
 .entity::before, .target::before { height: 9px; width: 9px; vertical-align: 0 }
@@ -98,15 +99,30 @@ input[type=number], select {
 #stall-stats .row { gap: 6px }
 #current-place, #peak-place { margin-left: auto; text-align: right; font-size: 12px; color: var(--muted) }
 #stall-stats .locate { white-space: nowrap }
+#instruments {
+  display: grid; grid-template-columns: 1.1fr 1fr auto; gap: 3px;
+  color: var(--muted); font-size: 12px; margin: 12px 0 7px; padding: 10px 0;
+  border-block: 1px solid var(--line);
+}
+#instruments output { display: block; font-size: 14px; margin-top: 3px; white-space: nowrap }
+#speed { color: var(--mint) }
+body:not(.driving) :is(.braking-label, #braking), .driving #arrivals-row { display: none }
+.driving .trip-status { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px }
+.driving .trip-status .row, .driving #delays { justify-content: start; gap: 7px }
+.braking-label { margin-left: auto }
 .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px; padding-bottom: 12px; margin-bottom: 9px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px }
 .metrics b { font: 500 24px/1.4 var(--mono); color: var(--text); letter-spacing: -.05em }
 footer { min-height: 38px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); gap: 22px }
 .worker::before { width: 6px; height: 6px; vertical-align: 2px; margin-right: 6px }
 #build { margin-left: auto; font-size: 11px }
-dialog { color: var(--text); background: #141e28; border: 1px solid #415362; border-radius: 13px; width: min(400px,94vw); padding: 25px }
+dialog { color: var(--text); background: #141e28; border: 1px solid #415362; border-radius: 13px; width: min(476px,94vw); padding: 25px }
 dialog::backdrop { background: #020912ae }
 dialog label { display: grid; gap: 6px; margin-top: 15px }
 dialog p { margin: 20px 0; color: #b9c9d7 }
+.settings-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px }
+.settings-pair :is(label, select, input) { min-width: 0; width: 100% }
+#drive-settings { margin: 0; min-width: 0; padding: 0; border: none }
+#course-help { grid-column: 1 / -1; margin: 14px 0 0; color: var(--gold); font-size: 13px }
 .buttons { display: flex; gap: 10px; justify-content: flex-end }
 @media (max-height: 1000px) and (min-width: 761px) {
   header { height: 56px }
@@ -116,11 +132,19 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .metrics { row-gap: 5px; padding-bottom: 9px; margin-bottom: 5px }
   .row { padding: 3px 0 }
   .metrics b { font-size: 22px }
+  #instruments { padding: 7px 0; margin: 8px 0 6px }
 }
 @media (min-width: 761px) {
   body { height: 100dvh; min-height: 568px }
   main { min-height: 0 }
   aside { overflow: auto }
+  .driving aside section { padding-block: clamp(8px, calc(3vh - 15px), 24px) }
+  .driving .row { padding-block: clamp(1px, calc(1vh - 7px), 4px) }
+}
+@media (min-width: 761px) and (max-height: 899px) {
+  .driving .metrics { grid-template-columns: repeat(4, 1fr); gap: 4px }
+  .driving .metrics b { font-size: 17px }
+  .driving #find { margin-bottom: 4px }
 }
 @media (min-width: 761px) and (max-height: 860px) {
   aside section { padding-block: 8px }
@@ -128,13 +152,23 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .metrics { row-gap: 4px; padding-bottom: 6px; margin-bottom: 4px }
   .metrics b { font-size: 20px }
   .row { padding-block: 2px }
+  #instruments { padding: 4px 0; margin: 6px 0 4px }
 }
 @media (min-width: 761px) and (max-height: 780px) {
   .metrics { grid-template-columns: repeat(4, 1fr); gap: 4px }
   .metrics b { font-size: 17px }
   #find { margin-bottom: 4px }
 }
-#edit { color: var(--mint); border-color: #3c736b }
+@media (min-width: 761px) and (max-height: 740px) {
+  .driving aside section { padding-block: 5px }
+  .driving .section-title { margin-bottom: 4px }
+}
+#edit, #vehicles { color: var(--mint); border-color: #3c736b }
+.driving #vehicles { background: #1d3a38 }
+@media (min-width: 761px) and (max-width: 1400px) {
+  .driving .tools { gap: 10px; left: 14px; right: 14px }
+  .driving #hint { font-size: 12px }
+}
 @media (max-width: 1200px) {
   .tools { flex-wrap: wrap; justify-content: center; row-gap: 6px }
   #hint { flex-basis: 100%; text-align: center }
@@ -191,4 +225,26 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   #fit, #island { padding-inline: 6px }
   .tools label { gap: 2px }
   .tools input { margin-inline: 1px }
+}
+@media (min-width: 761px) and (max-width: 865px) {
+  header button svg { display: none }
+  header button { padding-inline: 8px }
+  .driving .tools { gap: 6px; font-size: 12px }
+  .driving :is(#fit, #island) { padding-inline: 6px }
+  .heading { top: 10px; max-width: calc(100% - 210px) }
+}
+@media (max-width: 460px) {
+  #export span { display: none }
+  #export svg { display: block }
+  header { gap: 5px }
+  #options { padding: 18px }
+  .settings-pair { grid-template-columns: 1fr }
+  #configure label { margin-top: 10px }
+}
+@media (max-width: 365px) {
+  header button { padding-inline: 4px }
+  .heading { top: 12px }
+  h1 { font-size: 17px }
+  .driving #board { inset: 97px 0 134px }
+  .driving #viewport { height: calc(58vw + 232px) }
 }

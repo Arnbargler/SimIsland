@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Fleet } from './fleet.js';
 import { Crowd } from './crowd.js';
 import { type Arena, generateArena, plan, validGoal } from './arena.js';
 import { HZ, type Checkpoint, type Move } from './protocol.js';
@@ -7,17 +8,21 @@ import type { Waypoint } from './navigation.js';
 // This log only sees logical ticks. Inspector focus, performance samples and
 // wall-clock pause duration are metadata and never participate in simulation.
 export class Session {
-  readonly crowd: Crowd;
+  readonly actors: Crowd | Fleet;
+  get crowd() {
+    if (this.actors instanceof Fleet) throw new Error('A driving run has no pedestrians.');
+    return this.actors;
+  }
   readonly commands: Move[] = [];
   readonly checks: Checkpoint[];
   private inputDigest = '';
 
   constructor(readonly world: Arena, routes?: Waypoint[][]) {
-    this.crowd = new Crowd(world, routes);
+    this.actors = world.fleet ? new Fleet(world.fleet) : new Crowd(world, routes);
     this.checks = [this.checkpoint()];
   }
 
-  get tick() { return this.crowd.tick; }
+  get tick() { return this.actors.tick; }
 
   step(input?: { command: Move; route: Waypoint[] }) {
     if (input) {
@@ -30,14 +35,14 @@ export class Session {
       this.inputDigest = createHash('sha256').update(this.inputDigest)
         .update(JSON.stringify([c.seq, c.tick, c.entity, c.point.x, c.point.z])).digest('hex');
     } else {
-      this.crowd.step();
+      this.actors.step();
     }
     if (input || this.tick % HZ === 0) this.checks.push(this.checkpoint());
   }
 
   checkpoint(): Checkpoint {
     const hash = createHash('sha256').update(JSON.stringify([this.world.revision, this.tick, this.inputDigest]));
-    this.crowd.hashInto(hash);
+    this.actors.hashInto(hash);
     return { tick: this.tick, digest: hash.digest('hex') };
   }
 
@@ -62,6 +67,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   // can select the original lot steering, never a map or live reset.
   const world = generateArena(incident.scenario, incident.revision.startsWith('v2-lots-'));
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
+  if (world.fleet && commands.length) throw new Error('Unexpected manual destinations during vehicle trips');
   if (world.walks && commands.length) throw new Error('Unexpected manual destinations during lot visits');
   const run = new Session(world);
   let next = 0;
@@ -90,5 +96,5 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
     throw new Error('Unexpected commands or checkpoints after playback');
   }
   return { tick: run.tick, commands: commands.length, checkpoints: next, digest: end.digest,
-    completed: run.crowd.completed };
+    completed: run.actors.completed };
 }

@@ -81,6 +81,30 @@ export interface PedestrianStats {
   progress?: WalkSummary;
 }
 
+export interface VehicleStats {
+  braking: number;
+  stopped: number; // At a destination, distinct from a blocked vehicle.
+  minClearance: number;
+  maxSpeed: number; // km/h
+  sweptChecks: number;
+  safetyStops: number;
+}
+
+export interface VehicleStatus {
+  profile: number;
+  direction: 1 | -1;
+  speed: number; // km/h
+  heading: number; // Degrees clockwise from +X.
+  steering: number;
+  offset: number;
+  clearance: number;
+  braking: boolean;
+  stoppingDistance: number;
+  remaining: number;
+  dwellTicks: number;
+  lastStop?: { speed: number; distance: number };
+}
+
 export interface Stats {
   tick: number;
   paused: boolean;
@@ -109,6 +133,7 @@ export interface Stats {
   longestWaitTicks: number;
   longestWaitId: number;
   pedestrians?: PedestrianStats;
+  vehicles?: VehicleStats;
 }
 
 export interface ClientSample {
@@ -155,6 +180,7 @@ export interface Incident extends Capture {
 }
 
 export interface VisitStatus {
+  vehicle?: VehicleStatus;
   destinationLot?: number;
   visitingTicks?: number;
   stallTicks?: number;
@@ -183,7 +209,7 @@ export type Request = RunControl | { type: 'applyMap'; map: IslandMap };
 export type NetworkEvent = { id: number } & (Request | { type: 'connect' | 'disconnect' });
 
 export type ServerMessage =
-  | ({ type: 'init'; runId: number; world: { map?: IslandMap; revision: string; bounds: Rect; walls: Rect[]; radius: number };
+  | ({ type: 'init'; runId: number; world: { vehicles?: number[]; map?: IslandMap; revision: string; bounds: Rect; walls: Rect[]; radius: number };
        scenario: Scenario; paused: boolean; mapApplied?: true } & Build)
   | { type: 'state'; runId: number; paused: boolean; tick: number }
   | { type: 'stats'; stats: Stats }

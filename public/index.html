@@ -16,12 +16,13 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.1.8</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.2</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
+    <button id="vehicles" disabled title="Set up a vehicle run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10l2-6h12l2 6M3 11l1-1h16l1 1v7H3zM1 9l3 1m16 0 3-1M5 18v2m14-2v2M6 14h2m8 0h2"/></svg>Vehicles</button>
     <button id="settings" disabled>Scenario <kbd>G</kbd></button>
     <button id="toggle" aria-pressed="true">Stats <kbd>B</kbd></button>
-    <button id="export" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export replay</button>
+    <button id="export" disabled aria-label="Export replay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span>Export replay</span></button>
   </header>
   <main>
     <section id="viewport" aria-label="Live simulation">
@@ -36,6 +37,7 @@
       </div>
       <div id="board"></div>
       <div class="tools">
+        <label id="follow-setting" hidden><input type="checkbox" id="follow"> Follow</label>
         <label><input type="checkbox" id="path" checked> Route</label>
         <label><input type="checkbox" id="collision"> Collision</label>
         <button id="fit">Fit view</button>
@@ -51,30 +53,52 @@
           <input type="number" id="entity" min="1" max="1000" value="1" required>
           <button id="focus" disabled>Locate</button>
         </form>
+        <div id="instruments" hidden>
+          <div>Speed<output id="speed">—</output></div>
+          <div title="Front wheel angle, positive to the right">Steering<output id="steering">—</output></div>
+          <div title="Distance from lane centre, positive to the right">Lane offset<output id="offset">—</output></div>
+        </div>
         <div class="row"><span>Position</span><output id="position">—</output></div>
-        <div class="row"><span class="target">Destination</span><output id="goal">—</output></div>
-        <div class="row"><span>Trips completed</span><output id="trips">—</output></div>
-        <div class="row"><span>Blocked by</span><output id="blocker">—</output></div>
+        <div class="row"><span class="target" id="goal-label">Destination</span><output id="goal">—</output></div>
+        <div id="vehicle-details" hidden>
+          <div class="row"><span>Heading</span><output id="heading">—</output></div>
+          <div class="row"><span>Kerb clearance</span><output id="clearance">—</output></div>
+          <div class="row" title="Predicted distance to stop under service braking at the current speed"><span>Stopping distance</span><output id="stop-distance">—</output></div>
+          <div class="row" title="Measured braking distance and initial speed at the last destination stop"><span>Last stop</span><output id="last-stop">—</output></div>
+        </div>
+        <div class="trip-status">
+          <div class="row"><span>Trips completed</span><output id="trips">—</output></div>
+          <div class="row"><span>Blocked by</span><output id="blocker">—</output></div>
+        </div>
       </section>
       <section class="population">
-        <div class="section-title"><h2>Population</h2><span id="count"></span></div>
+        <div class="section-title"><h2 id="group">Population</h2><span id="count"></span></div>
         <div id="activity" class="row">
           <span id="moving-label">Moving</span><output id="moving">—</output>
-          <span class="visiting">Visiting</span><output id="visiting">—</output>
+          <span class="visiting" id="visiting-label">Visiting</span><output id="visiting">—</output>
         </div>
         <div id="delays" class="row">
           <span title="Blocked on the current tick">Blocked</span><output id="blocked">—</output>
           <span id="stall-label"></span><output id="stalled">—</output>
+          <span class="braking-label">Braking</span><output id="braking">—</output>
         </div>
-        <div class="row"><span id="arrivals-label">Shapes with arrivals</span><output id="arrivals">—</output></div>
+        <div class="row" id="arrivals-row"><span id="arrivals-label">Shapes with arrivals</span><output id="arrivals">—</output></div>
         <div class="row"><span id="completed-label">All completed trips</span><output id="completed">—</output></div>
+        <div id="vehicle-stats" hidden>
+          <div class="row"><span>Top speed</span><output id="max-speed">—</output></div>
+          <div class="row"><span>Minimum clearance</span><output id="min-clearance">—</output></div>
+          <div class="trip-status">
+            <div class="row" title="Swept footprint checks"><span>Checks</span><output id="swept">—</output></div>
+            <div class="row"><span>Safety stops</span><output id="safety">—</output></div>
+          </div>
+        </div>
         <div id="pedestrian-stats" hidden>
           <div class="row" title="Walkers currently outside the preferred paths"><span>Off preferred paths</span><output id="off-pavement">—</output></div>
           <div class="row" title="Completed road crossings on a crosswalk"><span>Marked crossings</span><output id="crossings">—</output></div>
           <div class="row" title="Completed road crossings away from a crosswalk"><span>Unmarked crossings</span><output id="unmarked">—</output></div>
         </div>
         <div id="unreachable-row" class="row" hidden><span>Unreachable lots</span><output id="unreachable">—</output></div>
-        <div class="row" title="Longest uninterrupted wait on the current route segment. Select the walker to locate them."><span>Longest current wait</span><button id="longest" class="locate" disabled>—</button></div>
+        <div class="row" title="Longest uninterrupted wait on the current route segment. Select the ID to locate it."><span>Longest current wait</span><button id="longest" class="locate" disabled>—</button></div>
         <div id="stall-stats">
           <div class="row" title="Longest ongoing stall. Select the walker to locate them.">
             <span>Current stall</span><span id="current-place"></span><button id="current-stall" class="locate" disabled>—</button>
@@ -102,22 +126,49 @@
   <dialog id="options" aria-labelledby="settings-title">
     <form id="configure">
       <h2 id="settings-title">Scenario settings</h2>
-      <label>Layout
-        <select id="layout">
-          <option value="island">Island</option>
-          <option value="open">Open space</option>
-          <option value="passage">Crowded passage</option>
-        </select>
-      </label>
-      <label id="travel-setting">Travel
-        <select id="travel">
-          <option value="lots">Lot visits</option>
-          <option value="free">Free roaming</option>
-        </select>
-      </label>
-      <label>Population · 1 to 1,000<input id="population" type="number" min="1" max="1000" required></label>
-      <label>Seed<input id="seed" type="number" min="0" max="4294967295" required></label>
+      <div class="settings-pair">
+        <label>Layout
+          <select id="layout">
+            <option value="island">Island</option>
+            <option value="open">Open space</option>
+            <option value="passage">Crowded passage</option>
+          </select>
+        </label>
+        <label id="travel-setting">Travel
+          <select id="travel">
+            <option value="lots" id="lots-option">Lot visits</option>
+            <option value="free">Free roaming</option>
+            <option value="vehicles">Vehicles</option>
+          </select>
+        </label>
+      </div>
+      <fieldset id="drive-settings" class="settings-pair" hidden disabled>
+        <label>Course
+          <select id="course">
+            <option value="current">Current island</option>
+            <option value="lab">Road lab</option>
+            <option value="network">Road network</option>
+          </select>
+        </label>
+        <label>Vehicle type
+          <select id="profile"><option value="-1">Mixed fleet</option></select>
+        </label>
+        <label>Direction
+          <select id="direction">
+            <option value="0">Both directions</option>
+            <option value="1">Clockwise</option>
+            <option value="-1">Counterclockwise</option>
+          </select>
+        </label>
+        <label>Cruise speed · km/h<input id="cruise" type="number" min="10" max="60" required></label>
+        <p id="course-help"></p>
+      </fieldset>
+      <div class="settings-pair">
+        <label><span id="population-label">Population · 1 to 1,000</span><input id="population" type="number" min="1" max="1000" required></label>
+        <label>Seed<input id="seed" type="number" min="0" max="4294967295" required></label>
+      </div>
       <p>Starting a new run resets the world for everyone. Export any replay you want to keep first.</p>
+      <p id="settings-error" role="alert" hidden></p>
       <div class="buttons">
         <button type="button" id="cancel">Cancel</button>
         <button type="submit" id="restart">Start new run</button>

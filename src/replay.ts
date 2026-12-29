@@ -76,6 +76,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const { server, client } = recording.performance;
       const { latest: end } = server;
       console.log(`At export  ${end.completed} trips  ${end.blocked} blocked  ${end.late} late ticks`);
+      if (end.vehicles) {
+        const v = end.vehicles;
+        console.log(`Vehicles  ${v.maxSpeed.toFixed(1)} km/h peak  ${v.minClearance.toFixed(3)} m minimum clearance  ${v.safetyStops} safety stops`);
+        const stop = recording.inspection?.selected?.vehicle?.lastStop;
+        if (stop) console.log(`Last stop  #${recording.focus}  ${stop.speed.toFixed(1)} km/h over ${stop.distance.toFixed(2)} m`);
+      }
       if (end.pedestrians) {
         const p = end.pedestrians;
         console.log(`Pedestrians  ${p.walking} walking  ${p.visiting} visiting  ${p.offPavement} off pavement`);

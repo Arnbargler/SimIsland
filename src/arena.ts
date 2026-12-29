@@ -1,3 +1,4 @@
+import { compileDrive, type DriveOptions, type TripPlan } from './drive.js';
 import { sample } from './sample.js';
 import { type Walks, type Ground, walkRoute } from './walking.js';
 import { throughCrossings } from './crossings.js';
@@ -8,8 +9,17 @@ export { clearSegment } from './navigation.js';
 import type { Point, Rect } from './world.js';
 
 export type Layout = 'open' | 'passage' | 'island';
-export interface Scenario { version: 2; layout: Layout; seed: number; count: number; map?: IslandMap; travel?: 'lots' | 'free' }
+export interface Scenario {
+  version: 2;
+  layout: Layout;
+  seed: number;
+  count: number;
+  map?: IslandMap;
+  travel?: 'lots' | 'free' | 'vehicles';
+  drive?: DriveOptions;
+}
 export interface Arena {
+  fleet?: TripPlan[];
   district?: District;
   walks?: Walks;
   legacyLotReplay?: boolean;
@@ -55,6 +65,8 @@ export function generateArena(s: Scenario, legacyLotReplay = false): Arena {
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
     throw new Error('Expected open, passage or island v2 with uint32 seed and 1–1000 entities');
   }
+  if (s.travel === 'vehicles') return compileDrive(s);
+  if (s.drive !== undefined) throw new Error('Driving settings require vehicle travel.');
   if (s.travel !== undefined && ((s.travel !== 'lots' && s.travel !== 'free') || s.layout !== 'island')) {
     throw new Error('Lot travel requires an island.');
   }
@@ -128,7 +140,7 @@ export function rejoin(arena: Arena, from: Point, target: Point, previous: Point
 }
 
 export function plan(arena: Arena, from: Point, to: Point, circulating = false, entity = 1): Waypoint[] | null {
-  if (arena.walks) return null; // Lot trips are scheduled at the end of a visit.
+  if (arena.walks || arena.fleet) return null; // Autonomous trips have their own destinations.
   if (!validGoal(arena, from) || !validGoal(arena, to)) return null;
   if (arena.district) {
     const direct = clearSegment(arena, from.x, from.z, to.x, to.z);
@@ -162,6 +174,7 @@ export function plan(arena: Arena, from: Point, to: Point, circulating = false, 
 }
 
 export function initialRoutes(arena: Arena): Waypoint[][] {
+  if (arena.fleet) return []; // Generation already compiled complete vehicle paths.
   return arena.starts.map((from, i) => {
     if (arena.walks) return walkRoute(arena.walks, from, arena.walks.origins[i], arena.walks.destinations[i],
       arena.goals[i], arena.scenario.seed, i + 1);

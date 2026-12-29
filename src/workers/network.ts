@@ -25,6 +25,7 @@ const files = new Map([
   ['/streetDraft.js', 'dist/src/streetDraft.js'],
   ['/editor.css', 'public/editor.css'],
   ['/client.js', 'dist/src/client.js'],
+  ['/vehicleView.js', 'dist/src/vehicleView.js'],
   ['/scene.js', 'dist/src/scene.js'],
   ['/protocol.js', 'dist/src/protocol.js'],
   ['/poses.js', 'dist/src/poses.js'],
@@ -114,14 +115,19 @@ function parse(text: string): Request | null {
     case 'reset':
       if (scenario?.version !== 2) break;
       const { count, layout, seed, travel } = scenario;
-      if (travel !== undefined && (layout !== 'island' || (travel !== 'lots' && travel !== 'free'))) break;
+      if (travel !== undefined && (layout !== 'island' || (travel !== 'lots' && travel !== 'free' && travel !== 'vehicles'))) break;
+      if (scenario.drive !== undefined && travel !== 'vehicles') break;
       if (Number.isInteger(count) && count > 0 && count <= 1000 &&
           Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff &&
           (layout === 'open' || layout === 'passage' || layout === 'island')) {
         if (layout === 'island') {
           try {
             const map = validateMap(scenario.map);
-            return { type, runId, scenario: { version: 2, count, layout, seed, map, ...(travel && { travel }) } };
+            const drive = scenario.drive;
+            if (drive !== undefined && (!Number.isInteger(drive?.profile) || !Number.isInteger(drive?.speed) ||
+                !Number.isInteger(drive?.direction))) break;
+            return { type, runId, scenario: { version: 2, count, layout, seed, map, ...(travel && { travel }),
+              ...(drive && { drive: { profile: drive.profile, speed: drive.speed, direction: drive.direction } }) } };
           } catch { break; }
         }
         return { type, runId, scenario: { version: 2, count, layout, seed } };

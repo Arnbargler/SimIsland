@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.8](STAGE-2.1.8.md) for pedestrian congestion, [Stage 2.1.7](STAGE-2.1.7.md) for pedestrian trips, [Stage 2.1.5](STAGE-2.1.5.md) for the road editor, [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.2](STAGE-2.2.md) for driving, [Stage 2.1.8](STAGE-2.1.8.md) for pedestrian congestion, [Stage 2.1.7](STAGE-2.1.7.md) for pedestrian trips, [Stage 2.1.5](STAGE-2.1.5.md) for the road editor, [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -100,10 +100,12 @@ Run IDs still protect moves, selections, scenario resets and other controls that
 
 ### Traffic in plan view
 
-Stage 2.1.8 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
+[Stage 2.2](STAGE-2.2.md) runs one population per session. The generation worker validates the map, compiles a driving circuit and checks that the requested vehicles fit before the simulation swaps worlds. A vehicle run needs no manual navigation jobs. The [fleet](src/fleet.ts) and crowd use the same server clock, observer protocol, inspection, performance capture and checkpoint schedule. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) will bring the two populations together.
 
 - **Turn geometry.** Use a circular rear axle path when the centred outer front corner fits. For longer overhangs, join a tight initial arc to a wider exit arc with matching headings. Select the path from vehicle dimensions before applying a lane offset. Check the actual oriented body and the steering limit at sampled poses. The [vehicle tests](test/vehicles.ts) also sweep both curved roads from stop line to stop line.
-- **Vehicle movement.** Give each vehicle a position, heading, footprint, speed, braking limits and turning radius. Test the whole footprint through a turn, including a bus's rear wheels and overhang. A route through a junction still needs physical clearance.
+- **Course geometry.** [Driving paths](src/driveCourse.ts) start from the directed links and the [tested turn shapes](src/turns.ts). Each rear axle path includes its own seeded side preference, a gradual return to centre at junctions, tangent headings and signed curvature. Check the full sweep between samples for kerb clearance and lane fit. [Trip generation](src/drive.ts) compares turn sweeps in opposing directions.
+- **Motion.** Integrate speed at 60 Hz. Use the wheelbase and curvature for the equivalent steering angle. Look ahead to bends, a slower leader, an occupied turn or the next destination. Compare proposed swept bodies before committing any step. Each destination requires a full stop and a visible two-second dwell. Opposing turn checks cover a single circuit. General priority, cross traffic and blocked exits remain Stage 2.4.
+- **Delivery.** A driving initialization identifies each vehicle by catalogue index. The matching pose frame carries rear axle X/Z, heading in radians, blocker ID and brake light state. Pedestrian frames retain the original layout. The browser interpolates heading across the angle wrap. A replay rebuilds the course from the saved map, settings and seed, then checks the evolving state and telemetry.
 - **Shared space.** Walkers, cars and buses use the same locations and times for crossings, turns, driveways and stops. Distinguish who has priority from who currently occupies the space. Account for the driver or passenger through parking, boarding and alighting.
 - **Diagnostics.** Record the intended movement, blocker and progress. Inspect both directions, late arrivals and the full chain of waits. A legitimate queue may persist. No watchdog can move a traveller, release an occupied space or count a blocked trip as complete.
 
@@ -147,7 +149,7 @@ Track the number of Sims and cost per level. If the server falls behind, expose 
 
 ## Developer mode
 
-Build tools alongside the systems they inspect. In Stage 2.1.8, **B** toggles stall details and performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
+Build tools alongside the systems they inspect. In Stage 2.2, **Vehicles** opens driving settings, **B** toggles stall details and performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
 
 Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 
