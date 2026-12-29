@@ -1,8 +1,8 @@
 # SimIsland
 
-**Stage 2.1.2 is ready for LAN testing.** Colossus runs the 1 km² island with 1,000 pedestrians. Thinker opens on the 2D **Road lab**. Press **E → Turns**, click a T-junction and try the nine-passenger **Minibus**. The panel shows how each vehicle compares with a 4 m lane and a 3 m sidewalk. Use **Lot** to try different building sizes and driveway connections on either bend.
+**Stage 2.1.3 is ready for LAN testing.** Colossus runs the 1 km² island with 1,000 pedestrians. On Thinker, press **E → Street** to choose **Straight** or **Curved**. Snap the ends together, close a block and check a bend against all five vehicle sizes as you draw.
 
-**Functional before pretty.** The blue rectangles are solid building pads. Cars are clearance previews for now. See the [road lab guide and results](STAGE-2.1.2.md) and [traffic roadmap](PLAN.md#build-sequence-and-acceptance-checks). Vehicle movement starts in Stage 2.2. Stay in 2D until pedestrian and vehicle traffic pass review together.
+**Functional before pretty.** The blue rectangles are solid building pads. Vehicles are 2D clearance previews. Moving traffic is on hold while we review the road pieces and editor. See the [street editor guide](STAGE-2.1.3.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
 ## Start on Colossus
 
@@ -24,11 +24,11 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Refresh Thinker and check **Stage 2.1.2**, five streets, six junctions, 22 lots, seed 42 and 1,000 shapes. **E → Road lab → Apply & restart** restores the test map. A restart affects every browser.
-2. Press **E → Turns**, then click the top-left T-junction. Choose **Minibus**. All six routes should read **Clear** with the offset at **0.00 m**. On **W → S · Right**, move the slider to **−0.50 m** to see an opposing lane warning. Return it to zero, then compare the **Fire engine**. Use **District** to inspect another junction and **Cancel** to return to the live run.
-3. Zoom in on a bend. Check **Collision** follows the curved kerbs and leaves the stripes open. Shift-click across a street to redirect a walker. Check **Longest current wait** and completed trips. Use **B** to check the 60 Hz simulation, 30 Hz delivery and 60 FPS targets. Export a replay before applying edits. For the longer test, run to tick 90,000 (25 minutes).
-4. Press **E → Lot**. Try a 17.5 × 18 m lot with **7.5 m** setback and a driveway just inside the eastern bend, below its crossing. Check both paths reach the street. Try overlapping an existing lot. Use **Undo**, **Redo**, **Save map**, **Clear map** and **Load map**.
-5. Choose **Apply & restart**. Confirm the browser returns to the edited map with the same entrances. **Export replay** if anything looks wrong. The [road guide](STAGE-2.1.2.md#placement-and-existing-maps) covers the new corner and crossing clearances.
+1. Press **Ctrl+Shift+R** and check **Stage 2.1.3**. Press **E → Clear map** to start a blank draft. Save any existing edits first. The live run continues.
+2. With **Street → Straight**, click twice to draw a road. Start near its open end and draw a corner. Extend in line from an end or aim at the side of a straight road to make a T. Check the highlighted targets and proposed joins before clicking.
+3. Choose **Curved**. Click two ends about 200 m apart. Move across the dashed line to shape the bend and click again to place it. Alternatively, type a bend in metres, try **Flip** and click **Place curve**. Try a tight bend and watch for the fire engine warning.
+4. Try connecting two roughly aligned ends with **Snap** on, then **Undo**. Switch **Snap** off to compare. Try a lot with a driveway and check **Turns** at a junction. **Road lab** restores the preset in the draft.
+5. **Save map**, **Clear map** and **Load map**. Check the joins, then **Apply & restart**. Verify the same layout on the live map. Use **Collision** to inspect crossings and **B** for performance. Save a replay if anything looks wrong.
 
 Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing reconnects to the current run. Restarting Colossus restores the five-street network, so save custom maps on Thinker.
 
@@ -37,7 +37,7 @@ Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing r
 | Click a shape or enter its ID and use **Locate** | Inspect its position, goal, trips, wait and blocker. Locate also zooms in. |
 | Click open ground or Shift-click through another shape | Set a new destination for the selected ID. |
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
-| **E** or **Map editor** | Draw or extend streets, fit lots, inspect turns, move a crossing or save and load maps. See [Road lab](STAGE-2.1.2.md). |
+| **E** or **Map editor** | Draw or extend streets, fit lots, inspect turns, move a crossing or save and load maps. See the [street editor guide](STAGE-2.1.3.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
 | **B** or **Stats** | Toggle performance readings. Recording continues while hidden. |
 | **G** or **Scenario** | Change layout, seed and population from 1 to 1,000. **Start new run** resets the world and recording for everyone. |
@@ -62,6 +62,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm test` | Map validation and rotation, clearance, swept collision, replay, metrics, multi-client controls and Stage 0 compatibility |
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
 | `npm run test:vehicles` | Sweep all five vehicles through 40 movements at every allowed offset, then check both bends in both directions. |
+| `npm run test:editor` | Build a seven-piece loop from rough clicks. Check both continuations, all five junctions, vehicle clearance, ten minutes of pedestrian trips and replay. |
 | `npm run test:engineering` | Simulate 25 minutes on Road lab. Check 90 million steps, both crossing directions, exact arrivals and replay. |
 | `BENCH_LAYOUT=engineering npm run benchmark` | Measure delivery and replay on Road lab with two and four local clients. |
 | `npm run test:network` | Check the 25-minute network run, including speed, clearance, exact arrivals, both directions on all 21 crossings and replay. |
@@ -74,6 +75,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.1.3 street drawing, snapping and end-to-end connections](STAGE-2.1.3.md)
 - [Stage 2.1.2 minibus, sidewalks and clearance results](STAGE-2.1.2.md)
 - [Stage 2.1.1 road geometry, turning clearance and variable lots](STAGE-2.1.1.md)
 - [Stage 2.1 street network and editor](STAGE-2.1.md)
