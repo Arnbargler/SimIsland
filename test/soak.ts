@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { generateArena } from '../src/arena.js';
+import { identify } from '../src/build.js';
+import { footprint } from '../src/drive.js';
+import { engineeringMap } from '../src/map.js';
+import { clearTiles } from '../src/navigation.js';
+import { HZ } from '../src/protocol.js';
+import { Session } from '../src/session.js';
+import { Traffic } from '../src/traffic.js';
+
+// Exercise today's steering with the recorded island and seed. Playback
+// itself would select the old rules and reproduce the original gridlock.
+const { SIMISLAND_REPLAY, MIXED_NETWORK, MIXED_OUTPUT } = process.env;
+const source = SIMISLAND_REPLAY ? JSON.parse(readFileSync(SIMISLAND_REPLAY, 'utf8')) : undefined;
+const { map, seed } = source ? source.scenario : { map: engineeringMap(), seed: 42 };
+const vehicleCount = Number(process.env.MIXED_VEHICLES ?? 24);
+const seconds = Number(process.env.MIXED_SECONDS ?? 3600);
+assert.ok(map?.roads && Number.isInteger(seed), 'Supply an island replay with a map and seed');
+assert.ok(Number.isSafeInteger(seconds * HZ) && Number.isInteger(seconds) && seconds > 0);
+assert.ok(MIXED_NETWORK === undefined || MIXED_NETWORK === '0' || MIXED_NETWORK === '1');
+const network = MIXED_NETWORK === undefined ? vehicleCount > 12 : MIXED_NETWORK === '1';
+const world = generateArena({ version: 2, layout: 'island', map, seed, count: 1000, travel: 'mixed',
+  vehicleCount, drive: { profile: -1, direction: 0, speed: 40, network } });
+const run = new Session(world), traffic = run.actors;
+assert.ok(traffic instanceof Traffic);
+const { fleet, crowd } = traffic;
+const build = identify();
+console.log(JSON.stringify({ ...build, seed, roads: map.roads.length, vehicleCount, network, seconds, revision: world.revision }));
+
+// Once per simulated second, check active detour points against the actual
+// oriented bodies. A point inside a body is impossible even for a walker
+// with zero radius. The diagnostic never changes a guide or an actor.
+function buriedTargets() {
+  const parked = fleet.drivers.filter(d => !d.speed).map(d => footprint(d.pose, d.plan.profile));
+  let count = 0;
+  for (let id = 1; id <= crowd.x.length; id++) {
+    const p = crowd.route(id)[0];
+    if (p.detour && !clearTiles(parked, p.x, p.z, p.x, p.z, 0)) count++;
+  }
+  return count;
+}
+
+const worst = new Uint32Array(vehicleCount);
+const sec = (ticks: number) => +(ticks / HZ).toFixed(2);
+let stopped = 0, longestStop = 0, maxBuried = 0, maxStalled = 0;
+const end = seconds * HZ;
+for (let tick = 1; tick <= end; tick++) {
+  run.step();
+  stopped = fleet.moving ? 0 : stopped + 1;
+  longestStop = Math.max(longestStop, stopped);
+  for (let i = 0; i < vehicleCount; i++) worst[i] = Math.max(worst[i], fleet.waitTicks[i]);
+
+  const report = tick % (60 * HZ) === 0 || tick === source?.stopTick || tick === end;
+  if (!report && tick % HZ) continue;
+  const buried = buriedTargets(), progress = crowd.progress?.summary();
+  maxBuried = Math.max(maxBuried, buried);
+  maxStalled = Math.max(maxStalled, progress?.stalled ?? 0);
+  if (!report) continue;
+  console.log(JSON.stringify({ tick, seconds: sec(tick), moving: fleet.moving, checkpoints: fleet.completed,
+    junctions: fleet.stats().junctions?.passed, arrivals: crowd.completed, stalled: progress?.stalled,
+    longestStallS: progress && sec(progress.longestStallTicks), buried, maxBuried, maxStalled,
+    worstDriverWaitS: sec(Math.max(...worst)), allStoppedS: sec(stopped), longestAllStoppedS: sec(longestStop) }));
+}
+
+const stats = traffic.stats();
+console.log(JSON.stringify({ traffic: stats, vehicles: fleet.stats(), pedestrians: crowd.pedestrianStats(),
+  digest: run.checkpoint().digest, drivers: fleet.drivers.map((d, i) => ({ id: i + 1,
+    metres: Math.round(d.odometer), checkpoints: fleet.trips[i], maxWaitS: sec(worst[i]),
+    waitS: sec(fleet.waitTicks[i]), blocker: fleet.blockedBy[i] })) }));
+if (MIXED_OUTPUT) {
+  writeFileSync(MIXED_OUTPUT, JSON.stringify({ ...run.capture(), ...build }), { flag: 'wx' });
+}
+assert.equal(maxBuried, 0, 'An active detour ended inside a stopped vehicle');
+assert.equal(stats.impacts, 0);
+assert.equal(stats.overlaps, 0);
+assert.equal(fleet.stats().safetyStops, 0);
+// The original incident ended with more than five minutes of total standstill.
+assert.ok(longestStop < 300 * HZ, 'The entire fleet stopped for at least five simulated minutes');

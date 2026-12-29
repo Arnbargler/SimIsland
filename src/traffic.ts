@@ -6,6 +6,7 @@ import { sampleCourse, type DriveSample } from './driveCourse.js';
 import { Fleet, minimumStop, type FleetTraffic } from './fleet.js';
 import { clearTiles, type Waypoint } from './navigation.js';
 import { HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
+import { VehicleObstacles, vehicleGap } from './vehicleObstacles.js';
 import { vehicles } from './turns.js';
 import { inside } from './walkSurface.js';
 import type { Rect } from './world.js';
@@ -85,6 +86,7 @@ class CrossingStop {
 export class Traffic implements FleetTraffic, RoadTraffic {
   readonly fleet: Fleet;
   readonly crowd: Crowd;
+  readonly obstacles?: VehicleObstacles;
   readonly x: Float64Array;
   readonly z: Float64Array;
   readonly blockedBy: Int32Array;
@@ -111,6 +113,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   constructor(arena: Arena, routes?: Waypoint[][]) {
     this.crowd = new Crowd(arena, routes);
     this.fleet = new Fleet(arena.fleet!);
+    if (arena.vehicleDetours) this.obstacles = new VehicleObstacles(arena);
     const v = this.vehicleCount, count = this.crowd.x.length + v;
     this.radius = arena.radius;
     this.x = new Float64Array(count);
@@ -249,7 +252,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       // the corner clears. The normal body and neighbour sweeps still run.
       for (const near of this.approaches[j]) {
         const i = near.vehicle - 1, d = this.fleet.drivers[i];
-        if (d.speed || !d.plan.course.links) continue;
+        if (d.speed || (!this.obstacles && !d.plan.course.links)) continue;
         const box = body(d.pose, d.plan.profile);
         const x = this.crowd.x[j] - box.x, z = this.crowd.z[j] - box.z;
         const along = x * box.cos + z * box.sin;
@@ -312,14 +315,28 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     // Also look along the actual turning envelope, including jaywalkers.
     const interval = .4;
     const preview = [];
+    // Bound the complete preview, including outward swing on bends.
+    // Reject a pedestrian only when even the segment from their current
+    // position to the maximum two-second projection misses that region.
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
     for (let k = 0; k * interval <= reach; k++) {
       const at = k * interval;
       const point = k ? sampleCourse(plan.course, pose.distance + at) : pose;
       const time = Math.min(2, 2 * at / Math.max(.01, speed + Math.sqrt(speed ** 2 + 2 * plan.acceleration * at)));
-      preview.push({ box: body(point, plan.profile), at, time });
+      const box = body(point, plan.profile);
+      const dx = box.half * Math.abs(box.sin), dz = box.half * Math.abs(box.cos);
+      minX = Math.min(minX, box.x - dx + Math.min(-box.back * box.cos, box.front * box.cos));
+      maxX = Math.max(maxX, box.x + dx + Math.max(-box.back * box.cos, box.front * box.cos));
+      minZ = Math.min(minZ, box.z - dz + Math.min(-box.back * box.sin, box.front * box.sin));
+      maxZ = Math.max(maxZ, box.z + dz + Math.max(-box.back * box.sin, box.front * box.sin));
+      preview.push({ box, at, time });
     }
     for (const j of near) {
       const x = c.x[j], z = c.z[j], velocity = c.displacement(j);
+      const pad = this.radius + .36;
+      const tx = x + 2 * HZ * velocity.x, tz = z + 2 * HZ * velocity.z;
+      if (Math.max(x, tx) < minX - pad || Math.min(x, tx) > maxX + pad ||
+          Math.max(z, tz) < minZ - pad || Math.min(z, tz) > maxZ + pad) continue;
       const first = preview[0].box;
       const initial = clearance(first, x, z, this.radius);
       const along = (x - first.x) * first.cos + (z - first.z) * first.sin;
@@ -333,8 +350,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
         if (at <= horizon && gap < nearest) { nearest = gap; closest = box; }
         // A committed driver needs room to finish braking. A walker
         // outside that corridor can still move parallel to it or away.
-        const predicted = clearance(box, x + time * HZ * velocity.x, z + time * HZ * velocity.z, this.radius);
-        const effective = at > stopping + .8 ? Math.min(gap, predicted) : gap;
+        const effective = at > stopping + .8
+          ? Math.min(gap, clearance(box, x + time * HZ * velocity.x, z + time * HZ * velocity.z, this.radius))
+          : gap;
         // Someone waiting alongside a long vehicle may be close to
         // its flank without being in its path. Only a closing gap counts.
         if (effective < Math.min(margin, initial - 1e-7) && limit === Infinity) {
@@ -343,7 +361,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
         }
         previous = effective;
       }
-      if ((flank || speed > .1) && nearest >= margin && nearest < .36) {
+      // A stopped driver's possible future turn is not a solid wall.
+      // sweep() still checks the full accepted step, even on restart.
+      if ((!this.obstacles || speed > 0) && (flank || speed > .1) && nearest >= margin && nearest < .36) {
         this.approaches[j].push({ vehicle: i + 1, box: closest, gap: nearest, margin: .25 });
       }
       if (limit < (this.limits[i]?.gap ?? Infinity)) {
@@ -371,7 +391,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     }
     for (const j of this.nearby[i]) {
       const gap = clearance(box, c.x[j], c.z[j], this.radius);
-      if (gap < .25) this.approaches[j].push({ vehicle: i + 1, box, gap, margin: .19 });
+      if (gap < .25) this.approaches[j].push({ vehicle: i + 1, box, gap, margin: vehicleGap });
     }
     return struck;
   }
@@ -404,6 +424,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.brakingFor.fill(0);
     for (let i = 0; i < this.vehicleCount; i++) this.anticipate(i);
     this.fleet.step(this);
+    this.obstacles?.update(this.fleet);
     this.passingVehicles();
     this.crowd.step(undefined, this);
     this.snapshot();

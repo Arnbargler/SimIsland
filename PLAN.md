@@ -4,9 +4,9 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**[Stage 2.4](STAGE-2.4.md) is ready for Thinker.** Watch the two centre junctions with 24 vehicles and 1,000 walkers, then test all four approaches on the Four-way test course. Review yielding, blocked exits, crossing queues and replay before moving on to parking.
+**[Stage 2.4.1](STAGE-2.4.1.md) is ready for Thinker.** Watch walkers pass stopped traffic in both route modes. Check the north junction and the two neighbouring crosswalks. Review the long runs before moving on to parking.
 
-**Stage 2.3.2 passed the LAN replay check.** The five-road seed-42 run with 12 vehicles and 1,000 walkers matched all 969 checkpoints through tick 58,046. All twelve vehicles were moving at export. No impacts, overlaps or safety stops were recorded. The longest pedestrian stall was 40.73 seconds at Crosswalk 21.
+**The longer Stage 2.3.2 run uncovered a deadlock.** All 12 vehicles were moving at tick 58,046. By tick 136,965, all 12 were stopped and 579 pedestrians were stalled. A crowd detour had aimed inside pickup #3. Keep the small regression and the one-hour checks alongside the [intersection checks](STAGE-2.4.md).
 
 **Stage 2.1 passed its LAN replay check.** The five-street recording reached tick 88,692 with 92,064 completed trips, two redirects and all 1,482 checkpoints matching. All 1,000 walkers finished a trip in the final five minutes. All 21 crossings carried traffic in both directions. Keep the [original network](STAGE-2.1.md) available in the editor.
 
@@ -52,6 +52,7 @@ The 2D traffic sequence below supersedes the earlier proposal to build interiors
 | 2.2 · Vehicle movement | Give vehicles physical footprints, destinations, steering, acceleration, turning radii and braking. Vary position smoothly within the lane by driver and situation. | Drive a turn in both directions. Measure the swept footprint, clearance and stopping distance at several speeds. Repeat the recorded trip. Review long vehicle turns before testing the four-lane street. |
 | 2.3 · Mixed traffic | Put pedestrians and vehicles on the same map and clock. | Test an occupied crossing, an approaching car and a turning vehicle. Trace braking, clearance, waits and resumed travel for both modes. Distinguish impacts from clipping. |
 | 2.4 · Intersections and right of way | Resolve conflicts between through traffic, turns and pedestrians. Show who is waiting for whom in the vehicle inspector (V). | Replay different arrival orders and simultaneous approaches. Check priority, committed movements and blocked exits. Preserve a genuine gridlock for inspection. |
+| 2.4.1 · Stopped vehicles | Route around a stopped footprint and reconsider temporary detours as traffic changes. Preserve the trip destination and crossing rules. | Recreate the three blocked walkers. Test 12 vehicles on the single loop and 24 and 48 on the network with 1,000 walkers for one hour each. |
 | 2.5 · Parking and driveways | Connect street travel, driveway manoeuvres, parking and walking. Model vehicle entry and exit. | Follow a driver to an occupied space, through an alternative manoeuvre and out on foot. Verify the vehicle stays where it was parked. Check reversing across a busy sidewalk. |
 | 2.6 · Bus routes and stops | Operate a route with physical buses, stops and actual passengers. | Check turn clearance, capacity, boarding, travel, alighting and onward walking. Account for every passenger and reproduce the bus incident below. |
 | 2.7 · 2D interiors | Add a plain building with a real door. Test sidewalk access and two-way indoor traffic in plan view. Extend to floors, stairs, a basement and a roof. | Rotate, save and reload a lot. Compare generated and edited layouts. Reject blocked entrances without damaging the valid map. Verify signed heights and floor connections end to end. |

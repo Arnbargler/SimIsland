@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Traffic } from './traffic.js';
 import { Fleet } from './fleet.js';
 import { Crowd } from './crowd.js';
-import { type Arena, generateArena, plan, validGoal } from './arena.js';
+import { type Arena, generateArena, legacyRevisions, plan, validGoal } from './arena.js';
 import { HZ, type Checkpoint, type Move } from './protocol.js';
 import type { Waypoint } from './navigation.js';
 
@@ -67,7 +67,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   }
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
   // Only playback can select older movement rules, never a map or live reset.
-  const legacy = (['lots', 'drive', 'mixed', 'mixed2'] as const).find(mode => incident.revision.startsWith('v2-' + mode + '-'));
+  const legacy = legacyRevisions.find(mode => incident.revision.startsWith('v2-' + mode + '-'));
   const world = generateArena(incident.scenario, legacy);
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   if (world.fleet && commands.length) throw new Error('Unexpected manual destinations during vehicle trips');

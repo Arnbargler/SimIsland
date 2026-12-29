@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generateArena } from '../src/arena.js';
 import { footprint } from '../src/drive.js';
+import { sampleCourse } from '../src/driveCourse.js';
 import { overlaps } from '../src/geometry.js';
 import { engineeringMap } from '../src/map.js';
 import { clearTiles } from '../src/navigation.js';
@@ -113,4 +114,41 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
   assert.equal(result.digest, run.checkpoint().digest);
   assert.equal(result.completed, a.completed);
   t.diagnostic(`MATCH at all ${result.checkpoints} checkpoints`);
+});
+
+test('pedestrians can get around every side of all five stopped vehicle profiles', t => {
+  const island = engineeringMap();
+  island.lots = [];
+  let cases = 0, longest = 0;
+  for (const [profile, v] of vehicles.entries()) {
+    const arena = generateArena({ version: 2, layout: 'island', seed: 42, count: 1, vehicleCount: 1,
+      travel: 'mixed', drive: { profile, speed: 40, direction: 1 }, map: island });
+    const plan = arena.fleet![0];
+    const front = v.wheelbase + v.front, rear = -v.rear, half = v.width / 2;
+    for (const angle of [0, .6, 1.5, 2.7]) {
+      plan.start = plan.course.samples.find(p => p.heading >= angle)!.distance;
+      const p = sampleCourse(plan.course, plan.start);
+      const c = Math.cos(p.heading), s = Math.sin(p.heading);
+      const at = (u: number, h: number) => ({ x: p.x + u * c - h * s, z: p.z + u * s + h * c });
+      for (const side of [-.95, 0, .95]) for (const gap of [.49, 2.1]) {
+        const u = rear + (front - rear) * (side + 1) / 2;
+        const z = half * side;
+        for (const [start, goal] of [
+          [at(front + gap, z), at(rear - 3, z)], [at(rear - gap, z), at(front + 3, z)],
+          [at(u, -half - gap), at(u, half + 3)], [at(u, half + gap), at(u, -half - 3)],
+        ]) {
+          arena.starts = [start];
+          const a = new Traffic(arena, [[goal]]);
+          a.fleet.drivers[0].dwell = 30 * HZ;
+          while (!a.crowd.completed && a.tick < 20 * HZ) a.step();
+          assert.equal(a.crowd.completed, 1, JSON.stringify({ profile, angle, start, goal }));
+          assert.equal(a.fleet.drivers[0].odometer, 0);
+          assert.equal(a.stats().overlaps + a.stats().impacts + a.fleet.stats().safetyStops, 0);
+          longest = Math.max(longest, a.tick);
+          cases++;
+        }
+      }
+    }
+  }
+  t.diagnostic(`${cases} approaches, longest trip ${(longest / HZ).toFixed(2)} seconds`);
 });
