@@ -66,10 +66,9 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
     throw new Error('Invalid or incomplete crowd recording');
   }
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
-  // The movement revision is part of the checkpoint hash. Only playback
-  // can select the original lot steering, never a map or live reset.
-  const world = generateArena(incident.scenario, incident.revision.startsWith('v2-lots-'),
-    incident.revision.startsWith('v2-drive-'));
+  // Only playback can select older movement rules, never a map or live reset.
+  const legacy = (['lots', 'drive', 'mixed'] as const).find(mode => incident.revision.startsWith('v2-' + mode + '-'));
+  const world = generateArena(incident.scenario, legacy);
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   if (world.fleet && commands.length) throw new Error('Unexpected manual destinations during vehicle trips');
   if (world.walks && commands.length) throw new Error('Unexpected manual destinations during lot visits');

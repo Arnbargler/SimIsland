@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { Build } from './protocol.js';
 
 export function identify(): Build {
-  let build = '0.6.0-archive';
+  let build = '0.6.1-archive';
   try {
     build = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], {
       cwd: fileURLToPath(new URL('../../', import.meta.url)),

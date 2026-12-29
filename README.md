@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.3](STAGE-2.3.md) is ready for LAN testing.** Choose **Mixed traffic → Start new run** for 1,000 walkers and six vehicles sharing one island. Drivers can pass empty crosswalks at road speed. Follow a vehicle or walker to see who yields and when they get moving again.
+**[Stage 2.3.1](STAGE-2.3.md) is ready for LAN testing.** Choose **Mixed traffic → Start new run** for 1,000 walkers and six vehicles sharing one island. Drivers in both directions yield until the entire marked crossing clears. They can pass empty crossings at road speed.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,9 +24,9 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.3**. Choose **Mixed traffic → Start new run**. It keeps the current island and seed. For a saved layout, use **E → Load map** with a map or island replay and choose **Apply & restart**. Set the seed separately in **G**.
+1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.3.1**. Choose **Mixed traffic → Start new run**. It keeps the current island and seed. For a saved layout, use **E → Load map** with a map or island replay and choose **Apply & restart**. Set the seed separately in **G**.
 2. With the default fleet, **ID 4** is the 6 m minibus and **ID 5** is the fire engine. The walkers have IDs **7–1006**. Click a vehicle or walker to follow it. Click the blocker ID in the inspector to see the other side of a wait. Turn on **Collision** to compare vehicle corners and pedestrian bodies.
-3. Watch a clear crosswalk, then a busy one. A driver can brake for a person anywhere on the road. A walker arriving too late can wait for a safe gap. The amber checkpoint flag moves on as the vehicle passes it. The optional **Stop at checkpoints for braking tests** setting is available in **Vehicles** only.
+3. Watch a busy crosswalk. The driver waits even when only the opposite lane is occupied. A late walker waits at the kerb if a vehicle is already committed. Drivers still brake for people in their path anywhere else on the road. The optional **Stop at checkpoints for braking tests** setting is available in **Vehicles** only.
 4. Check **Yields**, **Resumes**, **Closest gap** and **Hits / overlaps**. Expand **More traffic stats** on short displays. **Export replay** captures the mixed run, recent interactions and server/browser performance. See [how to read a mixed replay](STAGE-2.3.md#replay-and-diagnostics).
 
 ### Pedestrian checks

@@ -66,7 +66,7 @@ function clearBranch(node: Branch, x: number, z: number, tx: number, tz: number,
   return clearBranch(node.left!, x, z, tx, tz, r) && clearBranch(node.right!, x, z, tx, tz, r);
 }
 
-function clearTiles(candidates: Rect[], x: number, z: number, tx: number, tz: number, r: number) {
+export function clearTiles(candidates: Rect[], x: number, z: number, tx: number, tz: number, r: number) {
   for (let k = 0; k < candidates.length; k++) {
     const box = candidates[k];
     const x0 = box.minX - r, x1 = box.maxX + r;

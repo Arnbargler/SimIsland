@@ -17,6 +17,7 @@ const dt = 1 / HZ;
 const emergency = 8; // m/s²
 const degrees = 180 / Math.PI;
 const stopping = (speed: number, deceleration: number) => speed ** 2 / (2 * deceleration);
+export const minimumStop = (speed: number) => stopping(speed, emergency);
 
 // Maximum next speed with enough room for this trapezoidal step AND a
 // full service stop afterwards. Distances are along the rear axle path.
@@ -175,7 +176,7 @@ export class Fleet {
       // braking. In that case move under braking and test the actual sweep
       // for contact instead of snapping to the preferred stopping buffer.
       const gap = Math.max(0, obstacle.gap);
-      const feasible = gap >= stopping(speed, emergency);
+      const feasible = gap >= minimumStop(speed);
       const rate = gap > 0 ? Math.max(deceleration, speed ** 2 / (2 * gap)) : deceleration;
       const safe = feasible ? approachSpeed(speed, gap, rate) : Math.max(0, speed - emergency * dt);
       if (safe <= nextSpeed) {

@@ -1,4 +1,4 @@
-import { compileDrive, type DriveOptions, type TripPlan } from './drive.js';
+import { compileDrive, driveCrossings, type DriveOptions, type TripPlan } from './drive.js';
 import { sample } from './sample.js';
 import { type Walks, type Ground, walkRoute } from './walking.js';
 import { throughCrossings } from './crossings.js';
@@ -60,7 +60,7 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
     z: reflect(from.z + Math.sin(angle) * distance, 49) };
 }
 
-export function generateArena(s: Scenario, legacyLotReplay = false, legacyDrive = false): Arena {
+export function generateArena(s: Scenario, legacy?: 'lots' | 'drive' | 'mixed'): Arena {
   if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage' && s.layout !== 'island') ||
       !Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff ||
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
@@ -75,18 +75,21 @@ export function generateArena(s: Scenario, legacyLotReplay = false, legacyDrive 
     const arena = compileIsland({ ...s, map: road.scenario.map }, sample);
     if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
     arena.scenario = { ...arena.scenario, travel: 'mixed', vehicleCount: n, drive: road.scenario.drive };
-    arena.revision = 'v2-mixed-' + arena.revision + '-' + road.revision;
+    arena.revision = (legacy === 'mixed' ? 'v2-mixed-' : 'v2-mixed2-') + arena.revision + '-' + road.revision;
     arena.fleet = road.fleet;
+    if (legacy !== 'mixed') for (const plan of arena.fleet!) {
+      plan.crossings = driveCrossings(plan, arena.ground!.crossings);
+    }
     return arena;
   }
   if (s.vehicleCount !== undefined) throw new Error('Separate vehicle count requires mixed traffic.');
-  if (s.travel === 'vehicles') return compileDrive(s, legacyDrive);
+  if (s.travel === 'vehicles') return compileDrive(s, legacy === 'drive');
   if (s.drive !== undefined) throw new Error('Driving settings require vehicle travel.');
   if (s.travel !== undefined && ((s.travel !== 'lots' && s.travel !== 'free') || s.layout !== 'island')) {
     throw new Error('Lot travel requires an island.');
   }
   if (s.layout === 'island') {
-    const arena = compileIsland(s, sample, legacyLotReplay);
+    const arena = compileIsland(s, sample, legacy === 'lots');
     if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
     return arena;
   }

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generateArena } from '../src/arena.js';
+import { footprint } from '../src/drive.js';
+import { overlaps } from '../src/geometry.js';
 import { engineeringMap } from '../src/map.js';
+import { clearTiles } from '../src/navigation.js';
 import { HZ } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 import { Traffic } from '../src/traffic.js';
@@ -23,6 +26,12 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
   assert.ok(a instanceof Traffic);
   const { fleet, crowd } = a;
   const x = a.x.slice(), z = a.z.slice(), angles = fleet.headings.slice();
+  const crossings = world.ground!.crossings;
+  const occupied = fleet.drivers.map(d => {
+    const box = footprint(d.pose, d.plan.profile);
+    return crossings.map(c => c.tiles.some(tile => overlaps(tile, box)));
+  });
+  let entries = 0;
   let nearest = Infinity, vehicleWait = 0, walkerWait = 0;
   const yielding = new Set<number>(), waiting = new Set<number>();
   for (let tick = 1; tick <= HZ * seconds; tick++) {
@@ -33,6 +42,21 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
     // vehicle, using the two actual poses and a halfway sample. Broad
     // rejection covers a 10.15 m engine's full reach from its rear axle.
     for (const [i, driver] of fleet.drivers.entries()) {
+      // Compare actual bodies to the full painted area, independently of
+      // compiled stop stations. Check both sides of the entry tick.
+      const box = footprint(driver.pose, driver.plan.profile);
+      for (const [k, c] of crossings.entries()) {
+        const on = overlaps(c.area, box) && c.tiles.some(tile => overlaps(tile, box));
+        if (on && !occupied[i][k]) {
+          entries++;
+          for (let j = a.vehicleCount; j < a.x.length; j++) {
+            if (!clearTiles(c.tiles, x[j], z[j], a.x[j], a.z[j], world.radius)) {
+              throw new Error(`Vehicle #${i + 1} entered crossing ${k + 1} with walker #${j + 1} at tick ${tick}`);
+            }
+          }
+        }
+        occupied[i][k] = on;
+      }
       const v = vehicles[driver.plan.profile];
       const angle = fleet.headings[i] - angles[i];
       const half = angles[i] + Math.atan2(Math.sin(angle), Math.cos(angle)) / 2;
@@ -62,6 +86,7 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
     x.set(a.x); z.set(a.z); angles.set(fleet.headings);
   }
   const stats = a.stats(), p = crowd.pedestrianStats()!;
+  t.diagnostic(`${entries} vehicle entries onto marked crossings, all clear`);
   t.diagnostic(`Seed ${seed}, ${seconds} s, ${world.scenario.map!.roads.length} roads, ${fleet.completed} vehicle checkpoints, ` +
     `${p.arrivals} lot arrivals, ${p.crossings} marked and ${p.unmarkedCrossings} unmarked crossings`);
   t.diagnostic(`${stats.yields} yields, ${stats.resumes} releases, ${yielding.size} drivers yielded, ${waiting.size} walkers waited, ` +

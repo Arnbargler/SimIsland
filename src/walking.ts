@@ -2,7 +2,7 @@ import { corners, planes } from './geometry.js';
 import { insetLot, sections, type lotGeometry } from './lots.js';
 import type { IslandMap } from './map.js';
 import { clearSegment, type Waypoint } from './navigation.js';
-import { crossingWidth, laneWidth, pavementPoint, roadSections, roadStation, sidewalkWidth, type compileNetwork, type Road } from './network.js';
+import { laneWidth, pavementPoint, roadStation, sidewalkWidth, type compileNetwork, type Road } from './network.js';
 import { sample } from './sample.js';
 import { buildSurface, indexSurface, inside, onSurface, type WalkSurface } from './walkSurface.js';
 import type { Point, Rect } from './world.js';
@@ -29,6 +29,7 @@ export interface Ground {
   preferred: WalkSurface;
   asphalt: WalkSurface;
   roads: Road[];
+  crossings: { area: Rect; tiles: Rect[] }[];
 }
 interface Origin { node: number; lot?: number }
 
@@ -90,12 +91,10 @@ export function containsPadPoint(tile: Rect, x: number, z: number) {
 // Surfaces describe walking cost, never collision. The crossing openings
 // also belong to the asphalt, so leaving a stripe cannot finish a crossing.
 export function compileGround(map: IslandMap, network: ReturnType<typeof compileNetwork>, lots: Frontage[]): Ground {
-  const stripes = network.crossings.flatMap(({ road, offset }) => {
-    const r = map.roads.find(r => r.id === road)!;
-    return roadSections(r, -laneWidth, laneWidth, offset - crossingWidth / 2, offset + crossingWidth / 2);
-  });
+  const crossings = network.crossings.map(({ area, tiles }) => ({ area, tiles }));
+  const stripes = crossings.flatMap(c => c.tiles);
   return {
-    roads: map.roads,
+    roads: map.roads, crossings,
     asphalt: indexSurface(network.surfaces),
     preferred: buildSurface([...network.sidewalks, ...stripes, ...lots.flatMap(l => [...sections(l.walk), l.pad])]),
   };

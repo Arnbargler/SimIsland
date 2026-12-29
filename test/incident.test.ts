@@ -108,7 +108,7 @@ test('replay detects a changed direction even across consecutive updates and a r
 
 test('a Stage 2.1.7 recording replays under its own rules while the same live map uses new steering', () => {
   const scenario = { ...defaultScenario, map: twoLotMap(), count: 70 };
-  const original = new Session(generateArena(scenario, true));
+  const original = new Session(generateArena(scenario, 'lots'));
   const live = new Session(generateArena(scenario));
   assert.notEqual(original.world.revision, live.world.revision);
   assert.equal(original.crowd.progress, undefined);

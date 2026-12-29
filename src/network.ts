@@ -151,8 +151,9 @@ export function roadSections(road: Road, near: number, far: number,
 function marking(road: Road, offset: number) {
   const start = offset - crossingWidth / 2, end = offset + crossingWidth / 2;
   const w = laneWidth;
+  const tiles = roadSections(road, -w, w, start, end);
   return {
-    area: extent(roadSections(road, -w, w, start, end).flatMap(corners)),
+    tiles, area: extent(tiles.flatMap(corners)),
     stripes: Array.from({ length: w }, (_, i) => roadSections(road, 2 * i - w + .45, 2 * i - w + 1.55, start, end)).flat(),
   };
 }
@@ -316,6 +317,7 @@ interface Crossing {
   offset: number;
   automatic: boolean;
   area: Rect;
+  tiles: Rect[]; // Continuous kerb-to-kerb surface including gaps between paint bands.
   stripes: Rect[];
 }
 

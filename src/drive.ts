@@ -4,6 +4,7 @@ import { compileDriveCourse, sampleCourse, type DriveCourse, type DriveSample } 
 import { overlaps } from './geometry.js';
 import { bounds, editableMap, engineeringMap, validateMap } from './map.js';
 import { vehicleBody, vehicles } from './turns.js';
+import type { Ground } from './walking.js';
 
 export interface DriveOptions {
   profile: number; // -1 cycles through the catalogue.
@@ -14,6 +15,8 @@ export interface DriveOptions {
 
 type Turn = DriveCourse['turns'][number];
 interface Conflict { other: number; here: Turn; there: Turn }
+type Crossing = Ground['crossings'][number];
+export interface DriveCrossing extends Crossing { entry: number; exit: number }
 
 export interface TripPlan {
   profile: number;
@@ -23,6 +26,7 @@ export interface TripPlan {
   destination: number;
   stops: boolean;
   conflicts: Conflict[];
+  crossings?: DriveCrossing[];
   cruise: number;
   acceleration: number;
   deceleration: number;
@@ -41,6 +45,43 @@ export function ahead(course: DriveCourse, from: number, to: number) {
 
 export function footprint(p: DriveSample, profile: number) {
   return vehicleBody(p, { x: Math.cos(p.heading), z: Math.sin(p.heading) }, vehicles[profile]);
+}
+
+// Find the rear axle stations where the first corner enters and the last
+// corner leaves each marked crossing. Do this once in generation. A bend
+// can put the outside front corner across the line before the bumper centre.
+export function driveCrossings({ course, profile }: TripPlan, crossings: Crossing[]) {
+  const { samples } = course, v = vehicles[profile];
+  const reach = Math.hypot(v.wheelbase + v.front, v.width / 2);
+  const result: DriveCrossing[] = [];
+  for (const { area, tiles } of crossings) {
+    const touches = (p: DriveSample) => {
+      if (p.x < area.minX - reach || p.x > area.maxX + reach ||
+          p.z < area.minZ - reach || p.z > area.maxZ + reach) return false;
+      const box = footprint(p, profile);
+      return tiles.some(tile => overlaps(box, tile));
+    };
+    let inside = touches(samples[0]);
+    const entries: number[] = [], exits: number[] = [];
+    for (let k = 1; k < samples.length; k++) {
+      if (touches(samples[k]) === inside) continue;
+      let lo = samples[k - 1].distance, hi = samples[k].distance;
+      while (hi - lo > 1e-5) {
+        const mid = (lo + hi) / 2;
+        if (touches(sampleCourse(course, mid)) === inside) lo = mid;
+        else hi = mid;
+      }
+      if (inside) exits.push(hi);
+      else entries.push(lo);
+      inside = !inside;
+    }
+    // A crossing may straddle the start of the circuit.
+    for (const entry of entries) {
+      const exit = exits.find(d => d > entry) ?? exits[0];
+      result.push({ entry, exit, area, tiles });
+    }
+  }
+  return result;
 }
 
 // A wide turn can share pavement with the other direction even though

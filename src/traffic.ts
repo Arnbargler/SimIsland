@@ -1,9 +1,10 @@
 import type { Hash } from 'node:crypto';
 import type { Arena } from './arena.js';
 import { Crowd, type RoadTraffic } from './crowd.js';
+import { ahead, type DriveCrossing } from './drive.js';
 import { sampleCourse, type DriveSample } from './driveCourse.js';
-import { Fleet, type FleetTraffic } from './fleet.js';
-import type { Waypoint } from './navigation.js';
+import { Fleet, minimumStop, type FleetTraffic } from './fleet.js';
+import { clearTiles, type Waypoint } from './navigation.js';
 import { HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
 import { vehicles } from './turns.js';
 import type { Rect } from './world.js';
@@ -39,6 +40,12 @@ function clearance(box: Box, x: number, z: number, radius: number) {
 
 interface Approach { vehicle: number; box: Box; gap: number; margin: number }
 interface Limit { gap: number; entity: number }
+const stopBuffer = 1; // metres from the leading corner to the near edge of the crossing
+
+function onCrossing({ area, tiles }: DriveCrossing, x: number, z: number, r: number) {
+  return x > area.minX - r && x < area.maxX + r && z > area.minZ - r && z < area.maxZ + r &&
+    !clearTiles(tiles, x, z, x, z, r);
+}
 
 // One shared tick. Vehicles first sweep against the stationary crowd.
 // Pedestrian proposals then sweep against those entire accepted motions.
@@ -58,6 +65,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   private readonly nearby: number[][];
   private readonly approaches: Approach[][];
   private readonly brakingFor: Int32Array;
+  private readonly committed: { crossing: DriveCrossing; vehicle: number }[] = [];
   private readonly radius: number;
   private closest = Infinity;
   private impacts = 0;
@@ -122,6 +130,44 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     if (this.events.length > 128) this.events.shift();
   }
 
+  // Check the whole crossing, in both lanes. A walker on the far side
+  // can be completely outside this driver's predicted path.
+  private crossingLimit(i: number, stopping: number) {
+    const { plan, pose, speed } = this.fleet.drivers[i];
+    if (!plan.crossings) return;
+    let limit: Limit | undefined;
+    for (const crossing of plan.crossings) {
+      const distance = ahead(plan.course, pose.distance, crossing.entry);
+      if (distance > stopping + stopBuffer + 1 || distance < minimumStop(speed)) continue;
+      const gap = distance <= stopBuffer + 1e-6 ? 0 : distance - stopBuffer;
+      if (limit && limit.gap <= gap) continue;
+      for (let j = 0; j < this.crowd.x.length; j++) {
+        if (!onCrossing(crossing, this.crowd.x[j], this.crowd.z[j], this.radius)) continue;
+        limit = { gap, entity: this.vehicleCount + j + 1 };
+        break;
+      }
+    }
+    return limit;
+  }
+
+  // Decide from the accepted motion. On a clear crossing a late arrival
+  // waits if a driver can no longer stop normally, or is still passing.
+  // Never trap someone already on the stripes or prevent them leaving.
+  private passingVehicles() {
+    this.committed.length = 0;
+    for (const [i, d] of this.fleet.drivers.entries()) {
+      if (!d.plan.crossings || !d.speed) continue;
+      const stopping = d.speed ** 2 / (2 * d.plan.deceleration);
+      for (const crossing of d.plan.crossings) {
+        const entry = ahead(d.plan.course, d.pose.distance, crossing.entry);
+        const exit = ahead(d.plan.course, d.pose.distance, crossing.exit);
+        if (exit < entry || entry < stopping + stopBuffer - 1e-6) {
+          this.committed.push({ crossing, vehicle: i + 1 });
+        }
+      }
+    }
+  }
+
   private anticipate(i: number) {
     const d = this.fleet.drivers[i], { pose, plan, speed } = d;
     const c = this.crowd, near = this.nearby[i];
@@ -132,10 +178,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     for (let j = 0; j < c.x.length; j++) {
       if ((c.x[j] - pose.x) ** 2 + (c.z[j] - pose.z) ** 2 < range) near.push(j);
     }
-    this.limits[i] = undefined;
+    this.limits[i] = this.crossingLimit(i, stopping);
     if (!near.length) return;
-    // Look along the real turning envelope. A crosswalk, stop bar or
-    // sidewalk in itself never appears as a vehicle obstacle.
+    // Also look along the actual turning envelope, including jaywalkers.
     const interval = .4;
     const preview = [];
     for (let k = 0; k * interval <= reach; k++) {
@@ -204,6 +249,10 @@ export class Traffic implements FleetTraffic, RoadTraffic {
 
   obstruction(j: number, dx: number, dz: number) {
     const c = this.crowd;
+    for (const { crossing, vehicle } of this.committed) {
+      if (onCrossing(crossing, c.x[j] + dx, c.z[j] + dz, this.radius) &&
+          !onCrossing(crossing, c.x[j], c.z[j], this.radius)) return vehicle;
+    }
     for (const { vehicle, box, gap, margin } of this.approaches[j]) {
       const end = clearance(box, c.x[j] + dx, c.z[j] + dz, this.radius);
       if (end < margin && end < gap) return vehicle;
@@ -226,6 +275,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.brakingFor.fill(0);
     for (let i = 0; i < this.vehicleCount; i++) this.anticipate(i);
     this.fleet.step(this);
+    this.passingVehicles();
     this.crowd.step(undefined, this);
     this.snapshot();
     for (let i = 0; i < this.vehicleCount; i++) {

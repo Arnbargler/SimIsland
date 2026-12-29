@@ -66,7 +66,7 @@ test('an overloaded short loop retains its queue and reports the actual blockers
 });
 
 test('Stage 2.2 minibus recording retains the original full stop and playback digest', () => {
-  const run = new Session(generateArena({ ...scenario, drive }, false, true));
+  const run = new Session(generateArena({ ...scenario, drive }, 'drive'));
   while (run.tick < 1332) run.step();
   assert.ok(run.actors instanceof Fleet);
   assert.equal(run.actors.status(1).dwellTicks, 2 * HZ);
