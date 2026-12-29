@@ -61,3 +61,22 @@ Both runs used the five-road, 22-lot island, seed 42, 1,000 walkers, 12 vehicles
 | Pedestrians currently stalled | 579 | 9 |
 | Longest current pedestrian stall | 676.33 s | 21.35 s |
 | Active detour targets inside stopped vehicles | 57 | 0 |
+
+### One simulated hour per fleet
+
+Each run started at tick zero with the same map, seed and pedestrian population and ended at tick 216,000. The single loop tests the original failure. Connected routes also exercise junction priority and blocked exits. Only the 24- and 48-vehicle columns isolate the effect of increasing the fleet while holding the route mode constant.
+
+| Measurement | 12 · single loop | 24 · connected | 48 · connected |
+|---|---:|---:|---:|
+| Vehicle checkpoints | 1,135 | 1,625 | 2,107 |
+| Fewest checkpoints by one driver | 92 | 58 | 37 |
+| Junctions cleared, including corners | Untracked | 1,627 | 2,108 |
+| Vehicles moving at the end | 12 | 16 | 28 |
+| Longest driver wait | 54.32 s | 139.87 s | 203.72 s |
+| Lot arrivals | 15,658 | 15,464 | 15,304 |
+| Walkers stalled at the end | 12 | 4 | 27 |
+| Longest pedestrian stall during the hour | 57.57 s | 57.80 s | 78.87 s |
+| Minimum pedestrian clearance at a tick boundary | 19.0 cm | 5.6 cm | 4.1 cm |
+| Highest sampled count of detour targets inside stopped vehicles | 0 | 0 | 0 |
+
+An independent replay of the new 12-vehicle hour matched all 3,601 checkpoints. All three fleets had at least one vehicle moving on every tick. No run recorded an impact, overlap or safety stop. Individual queues remained possible. With 48 vehicles, fire engine #45 waited more than three minutes at one point and later continued. The 4.1 cm minimum gap is a close pass worth watching. These tests measure simulated movement. Rendering speed and network timing depend on the machines running the server and browser.
