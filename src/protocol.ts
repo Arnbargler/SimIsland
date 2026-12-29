@@ -3,6 +3,7 @@ import type { IslandMap } from './map.js';
 import type { Scenario } from './arena.js';
 
 export const HZ = 60;
+export const MAX_VEHICLES = 48;
 export const EVERY = 2;
 export const HISTORY = 300;
 // Diagnostic thresholds only. Steering never reads the stall clock.
@@ -82,6 +83,7 @@ export interface PedestrianStats {
 }
 
 export interface VehicleStats {
+  junctions?: { passed: number; yielding: number; blockedExits: number; committed: number };
   braking: number;
   stopped: number; // At a destination, distinct from a blocked vehicle.
   minClearance: number;
@@ -91,6 +93,8 @@ export interface VehicleStats {
 }
 
 export interface VehicleStatus {
+  junction?: { id: string; turn: 'straight' | 'left' | 'right';
+    state: 'approaching' | 'yielding' | 'exit blocked' | 'committed'; blocker?: number };
   crossing?: { passed: number; target: number; creeping: boolean };
   profile: number;
   direction: 1 | -1;

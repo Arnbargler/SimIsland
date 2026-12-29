@@ -23,18 +23,25 @@ export interface DriveCourse {
   samples: DriveSample[];
   stops: number[]; // Path stations. Only the braking test requires space to dwell.
   turns: { id: string; start: number; end: number }[];
+  links?: { id: string; start: number; end: number }[];
+  junctions?: {
+    id: string; start: number; end: number; from: string; to: string; turn: 'left' | 'right' | 'straight';
+    inset?: number; // Distance from the stop line to the start of the rounded kerb.
+  }[];
 }
 
 type Network = ReturnType<typeof compileNetwork>;
 type Vehicle = typeof vehicles[number];
 type Lane = ReturnType<typeof directedLanes>[number];
 interface Leg {
+  id: string;
   lane: Lane;
   road: Road;
   start: number;
   end: number;
   sign: number;
 }
+export type DriveCircuit = readonly Leg[];
 
 function angle(a: Point, b: Point) {
   return Math.atan2(a.x * b.z - a.z * b.x, a.x * b.x + a.z * b.z);
@@ -44,10 +51,7 @@ function delta(a: number, b: number) {
   return Math.atan2(Math.sin(b - a), Math.cos(b - a));
 }
 
-// Use the same circuit for every driver. Each back edge closes one simple
-// cycle in the sorted road graph. Prefer the one enclosing the most area.
-// Reversing the cycle also switches each link to its other traffic lane.
-function circuit(network: Network, direction: number) {
+function roadGraph(network: Network) {
   const lanes = directedLanes(network);
   const roads = new Map(network.passages.map(p => [p.road.id, p.road]));
   const exits = new Map<string, Leg[]>();
@@ -55,7 +59,7 @@ function circuit(network: Network, direction: number) {
   network.links.forEach((link, i) => {
     const road = roads.get(link.road)!;
     const pair = [1, -1].map((sign, j) => ({
-      lane: lanes[2 * i + j], road, sign,
+      id: sign * road.id + '/' + (sign > 0 ? link.from : link.to), lane: lanes[2 * i + j], road, sign,
       start: sign > 0 ? link.start : link.end, end: sign > 0 ? link.end : link.start,
     }));
     for (const leg of pair) {
@@ -65,7 +69,19 @@ function circuit(network: Network, direction: number) {
       exits.get(id)!.push(leg);
     }
   });
+  return { exits, reverse };
+}
 
+function signedArea(loop: Leg[]) {
+  const path = loop.flatMap(l => l.lane.points);
+  return path.reduce((sum, a, i) => {
+    const b = path[(i + 1) % path.length];
+    return sum + a.x * b.z - a.z * b.x;
+  }, 0);
+}
+
+// Keep the original back-edge traversal and starting station for old replays.
+function circuit({ exits, reverse }: ReturnType<typeof roadGraph>, direction: number) {
   const seen = new Set<string>(), active = new Map<string, number>();
   const stack: Leg[] = [];
   let best: Leg[] = [], size = 0;
@@ -79,11 +95,7 @@ function circuit(network: Network, direction: number) {
       if (!seen.has(to)) visit(to);
       else if (active.has(to)) {
         const loop = stack.slice(active.get(to));
-        const path = loop.flatMap(l => l.lane.points);
-        const area = path.reduce((sum, a, i) => {
-          const b = path[(i + 1) % path.length];
-          return sum + a.x * b.z - a.z * b.x;
-        }, 0);
+        const area = signedArea(loop);
         if (Math.abs(area) > size) {
           size = Math.abs(area);
           best = Math.sign(area) === direction ? loop : loop.reverse().map(e => reverse.get(e)!);
@@ -96,6 +108,55 @@ function circuit(network: Network, direction: number) {
   for (const id of exits.keys()) if (!seen.has(id)) visit(id);
   if (!best.length) throw new Error('Vehicles need a closed loop. Connect the roads or choose Road lab.');
   return best;
+}
+
+// Close a link or a through movement using the fewest other links.
+// This includes inner blocks without enumerating every possible loop
+// through a grid. Never return on the same stretch or revisit a node.
+export function driveCircuits(map: IslandMap, direction: 1 | -1): DriveCircuit[] {
+  const graph = roadGraph(compileNetwork(map.roads)), { exits, reverse } = graph;
+  const first = circuit(graph, direction);
+  const key = (loop: Leg[]) => loop.map(l => l.id).sort().join('|');
+  const routes = new Map([[key(first), first]]);
+  function close(leg: Leg, through?: Leg) {
+    const from = leg.lane.from, to = (through ?? leg).lane.to;
+    if (from === to || exits.get(to)!.length < 2 || exits.get(from)!.length < 2) return;
+    const queue = [to], via = new Map<string, Leg>();
+    for (const node of queue) {
+      for (const next of exits.get(node)!) {
+        const id = next.lane.to;
+        if (next === reverse.get(leg) || id === to || id === leg.lane.to || via.has(id)) continue;
+        via.set(id, next);
+        queue.push(id);
+      }
+      if (via.has(from)) break;
+    }
+    if (!via.has(from)) return;
+    const path: Leg[] = [];
+    for (let id = from; id !== to;) {
+      const edge = via.get(id)!;
+      path.push(edge);
+      id = edge.lane.from;
+    }
+    if (through) path.push(through);
+    path.push(leg);
+    const loop = path.reverse();
+    const area = signedArea(loop);
+    if (!area) return;
+    const route = Math.sign(area) === direction ? loop : loop.reverse().map(e => reverse.get(e)!);
+    const id = key(route);
+    if (!routes.has(id)) routes.set(id, route);
+  }
+  for (const leg of reverse.keys()) if (leg.sign > 0) close(leg);
+  // The shortest circuit containing a single link usually turns at
+  // a four-way junction. Also exercise through traffic on both axes.
+  for (const leg of reverse.keys()) {
+    const choices = exits.get(leg.lane.to)!;
+    if (leg.sign < 0 || choices.length < 3) continue;
+    const through = choices.find(l => Math.abs(angle(leg.lane.endHeading, l.lane.heading)) <= .001);
+    if (through) close(leg, through);
+  }
+  return [...routes.values()];
 }
 
 type Pose = Pick<DriveSample, 'x' | 'z' | 'heading' | 'offset'>;
@@ -175,9 +236,11 @@ function roadPose(leg: Leg, at: number, offset = 0): Pose {
   return { ...p, heading: Math.atan2(centre.x - right.x, right.z - centre.z), offset };
 }
 
-export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number, plannedStops = true): DriveCourse {
+export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number,
+    plannedStops = true, route?: DriveCircuit): DriveCourse {
   const network = compileNetwork(map.roads), vehicle = vehicles[profile];
-  const loop = circuit(network, direction);
+  const loop = route ?? circuit(roadGraph(network), direction);
+  const links: NonNullable<DriveCourse['links']> = [], junctions: NonNullable<DriveCourse['junctions']> = [];
   const maxCurve = Math.tan(vehicle.lock * Math.PI / 180) / vehicle.wheelbase;
   const samples: DriveSample[] = [], turns: DriveCourse['turns'] = [], stops: number[] = [];
   let length = 0;
@@ -217,7 +280,10 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
     const change = angle(leg.lane.endHeading, next.lane.heading);
     const turn = Math.abs(change) > .001;
     const custom = network.pathJoins.find(j => j.id === key);
-    const trim = junction ? stopDistance : turn ? Math.max(22, custom?.reach ?? 0) : 0;
+    // A through lane at an angled fork shares the same approach as a
+    // turning vehicle. Only a continuation has no occupied junction.
+    const movement = turn || (route && custom?.reach);
+    const trim = junction ? stopDistance : movement ? Math.max(22, custom?.reach ?? 0) : 0;
     return { junction, turn, trim, right: change > 0, reach: custom?.reach ?? 0 };
   });
   // A long nose can cross the centreline on a bend despite clearing
@@ -254,6 +320,7 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
     const before = Math.max(12, joins.at(i - 1)!.reach - pre + 8);
     const after = Math.max(12, joins[i].reach - trim + 8);
     const n = Math.ceil(run / .2);
+    const entered = length;
     let best = Infinity, stop = 0;
     for (let k = 0; k <= n; k++) {
       const u = k === n ? run : run * k / n, p = pose(u);
@@ -292,13 +359,25 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
       for (let k = 1; k <= steps; k++) {
         append(roadPose(next, next.start + next.sign * (corner + (trim - corner) * k / steps)));
       }
+    } else if (trim) {
+      // Follow the authored lane through the join, including branches
+      // off a curved road whose lane tangent changes across the junction.
+      const steps = Math.ceil(trim / .2);
+      for (let k = 1; k <= steps; k++) append(roadPose(leg, end + sign * trim * k / steps));
+      for (let k = 1; k <= steps; k++) append(roadPose(next, next.start + next.sign * trim * k / steps));
     }
     if (turn) turns.push({ id: lane.to, start: from, end: length });
+    if (route) {
+      links.push({ id: leg.id, start: entered, end: from });
+      junctions.push({ id: lane.to, start: from, end: length, from: leg.id, to: next.id,
+        turn: !turn ? 'straight' : joins[i].right ? 'right' : 'left',
+        inset: junction ? stopDistance - junctionReach : 0 });
+    }
   }
   append(samples[0]);
   Object.assign(samples.at(-1)!, samples[0], { distance: length });
   if (stops.length < 2) throw new Error('Add longer stretches clear of junctions and crosswalks or try Road lab.');
-  return { samples, length, stops, turns };
+  return { samples, length, stops, turns, ...(route && { links, junctions }) };
 }
 
 export function sampleCourse({ samples, length }: DriveCourse, distance: number): DriveSample {

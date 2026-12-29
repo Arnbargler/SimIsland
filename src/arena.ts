@@ -1,3 +1,4 @@
+import { MAX_VEHICLES } from './protocol.js';
 import { compileDrive, driveCrossings, type DriveOptions, type TripPlan } from './drive.js';
 import { sample } from './sample.js';
 import { type Walks, type Ground, walkRoute } from './walking.js';
@@ -69,8 +70,8 @@ export function generateArena(s: Scenario, legacy?: 'lots' | 'drive' | 'mixed' |
   }
   if (s.travel === 'mixed') {
     const n = s.vehicleCount;
-    if (s.layout !== 'island' || !n || !Number.isInteger(n) || n < 1 || n > 12 || s.drive?.stops) {
-      throw new Error('Choose an island, 1–12 vehicles and continuous driving for mixed traffic.');
+    if (s.layout !== 'island' || !n || !Number.isInteger(n) || n < 1 || n > MAX_VEHICLES || s.drive?.stops) {
+      throw new Error(`Choose an island, 1–${MAX_VEHICLES} vehicles and continuous driving for mixed traffic.`);
     }
     const road = compileDrive({ ...s, travel: 'vehicles', count: n });
     const arena = compileIsland({ ...s, map: road.scenario.map }, sample);
@@ -81,7 +82,7 @@ export function generateArena(s: Scenario, legacy?: 'lots' | 'drive' | 'mixed' |
     arena.creepAtCrossings = movement === 'mixed3';
     arena.fleet = road.fleet;
     if (legacy !== 'mixed') for (const plan of arena.fleet!) {
-      plan.crossings = driveCrossings(plan, arena.ground!.crossings);
+      plan.crossings ??= driveCrossings(plan, arena.ground!.crossings);
     }
     return arena;
   }

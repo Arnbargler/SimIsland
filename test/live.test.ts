@@ -416,7 +416,7 @@ test('vehicle run shares poses, survives an invalid map and exports the selected
   });
   const start = await driver.next('init');
   await observer.next('init');
-  const drive = { profile: -1, speed: 40, direction: 0, stops: false } as const;
+  const drive = { profile: -1, speed: 40, direction: 0, stops: false, network: true } as const;
   driver.send({ type: 'reset', runId: start.runId, scenario: {
     version: 2, layout: 'island', travel: 'vehicles', seed: 42, count: 5, map: engineeringMap(), drive } });
   const { runId, world } = await driver.next('init');
@@ -444,6 +444,7 @@ test('vehicle run shares poses, survives an invalid map and exports the selected
   const { recording } = await driver.next('recording');
   assert.equal(recording.stopTick, paused.tick + 1);
   assert.equal(recording.inspection.selected.vehicle?.profile, 4);
+  assert.ok(recording.performance.server.latest.vehicles?.junctions);
   assert.equal(recording.performance.server.latest.vehicles?.sweptChecks, recording.stopTick * 5);
   assert.equal(recording.performance.server.latest.pedestrians, undefined);
   assert.equal(verify(recording).digest, recording.checks.at(-1)!.digest);

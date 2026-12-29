@@ -16,7 +16,7 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.3.2</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.4</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
     <button id="vehicles" disabled title="Set up a vehicle run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10l2-6h12l2 6M3 11l1-1h16l1 1v7H3zM1 9l3 1m16 0 3-1M5 18v2m14-2v2M6 14h2m8 0h2"/></svg>Vehicles</button>
@@ -41,6 +41,7 @@
         <label id="follow-setting" hidden><input type="checkbox" id="follow"> Follow</label>
         <label><input type="checkbox" id="path" checked> Route</label>
         <label><input type="checkbox" id="collision"> Collision</label>
+        <button id="watch-junction" hidden aria-keyshortcuts="J" title="Watch the next junction (J)">Junction <kbd>J</kbd></button>
         <button id="fit">Fit view</button>
         <button id="island" hidden>Whole island</button>
         <span id="hint" role="status">Connecting to simulation…</span>
@@ -50,7 +51,7 @@
       <section class="journey">
         <div class="section-title"><h2 id="inspector">Shape inspector</h2><span id="status">Waiting</span></div>
         <div id="groups" role="group" aria-label="Follow the last selection in each group" hidden>
-          <button id="pick-vehicle" title="Follow a vehicle"></button>
+          <button id="pick-vehicle" title="Follow the last vehicle (V)" aria-keyshortcuts="V"></button>
           <button id="pick-walker" title="Follow a walker"></button>
         </div>
         <form id="find">
@@ -66,6 +67,7 @@
         <div class="row"><span>Position</span><output id="position">—</output></div>
         <div class="row"><span class="target" id="goal-label">Destination</span><output id="goal">—</output></div>
         <div id="vehicle-details" hidden>
+          <div class="row" id="junction-row" hidden><span id="junction-id">Junction</span><output id="junction-state">—</output></div>
           <div class="row"><span>Heading</span><output id="heading">—</output></div>
           <div class="row"><span>Kerb clearance</span><output id="clearance">—</output></div>
           <div class="row" title="Predicted distance to stop under service braking at the current speed"><span>Stopping distance</span><output id="stop-distance">—</output></div>
@@ -91,6 +93,16 @@
         <div class="pair">
           <div class="row"><span id="completed-label">All completed trips</span><output id="completed">—</output></div>
           <div class="row" id="vehicle-trips-row" title="Checkpoints passed by all vehicles" hidden><span>Checkpoints</span><output id="vehicle-trips">—</output></div>
+        </div>
+        <div id="junction-stats" hidden>
+          <div class="trip-status">
+            <div class="row" title="Junction movements completed by all vehicles"><span>Junctions passed</span><output id="junction-passed">—</output></div>
+            <div class="row" title="Vehicles committed to a junction movement"><span>Committed</span><output id="junction-committed">—</output></div>
+          </div>
+          <div class="trip-status">
+            <div class="row" title="Drivers giving way to other vehicles at a junction"><span>Giving way</span><output id="junction-yielding">—</output></div>
+            <div class="row" title="Drivers waiting for space on the road ahead"><span>Exit blocked</span><output id="junction-blocked">—</output></div>
+          </div>
         </div>
         <div id="traffic-stats" hidden>
           <div class="pair">
@@ -179,6 +191,7 @@
           <select id="course">
             <option value="current">Current island</option>
             <option value="lab">Road lab</option>
+            <option value="four-way">Four-way test</option>
             <option value="network">Road network</option>
           </select>
         </label>
@@ -193,12 +206,13 @@
           </select>
         </label>
         <label>Cruise speed · km/h<input id="cruise" type="number" min="10" max="60" required></label>
-        <label id="test-stops-field" hidden title="Stop for two seconds at each test destination to measure braking"><input id="test-stops" type="checkbox" disabled>Stop at checkpoints for braking tests</label>
+        <label class="drive-option"><input id="network-routes" type="checkbox" checked aria-describedby="course-help">Use connecting roads</label>
+        <label class="drive-option" id="test-stops-field" hidden title="Stop for two seconds at each test destination to measure braking"><input id="test-stops" type="checkbox" disabled>Stop at checkpoints for braking tests</label>
         <p id="course-help"></p>
       </fieldset>
       <div class="settings-pair" id="run-settings">
         <label><span id="population-label">Population · 1 to 1,000</span><input id="population" type="number" min="1" max="1000" required></label>
-        <label id="vehicle-count-field" hidden>Vehicles · 1 to 12<input id="vehicle-count" type="number" min="1" max="12" value="6" required disabled></label>
+        <label id="vehicle-count-field" hidden><span id="vehicle-count-label">Vehicles</span><input id="vehicle-count" type="number" min="1" required disabled></label>
         <label>Seed<input id="seed" type="number" min="0" max="4294967295" required></label>
       </div>
       <p>Starting a new run resets the world for everyone. Export any replay you want to keep first.</p>

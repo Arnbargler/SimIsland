@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.3.2](STAGE-2.3.md) is ready for LAN testing.** Choose **Mixed traffic → Start new run** for 1,000 walkers and six vehicles sharing one island. At a busy crossing, a stopped driver lets three people through before inching into a gap. Walkers can step away from passing vehicles. Empty crossings stay open.
+**[Stage 2.4](STAGE-2.4.md) is ready for LAN testing.** Try **Mixed traffic → Start new run** with 24 vehicles and 1,000 walkers. Press **J** to watch an intersection. For all four approaches, choose **Four-way test** under Course and leave **Use connecting roads** checked.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,10 +24,10 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.3.2**. Choose **Mixed traffic → Start new run**. It keeps the current island and seed. For a saved layout, use **E → Load map** with a map or island replay and choose **Apply & restart**. Set the seed separately in **G**.
-2. With the default fleet, **ID 4** is the 6 m minibus and **ID 5** is the fire engine. The walkers have IDs **7–1006**. Click a vehicle or walker to follow it. Click the blocker ID in the inspector to see the other side of a wait. Turn on **Collision** to compare vehicle corners and pedestrian bodies.
+1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.4**. Choose **Mixed traffic → Start new run**. It keeps the current island and seed. For a saved layout, use **E → Load map** with a map or island replay and choose **Apply & restart**. Set the seed separately in **G**.
+2. With the default fleet, **ID 4** is the 6 m minibus and **ID 5** is the fire engine. The walkers have IDs **25–1024**. Press **J** to cycle through intersections or **V** to return to the vehicle. Click a vehicle or walker to follow it. Turn on **Collision** to compare vehicle corners and pedestrian bodies.
 3. Follow a driver at a busy crosswalk. Watch the **Waiting** count advance as walkers clear the road. **Inching** means the driver is moving at up to 3.6 km/h while people are still crossing. The driver can stop again if someone is in the way or resume normally if the crossing clears early. The optional **Stop at checkpoints for braking tests** setting is available in **Vehicles** only.
-4. Check **Yields**, **Resumes**, **Closest gap** and **Hits / overlaps**. Expand **More traffic stats** on short displays. **Export replay** captures the mixed run, recent interactions and server/browser performance. See [how to read a mixed replay](STAGE-2.3.md#replay-and-diagnostics).
+4. Press **B** to toggle junction and performance stats. Click the blocker ID to follow a queue. Check **Yields**, **Resumes**, **Closest gap** and **Hits / overlaps**. Expand **More traffic stats** on short displays. **Export replay** captures the mixed run, recent interactions and server/browser performance. See [how to read a mixed replay](STAGE-2.3.md#replay-and-diagnostics).
 
 ### Pedestrian checks
 
@@ -54,7 +54,9 @@ Keep the editor open if the server restarts or another browser changes the run. 
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
 | **B** or **Stats** | Toggle stall details and performance readings. Recording continues while hidden. |
 | **Mixed traffic**, **Vehicles**, **Follow** | Set up a mixed or vehicle-only run. Follow keeps the selected vehicle centred while you zoom. |
-| **G** or **Scenario** | Change layout, travel mode, seed and population (1–1,000 walkers or 1–12 vehicles). **Start new run** resets the world and recording for everyone. |
+| **J** or **Junction** | Watch intersections in turn, starting with four-way junctions. The camera stays in place as traffic passes. |
+| **V** | Follow the last selected driver and bring the vehicle inspector into view. |
+| **G** or **Scenario** | Change layout, travel mode, seed and population (1–1,000 walkers or 1–48 vehicles, subject to available lane space). **Start new run** resets the world and recording for everyone. |
 | **Pause** / **Resume**, **Step** | Freeze or advance the shared simulation. Space toggles pause and period steps once when paused. |
 
 Selection, camera and overlays belong to the individual browser. The server shares destinations, clock and scenario. Hover over worker labels for timing details.
@@ -77,10 +79,10 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
 | `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. Stress two doors with 220 walkers and check ongoing throughput. |
 | `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
-| `npm run test:mixed` | Run 1,000 walkers and six vehicles on Road lab for three simulated minutes. Check body separation and replay. |
+| `npm run test:mixed` | Run 1,000 walkers and 24 vehicles on Road lab for three simulated minutes. Check body separation and replay. |
 | `BENCH_LAYOUT=mixed npm run benchmark` | Check both populations with two and four local observers. |
 | `npm run test:vehicles` | Sweep all five profiles through 40 movements, check the bends, measure braking and run two 200-second driving tests with replay. |
-| `BENCH_LAYOUT=vehicles npm run benchmark` | Check a 12-vehicle run with two and four local observers, including delivery, timing and replay. |
+| `BENCH_LAYOUT=vehicles npm run benchmark` | Check a 24-vehicle run with two and four local observers, including delivery, timing and replay. |
 | `npm run test:editor` | Replay the seven-piece loop for ten minutes, then a ten-road map with all six tools and four manual crosswalks for five minutes. Check every pedestrian step. |
 | `npm run test:engineering` | Simulate 25 minutes of legacy free roaming on Road lab. Check 90 million steps, both crossing directions, exact arrivals and replay. |
 | `BENCH_LAYOUT=engineering npm run benchmark` | Measure delivery and replay on Road lab with two and four local clients. |
@@ -94,6 +96,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.4 route choices, intersection priority, blocked exits and stress tests](STAGE-2.4.md)
 - [Stage 2.3 mixed traffic, continuous driving and the seed-42 test](STAGE-2.3.md)
 - [Stage 2.2 vehicle movement, turning clearance and braking](STAGE-2.2.md)
 - [Stage 2.1.8 doorway passing, stall tracking and replay maps](STAGE-2.1.8.md)

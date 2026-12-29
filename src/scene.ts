@@ -32,7 +32,7 @@ function appendFace(points: Point[], y: number, positions: number[], indices: nu
 
 // Batch the static map into one mesh plus a shared lot-label atlas. Metre-scale
 // markings stay crisp up close without a kilometre-wide high resolution texture.
-function drawDistrict(scene: THREE.Scene, map: IslandMap) {
+function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<typeof compileNetwork>) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const tint = new THREE.Color();
   function fill(rect: Rect, color: number) {
@@ -42,7 +42,6 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
     for (let k = 0; k < points.length; k++) colors.push(tint.r, tint.g, tint.b);
   }
   const roads = new Map(map.roads.map(road => [road.id, road]));
-  const network = compileNetwork(map.roads);
   for (const path of network.sidewalks) fill(path, 0x70858d);
   for (const surface of network.surfaces) fill(surface, 0x152531);
   for (const kerb of network.kerbs) fill(kerb, 0xb0bfc2);
@@ -184,7 +183,10 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   floor.position.set(cx, 0, cz);
   floor.renderOrder = -2;
   scene.add(floor);
-  const atlas = map && drawDistrict(scene, map);
+  const network = map && compileNetwork(map.roads);
+  const atlas = map && network && drawDistrict(scene, map, network);
+  const junctions = network?.nodes.filter(n => n.arms >= 3).sort((a, b) => b.arms - a.arms) ?? [];
+  let nextJunction = 0;
   const fleet = vehicles && vehicleLayer(scene, vehicles);
 
   // Dynamic instances can cross the whole map, so do not cull against an
@@ -415,6 +417,18 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
 
   return {
     reset, focus, island, follow,
+    junctionCount: junctions.length,
+    watchJunction() {
+      if (!junctions.length) return;
+      follow(false);
+      fitDistrict = false;
+      const point = junctions[nextJunction];
+      x = point.x; z = point.z;
+      zoom = 12;
+      updateCamera();
+      nextJunction = (nextJunction + 1) % junctions.length;
+      return point;
+    },
     overlays(nav: boolean, collision: boolean) { showPath = nav; showCollision = collision; },
     render(positions: Float32Array, blocked: Int16Array, selected: number, route: Point[],
            headings?: Float32Array, braking?: Uint8Array) {

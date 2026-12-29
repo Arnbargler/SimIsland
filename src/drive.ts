@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
-import { compileDriveCourse, sampleCourse, type DriveCourse, type DriveSample } from './driveCourse.js';
+import { compileDriveCourse, driveCircuits, sampleCourse, type DriveCircuit, type DriveCourse, type DriveSample } from './driveCourse.js';
 import { overlaps } from './geometry.js';
 import { bounds, editableMap, engineeringMap, validateMap } from './map.js';
+import { compileNetwork } from './network.js';
+import { MAX_VEHICLES } from './protocol.js';
 import { vehicleBody, vehicles } from './turns.js';
 import type { Ground } from './walking.js';
 
 export interface DriveOptions {
   profile: number; // -1 cycles through the catalogue.
   speed: number; // km/h
+  network?: boolean; // Use perimeter and block routes with junction priority.
   stops?: boolean; // Opt in to the brake test with scheduled two-second dwells.
   direction: 1 | -1 | 0; // Clockwise, counterclockwise, alternating.
 }
@@ -50,7 +53,7 @@ export function footprint(p: DriveSample, profile: number) {
 // Find the rear axle stations where the first corner enters and the last
 // corner leaves each marked crossing. Do this once in generation. A bend
 // can put the outside front corner across the line before the bumper centre.
-export function driveCrossings({ course, profile }: TripPlan, crossings: Crossing[]) {
+export function driveCrossings({ course, profile }: Pick<TripPlan, 'course' | 'profile'>, crossings: Crossing[]) {
   const { samples } = course, v = vehicles[profile];
   const reach = Math.hypot(v.wheelbase + v.front, v.width / 2);
   const result: DriveCrossing[] = [];
@@ -105,8 +108,89 @@ function sharedTurns(plans: TripPlan[]) {
   }
 }
 
+
+// Allocate the widest remaining gap on the selected route. The same directed
+// link can belong to multiple circuits, including ones with opposite winding.
+// Keep the whole vehicle outside connectors when starting a new run.
+function startingSpace() {
+  const slots = new Map<string, { station: number; front: number; rear: number }[]>();
+  return (course: DriveCourse, model: number, crossings: DriveCrossing[]) => {
+    const v = vehicles[model];
+    const front = v.wheelbase + v.front;
+    let best = -Infinity, start = 0, station = 0, lane = '';
+    for (const link of course.links!) {
+      const length = link.end - link.start;
+      const used = slots.get(link.id) ?? [];
+      // Exclude painted areas, including markings across the lap seam.
+      const blocked = used.map(pos => ({
+        start: pos.station * length - pos.rear - front - 2.5,
+        end: pos.station * length + pos.front + v.rear + 2.5,
+      }));
+      for (const c of crossings) {
+        const start = c.entry - link.start - 1, end = c.exit - link.start + 1;
+        if (c.exit < c.entry) blocked.push({ start: -Infinity, end }, { start, end: Infinity });
+        else if (end >= 0 && start <= length) blocked.push({ start, end });
+      }
+      const last = length - v.wheelbase - v.front - 1;
+      blocked.sort((a, b) => a.start - b.start);
+      blocked.push({ start: last, end: Infinity });
+      let low = v.rear + 1;
+      for (const obstacle of blocked) {
+        const high = Math.min(last, obstacle.start);
+        if (high >= low && high - low > best) {
+          best = high - low;
+          start = link.start + (low + high) / 2;
+          station = (low + high) / (2 * length);
+          lane = link.id;
+        }
+        low = Math.max(low, obstacle.end);
+      }
+    }
+    if (!lane) return;
+    slots.set(lane, [...slots.get(lane) ?? [], { station, front, rear: v.rear }]);
+    return start;
+  };
+}
+
+// Compare only movements at the same junction. Cache identical centred
+// connectors by direction and model. Independent paths can proceed together.
+function junctionConflicts(plans: TripPlan[]) {
+  type Movement = NonNullable<DriveCourse['junctions']>[number];
+  type Path = { i: number; turn: Movement; key: string };
+  const paths = new Map<string, Path[]>();
+  const bodies = new Map<string, ReturnType<typeof footprint>[]>();
+  const shared = new Map<string, boolean>();
+  for (const [i, plan] of plans.entries()) {
+    for (const turn of plan.course.junctions!) {
+      if (turn.end <= turn.start) continue;
+      const key = [turn.from, turn.to, plan.profile].join(':');
+      if (!bodies.has(key)) {
+        const samples = plan.course.samples.filter(p => p.distance >= turn.start && p.distance <= turn.end);
+        bodies.set(key, samples.map(p => footprint(p, plan.profile)));
+      }
+      const group = paths.get(turn.id) ?? [];
+      for (const b of group) {
+        if (turn.from === b.turn.from && turn.to === b.turn.to) continue;
+        const pair = key < b.key ? key + '|' + b.key : b.key + '|' + key;
+        if (!shared.has(pair)) {
+          shared.set(pair, turn.from === b.turn.from || turn.to === b.turn.to ||
+            bodies.get(key)!.some(p => bodies.get(b.key)!.some(q => overlaps(p, q, .35))));
+        }
+        if (!shared.get(pair)) continue;
+        plan.conflicts.push({ other: b.i, here: turn, there: b.turn });
+        plans[b.i].conflicts.push({ other: i, here: b.turn, there: turn });
+      }
+      group.push({ i, key, turn });
+      paths.set(turn.id, group);
+    }
+  }
+}
+
 export function compileDrive(s: Scenario, legacyStops = false): Arena {
-  if (s.layout !== 'island' || s.count > 12) throw new Error('Choose an island and 1–12 vehicles.');
+  if (s.layout !== 'island' || s.count > MAX_VEHICLES) throw new Error(`Choose an island and 1–${MAX_VEHICLES} vehicles.`);
+  if (s.drive?.network !== undefined && typeof s.drive.network !== 'boolean') throw new Error('Invalid route setting.');
+  // Older recordings omitted the setting and used a single perimeter loop.
+  const network = s.drive?.network ?? (s.count > 12);
   const { profile, direction, speed } = s.drive ?? { profile: -1, direction: 0, speed: 40 };
   if (s.drive?.stops !== undefined && typeof s.drive.stops !== 'boolean') {
     throw new Error('Expected a boolean test-stop setting.');
@@ -117,27 +201,48 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
   const stops = legacyStops || s.drive?.stops === true;
-  const drive = { profile, direction, speed, ...(!legacyStops && { stops }) };
+  const drive = { profile, direction, speed, ...(!legacyStops && { stops }),
+    ...((network || s.drive?.network !== undefined) && { network }) };
   const { count, seed } = s;
   const scenario: Scenario = { version: 2, layout: 'island', count, seed, travel: 'vehicles', drive, map };
   const revision = (legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
   const fleet: TripPlan[] = [];
+  const space = startingSpace();
+  const stripes = network ? compileNetwork(map.roads).crossings : [];
+  const circuits = new Map<number, DriveCircuit[]>();
+  function route(model: number, sign: 1 | -1, i: number, slot: number) {
+    if (!circuits.has(sign)) circuits.set(sign, driveCircuits(map, sign));
+    const choices = circuits.get(sign)!;
+    let failure;
+    for (let j = 0; j < choices.length; j++) {
+      const loop = choices[(slot + j) % choices.length];
+      let course: DriveCourse;
+      try { course = compileDriveCourse(map, model, sign, seed, i + 1, stops, loop); }
+      catch (error) { failure = error; continue; } // A different block may fit a long vehicle.
+      const crossings = driveCrossings({ course, profile: model }, stripes);
+      const start = space(course, model, crossings);
+      if (start !== undefined) return { course, start, crossings };
+    }
+    throw failure ?? new Error('Not enough clear lane space to start this fleet. Try fewer vehicles.');
+  }
   for (let i = 0; i < count; i++) {
     const model = profile === -1 ? i % vehicles.length : profile;
     const sign = direction || (i % 2 ? -1 : 1);
-    const course = compileDriveCourse(map, model, sign, seed, i + 1, stops);
+    const slot = direction ? i : Math.floor(i / 2);
+    const selected = network ? route(model, sign, i, slot) : undefined;
+    const course = selected?.course ?? compileDriveCourse(map, model, sign, seed, i + 1, stops);
     const [acceleration, deceleration, lateral] = dynamics[model];
     const inLane = direction ? count : Math.ceil((count - i % 2) / 2);
-    if (course.length < 22 * inLane) throw new Error('This loop is too short. Try fewer vehicles.');
+    if (!network && course.length < 22 * inLane) throw new Error('This loop is too short. Try fewer vehicles.');
     // Space each lane independently. Start the camera vehicle on an
     // approach, with enough road to accelerate before the first turn.
-    const slot = direction ? i : Math.floor(i / 2);
     const origin = (course.turns[0]?.start ?? 0) - 45;
-    const start = ((origin + slot * course.length / inLane) % course.length + course.length) % course.length;
-    fleet.push({ profile: model, direction: sign, course, start, destination: 0, stops, conflicts: [],
+    const start = selected?.start ?? ((origin + slot * course.length / inLane) % course.length + course.length) % course.length;
+    fleet.push({ profile: model, direction: sign, course, start, destination: 0, stops, conflicts: [], crossings: selected?.crossings,
       cruise: speed / 3.6, acceleration, deceleration, lateral });
   }
-  sharedTurns(fleet);
+  if (network) junctionConflicts(fleet);
+  else sharedTurns(fleet);
   const starts = [], goals = [];
   for (const [i, plan] of fleet.entries()) {
     const { course, conflicts } = plan;
@@ -149,7 +254,7 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
     const p = sampleCourse(course, plan.start);
     const body = footprint(p, plan.profile);
     if (fleet.slice(0, i).some(q => overlaps(body, footprint(sampleCourse(q.course, q.start), q.profile),
-      q.direction === plan.direction ? 2 : .2))) {
+      !network && q.direction === plan.direction ? 2 : .2))) {
       throw new Error('Too little space to start this fleet. Try fewer vehicles or the Road lab.');
     }
     const stop = course.stops.findIndex(d => d >= plan.start + 35);

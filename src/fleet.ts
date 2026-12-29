@@ -1,5 +1,6 @@
 import type { Hash } from 'node:crypto';
 import { ahead, footprint, type TripPlan } from './drive.js';
+import { Junctions } from './junctions.js';
 import { sampleCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
 import { HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
@@ -113,9 +114,11 @@ export class Fleet {
   private minClearance: number;
   private maxSpeed = 0;
   private safetyStops = 0;
+  private readonly junctions?: Junctions;
 
   constructor(plans: TripPlan[]) {
     this.drivers = plans.map(driver);
+    if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers);
     this.x = Float64Array.from(this.drivers, d => d.pose.x);
     this.z = Float64Array.from(this.drivers, d => d.pose.z);
     this.headings = Float64Array.from(this.drivers, d => d.pose.heading);
@@ -148,9 +151,11 @@ export class Fleet {
     };
 
     for (const [k, leader] of this.drivers.entries()) {
-      if (i === k || plan.direction !== leader.plan.direction) continue;
+      if (i === k || (!this.junctions && plan.direction !== leader.plan.direction)) continue;
       if (Math.hypot(pose.x - leader.pose.x, pose.z - leader.pose.z) > 80) continue;
-      const gap = leadGap(d, leader);
+      const gap = this.junctions ? this.junctions.distance(i, k) - vehicles[plan.profile].wheelbase
+        - vehicles[plan.profile].front - vehicles[leader.plan.profile].rear - 2 : leadGap(d, leader);
+      if (gap > 80) continue;
       const space = gap + stopping(leader.speed, leader.plan.deceleration);
       // A proportional headway controller otherwise creeps forever at
       // sub-millimetre gaps when a standing queue backs up.
@@ -158,10 +163,15 @@ export class Fleet {
       constrain(Math.min(approachSpeed(speed, space, deceleration), follow), k);
     }
 
-    // Only pairs with overlapping turn sweeps need to take turns. An
-    // occupied path stays occupied until the rear axle reaches the exit.
-    // On approach, the smaller remaining braking margin goes first.
-    for (const { other, here, there } of plan.conflicts) {
+    // A network uses one shared decision for all approaches. The single
+    // loop test retains its original opposing-turn comparison.
+    if (this.junctions) {
+      const limit = this.junctions.limit(i);
+      if (limit) {
+        stopLine = limit.gap;
+        constrain(approachSpeed(speed, stopLine, deceleration), limit.entity - 1);
+      }
+    } else for (const { other, here, there } of plan.conflicts) {
       if (pose.distance > here.start && pose.distance < here.end) continue;
       const gap = ahead(course, pose.distance, here.start);
       const margin = gap - stopping(speed, deceleration);
@@ -194,6 +204,7 @@ export class Fleet {
   }
 
   step(traffic?: FleetTraffic) {
+    this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
     // Last physical check. A rejected step keeps the original pose. A
     // stationary box is a subset of its sweep, so no retry order is needed.
@@ -231,6 +242,7 @@ export class Fleet {
       d.pose = p.pose;
       d.segment = p.segment;
       d.speed = p.speed;
+      this.junctions?.moved(i, p.distance);
       this.x[i] = p.pose.x;
       this.z[i] = p.pose.z;
       this.headings[i] = p.pose.heading;
@@ -274,19 +286,21 @@ export class Fleet {
   status(entity: number): VehicleStatus {
     const i = entity - 1, d = this.drivers[i];
     const { profile, direction, deceleration } = d.plan;
-    return { profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
+    return { junction: this.junctions?.status(i), profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
       steering: Math.atan(d.pose.curvature * vehicles[profile].wheelbase) * degrees, offset: d.pose.offset,
       clearance: d.pose.clearance, braking: !!this.braking[i], stoppingDistance: stopping(d.speed, deceleration),
       remaining: remaining(d), dwellTicks: d.dwell, lastStop: d.lastStop };
   }
 
   stats(): VehicleStats {
-    return { braking: this.braking.reduce((sum, n) => sum + n, 0), stopped: this.drivers.filter(d => d.dwell).length,
+    return { ...(this.junctions && { junctions: this.junctions.stats() }),
+      braking: this.braking.reduce((sum, n) => sum + n, 0), stopped: this.drivers.filter(d => d.dwell).length,
       minClearance: this.minClearance, maxSpeed: this.maxSpeed * 3.6, sweptChecks: this.tick * this.drivers.length,
       safetyStops: this.safetyStops };
   }
 
   hashInto(hash: Hash) {
+    if (this.junctions) hash.update(JSON.stringify(this.junctions.decisions()));
     hash.update(JSON.stringify([this.tick, this.completed, this.stats(), this.drivers.map((d, i) => [
       d.pose, d.segment, d.speed, d.destination, d.dwell, d.odometer, d.brakeAt, d.brakeSpeed, d.lastStop,
       this.trips[i], this.waitTicks[i], this.blockedBy[i], this.braking[i],

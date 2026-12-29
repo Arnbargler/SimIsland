@@ -328,7 +328,7 @@ test('Stage 2.3 and 2.3.1 mixed replays retain their original driving rules', ()
 });
 
 test('mixed replay verifies both populations and rejects inconsistent settings or edits', () => {
-  for (const bad of [{ vehicleCount: 0 }, { vehicleCount: 13 }, { vehicleCount: 1.5 }, { layout: 'open' },
+  for (const bad of [{ vehicleCount: 0 }, { vehicleCount: 49 }, { vehicleCount: 1.5 }, { layout: 'open' },
     { drive: { profile: 0, direction: 0, speed: 40, stops: true } }]) {
     assert.throws(() => generateArena({ ...scenario, ...bad } as Scenario));
   }
@@ -346,4 +346,31 @@ test('mixed replay verifies both populations and rejects inconsistent settings o
   assert.equal(verifyIncident(recording).digest, run.checkpoint().digest);
   recording.scenario.vehicleCount = 3;
   assert.throws(() => verifyIncident(recording), /revision/);
+});
+
+test('network walkers can sidestep either corner of a stopped fire engine even when aiming inwards', () => {
+  const world = generateArena({ ...scenario, map: straight([]),
+    drive: { profile: 4, direction: 1, speed: 40, network: true } });
+  const plan = world.fleet![0];
+  const p = sampleCourse(plan.course, plan.start);
+  for (const side of [-1, 1]) {
+    const at = (along: number, right: number) => ({
+      x: p.x + along * Math.cos(p.heading) - right * Math.sin(p.heading),
+      z: p.z + along * Math.sin(p.heading) + right * Math.cos(p.heading),
+    });
+    // Engine #35 and walker #694 in the seed-42 stress run. The first
+    // safe step around the bumper increases distance to the goal.
+    const start = at(7.89, side * 1.23), goal = at(-40, side * -2);
+    world.starts = [start];
+    const a = new Traffic(world, [[goal]]);
+    const distance = () => Math.hypot(a.crowd.x[0] - goal.x, a.crowd.z[0] - goal.z);
+    const initial = distance();
+    a.step();
+    assert.equal(a.fleet.drivers[0].speed, 0);
+    assert.ok(distance() > initial);
+    for (let i = 0; i < 6 * HZ; i++) a.step();
+    assert.ok(distance() < initial - 3);
+    assert.ok(a.fleet.drivers[0].odometer > 3);
+    assert.equal(a.fleet.stats().safetyStops + a.stats().impacts + a.stats().overlaps, 0);
+  }
 });

@@ -243,7 +243,26 @@ export class Traffic implements FleetTraffic, RoadTraffic {
 
   avoid(j: number, dx: number, dz: number, step: number, ux: number, uz: number) {
     const away = this.retreats[j];
-    if (!away) return;
+    if (!away) {
+      // A walker aiming straight into a stopped bumper gets no forward
+      // progress from a lateral step. Prefer the tangent explicitly until
+      // the corner clears. The normal body and neighbour sweeps still run.
+      for (const near of this.approaches[j]) {
+        const i = near.vehicle - 1, d = this.fleet.drivers[i];
+        if (d.speed || !d.plan.course.links) continue;
+        const box = body(d.pose, d.plan.profile);
+        const x = this.crowd.x[j] - box.x, z = this.crowd.z[j] - box.z;
+        const along = x * box.cos + z * box.sin;
+        const side = z * box.cos - x * box.sin;
+        const face = along > box.front ? 1 : along < -box.back ? -1 : 0;
+        if (!face || Math.abs(side) > box.half + this.radius + .25) continue;
+        const forward = ux * box.cos + uz * box.sin, right = uz * box.cos - ux * box.sin;
+        if (face * forward > -.1 || (dx * box.cos + dz * box.sin) * face >= 0) continue;
+        const tangent = Math.sign(Math.abs(right) > .35 ? right : side || right || 1);
+        return { vehicle: near.vehicle, x: -box.sin * tangent * step, z: box.cos * tangent * step };
+      }
+      return;
+    }
     const { nx, nz, gap, vehicle } = away;
     const current = dx * nx + dz * nz;
     // Someone facing into traffic takes a little more space than a

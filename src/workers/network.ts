@@ -126,11 +126,12 @@ function parse(text: string): Request | null {
             const map = validateMap(scenario.map);
             const drive = scenario.drive;
             if (drive !== undefined && (!Number.isInteger(drive?.profile) || !Number.isInteger(drive?.speed) ||
+                (drive.network !== undefined && typeof drive.network !== 'boolean') ||
                 !Number.isInteger(drive?.direction) || (drive.stops !== undefined && typeof drive.stops !== 'boolean'))) break;
             return { type, runId, scenario: { version: 2, count, layout, seed, map, ...(travel && { travel }),
               ...(travel === 'mixed' && { vehicleCount: scenario.vehicleCount }),
               ...(drive && { drive: { profile: drive.profile, speed: drive.speed, direction: drive.direction,
-                stops: drive.stops ?? false } }) } };
+                stops: drive.stops ?? false, ...(drive.network !== undefined && { network: drive.network }) } }) } };
           } catch { break; }
         }
         return { type, runId, scenario: { version: 2, count, layout, seed } };

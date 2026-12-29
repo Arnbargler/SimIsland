@@ -15,13 +15,14 @@ import { vehicles } from '../src/turns.js';
 // Keep the input outside Git. Exercise the current movement revision.
 const source = process.env.SIMISLAND_REPLAY;
 const { map, seed } = source ? JSON.parse(readFileSync(source, 'utf8')).scenario : { map: engineeringMap(), seed: 42 };
+const fleetSize = Number(process.env.MIXED_VEHICLES ?? 24);
 const seconds = Number(process.env.MIXED_SECONDS ?? 180);
 
 test('mixed traffic • every pedestrian against every vehicle, progress and replay', t => {
   assert.ok(map?.roads && Number.isInteger(seed));
   assert.ok(Number.isInteger(seconds) && seconds >= 60 && seconds <= 3600);
   const world = generateArena({ version: 2, layout: 'island', map, seed, count: 1000, travel: 'mixed',
-    vehicleCount: 6, drive: { profile: -1, speed: 40, direction: 0 } });
+    vehicleCount: fleetSize, drive: { profile: -1, speed: 40, direction: 0, network: true } });
   const run = new Session(world), a = run.actors;
   assert.ok(a instanceof Traffic);
   const { fleet, crowd } = a;
@@ -38,7 +39,7 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
   for (let tick = 1; tick <= HZ * seconds; tick++) {
     run.step();
     assert.equal(crowd.tick, fleet.tick);
-    assert.equal(a.x.length, 1006);
+    assert.equal(a.x.length, 1000 + fleetSize);
     // Independently project walker centres onto the two axes of each
     // vehicle, using the two actual poses and a halfway sample. Broad
     // rejection covers a 10.15 m engine's full reach from its rear axle.
@@ -102,6 +103,7 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
     `longest waits ${(vehicleWait / HZ).toFixed(2)} s driving and ${(walkerWait / HZ).toFixed(2)} s walking`);
   t.diagnostic(`Minimum independent gap ${nearest.toFixed(4)} m, ${stats.impacts} impacts, ${stats.overlaps} overlaps, ` +
     `${fleet.stats().safetyStops} safety stops, vehicle checkpoints ${Array.from(fleet.trips)}`);
+  t.diagnostic(`${fleetSize} vehicles, ${fleet.stats().junctions?.passed} junctions cleared`);
   assert.ok(fleet.trips.every(n => n > 0));
   assert.ok(p.arrivals && p.crossings && stats.yields && stats.resumes && waiting.size);
   assert.equal(stats.overlaps, 0);

@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import { crossingTestMap, editableMap, engineeringMap, networkMap, starterMap } from './map.js';
 import type { Layout, Scenario } from './arena.js';
 import { decodePose } from './poses.js';
-import { EVERY, type ServerMessage } from './protocol.js';
+import { EVERY, MAX_VEHICLES, type ServerMessage } from './protocol.js';
 import { verify } from './replay.js';
 import { startServer } from './supervisor.js';
 
@@ -29,11 +29,13 @@ async function measure(fixture: Fixture, count: number) {
   const layout: Layout = fixture === 'open' || fixture === 'passage' ? fixture : 'island';
   const pedestrians = fixture === 'pedestrians';
   const vehicles = fixture === 'vehicles', mixed = fixture === 'mixed';
-  const fleet = vehicles ? 12 : mixed ? 6 : 0;
-  const scenario: Scenario = { version: 2, layout, seed: 42, count: vehicles ? 12 : 1000, ...(map && { map }),
+  const fleet = vehicles || mixed ? Number(process.env.BENCH_VEHICLES ?? 24) : 0;
+  assert.ok(Number.isInteger(fleet) && fleet >= (vehicles || mixed ? 1 : 0) && fleet <= MAX_VEHICLES,
+    `BENCH_VEHICLES must be 1–${MAX_VEHICLES}`);
+  const scenario: Scenario = { version: 2, layout, seed: 42, count: vehicles ? fleet : 1000, ...(map && { map }),
     ...(pedestrians && { travel: 'lots' }),
     ...(mixed && { vehicleCount: fleet }),
-    ...(fleet > 0 && { travel: vehicles ? 'vehicles' : 'mixed', drive: { profile: -1, speed: 40, direction: 0, stops: false } }) };
+    ...(fleet > 0 && { travel: vehicles ? 'vehicles' : 'mixed', drive: { profile: -1, speed: 40, direction: 0, stops: false, network: true } }) };
   const app = await startServer({ host: '127.0.0.1', port: 0, navDelay, scenario });
   const signal = AbortSignal.timeout(seconds * 1000 + navDelay + 15000);
   const peers = Array.from({ length: count }, () => {

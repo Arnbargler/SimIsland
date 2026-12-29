@@ -1,11 +1,11 @@
 import { createEditor, mapSummary } from './editor.js';
-import { engineeringMap, networkMap } from './map.js';
+import { engineeringMap, fourWayMap, networkMap } from './map.js';
 import { vehicles } from './turns.js';
 import type { DriveOptions } from './drive.js';
 import { createScene } from './scene.js';
 import { decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
-import { HZ, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats, type VehicleStatus } from './protocol.js';
+import { HZ, MAX_VEHICLES, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats, type VehicleStatus } from './protocol.js';
 import type { Point } from './world.js';
 
 const el = (id: string) => document.getElementById(id)!;
@@ -46,7 +46,10 @@ let route: Point[] = [];
 let meter = new BrowserMeter();
 let islandMap = engineeringMap();
 let activeLayout = 'island';
-let seed = 42, walkerCount = 1000, fleetCount = 6;
+let seed = 42, walkerCount = 1000, fleetCount = 24;
+const fleetLabel = `Vehicles · 1 to ${MAX_VEHICLES}`;
+show('vehicle-count-label', fleetLabel);
+input('vehicle-count').max = String(MAX_VEHICLES);
 const editor = createEditor(map => {
   if (socket.readyState !== WebSocket.OPEN) return editor.setConnected(false);
   socket.send(JSON.stringify({ type: 'applyMap', map }));
@@ -108,7 +111,8 @@ function status() {
     stalled ? 'Stalled ' + wait(stalled) :
     paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) + waitingFor :
     crossing?.creeping && vehicle?.speed ? 'Inching' :
-    vehicle?.dwellTicks ? 'Stopped ' + wait(vehicle.dwellTicks) : yieldingTo ? 'Yielding' : vehicle?.braking ? 'Braking' :
+    vehicle?.dwellTicks ? 'Stopped ' + wait(vehicle.dwellTicks) :
+    yieldingTo || vehicle?.junction?.state === 'yielding' ? 'Yielding' : vehicle?.braking ? 'Braking' :
     selectedVehicle() ? 'Driving' : mixed || lotTrips ? 'Walking' : 'Moving');
 }
 
@@ -134,6 +138,10 @@ button('pick-walker').onclick = () => select(lastWalker, true);
 button('pause').onclick = () => send(paused ? 'resume' : 'pause');
 button('step').onclick = () => send('step');
 button('export').onclick = () => send('export');
+button('watch-junction').onclick = () => {
+  const point = scene?.watchJunction();
+  if (point) hint(`Watching ${point.kind === 'four-way' ? 'four-way' : 'T'} junction at ${coords(point.x, point.z)} · V to follow a vehicle`);
+};
 button('fit').onclick = () => scene?.reset();
 button('island').onclick = () => scene?.island();
 button('edit').onclick = () => editor.open(islandMap);
@@ -141,8 +149,11 @@ input('follow').onchange = () => scene?.follow(input('follow').checked);
 input('path').onchange = input('collision').onchange = overlays;
 
 function courseHelp() {
-  show('course-help', course.value === 'current' ? 'Vehicles need a closed road loop with room for every turn.' :
-    'This preset replaces the current map. Save custom maps in the editor first.');
+  const routes = input('network-routes').checked
+    ? 'Drivers use different loops where possible and give way at junctions.'
+    : 'Everyone follows one closed loop for comparison.';
+  show('course-help', routes + (course.value === 'current' ? '' :
+    ' This preset replaces the current map. Save custom maps first.'));
 }
 
 function travelOptions() {
@@ -152,7 +163,7 @@ function travelOptions() {
   const carsOnly = island && travel.value === 'vehicles';
   // In a vehicle-only run the main count is the fleet. Preserve the
   // separate walker and vehicle inputs when switching between modes.
-  if ((input('population').max === '12') !== carsOnly) {
+  if ((input('population').max === String(MAX_VEHICLES)) !== carsOnly) {
     if (carsOnly) {
       input('population').dataset.walkers = input('population').value;
       input('population').value = input('vehicle-count').value;
@@ -165,12 +176,12 @@ function travelOptions() {
   el('run-settings').classList.toggle('together', together);
   el('vehicle-count-field').hidden = input('vehicle-count').disabled = !together;
   el('test-stops-field').hidden = input('test-stops').disabled = !carsOnly;
-  show('population-label', carsOnly ? 'Vehicles · 1 to 12' : together ? 'Walkers · 1 to 1,000' : 'Population · 1 to 1,000');
-  input('population').max = carsOnly ? '12' : '1000';
+  show('population-label', carsOnly ? fleetLabel : together ? 'Walkers · 1 to 1,000' : 'Population · 1 to 1,000');
+  input('population').max = carsOnly ? String(MAX_VEHICLES) : '1000';
   courseHelp();
 }
 layout.onchange = travel.onchange = travelOptions;
-course.onchange = courseHelp;
+course.onchange = input('network-routes').onchange = courseHelp;
 function starting(pending: boolean) {
   button('restart').disabled = button('cancel').disabled = pending;
   show('restart', pending ? 'Starting…' : 'Start new run');
@@ -185,6 +196,7 @@ function settings(mode?: 'vehicles' | 'mixed') {
   profile.value = String(drive?.profile ?? -1);
   direction.value = String(drive?.direction ?? 0);
   input('cruise').value = String(drive?.speed ?? 40);
+  input('network-routes').checked = drive?.network ?? true;
   input('test-stops').checked = !!drive?.stops;
   input('population').max = '1000';
   input('population').value = String(walkerCount);
@@ -205,7 +217,7 @@ el('configure').onsubmit = event => {
   event.preventDefault();
   const driving = !driveSettings.disabled;
   const map = !driving || course.value === 'current' ? islandMap :
-    course.value === 'lab' ? engineeringMap() : networkMap();
+    course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() : networkMap();
   starting(true);
   el('settings-error').hidden = true;
   send('reset', { scenario: { version: 2, layout: layout.value,
@@ -213,7 +225,8 @@ el('configure').onsubmit = event => {
     travel: layout.value === 'island' ? travel.value : undefined,
     vehicleCount: !input('vehicle-count').disabled ? input('vehicle-count').valueAsNumber : undefined,
     drive: driving ? { profile: Number(profile.value), speed: input('cruise').valueAsNumber,
-      direction: Number(direction.value), stops: travel.value === 'vehicles' && input('test-stops').checked } : undefined,
+      direction: Number(direction.value), network: input('network-routes').checked,
+      stops: travel.value === 'vehicles' && input('test-stops').checked } : undefined,
     seed: input('seed').valueAsNumber, count: input('population').valueAsNumber } });
 };
 button('expand-stats').onclick = () => {
@@ -226,6 +239,7 @@ button('toggle').onclick = () => {
   const panel = el('performance');
   panel.hidden = !panel.hidden;
   el('stall-stats').hidden = panel.hidden;
+  el('junction-stats').hidden = panel.hidden || !drive?.network;
   button('toggle').setAttribute('aria-pressed', String(!panel.hidden));
 };
 window.addEventListener('keydown', e => {
@@ -234,6 +248,11 @@ window.addEventListener('keydown', e => {
   if (e.key.toLowerCase() === 'b') button('toggle').click();
   if (e.key.toLowerCase() === 'e') button('edit').click();
   if (e.key.toLowerCase() === 'g') button('settings').click();
+  if (e.key.toLowerCase() === 'j' && activeVehicles) button('watch-junction').click();
+  if (e.key.toLowerCase() === 'v' && activeVehicles && current) {
+    select(lastVehicle, true);
+    el('inspector').scrollIntoView({ block: 'nearest' });
+  }
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
     e.preventDefault();
     button('pause').click();
@@ -262,8 +281,17 @@ function resetInspector() {
   show('goal-label', driving ? (drive?.stops ? 'Distance to stop' : 'Next checkpoint') : 'Destination');
   show('trips-label', driving && !drive?.stops ? 'Checkpoints' : 'Trips completed');
   el('instruments').hidden = el('vehicle-details').hidden = !driving;
+  el('junction-row').hidden = !driving || !drive?.network;
+  junctionStatus();
   el('last-stop-row').hidden = !drive?.stops;
   for (const id of ['speed', 'steering', 'offset', 'heading', 'clearance', 'stop-distance', 'last-stop']) show(id, '—');
+}
+
+function junctionStatus(junction?: VehicleStatus['junction']) {
+  show('junction-id', junction?.id.replace(/^join-(\d+)-(\d+)$/, 'Roads $1 & $2') ?? 'Junction');
+  el('junction-id').title = junction ? 'Junction ' + junction.id : '';
+  show('junction-state', junction ? `${junction.turn} · ${junction.state}` : '—');
+  el('junction-row').classList.toggle('waiting', junction?.state === 'yielding' || junction?.state === 'exit blocked');
 }
 
 function instruments(v: VehicleStatus) {
@@ -274,6 +302,7 @@ function instruments(v: VehicleStatus) {
   show('speed', v.speed.toFixed(1) + ' km/h');
   show('steering', v.steering.toFixed(1) + '°');
   show('offset', v.offset.toFixed(2) + ' m');
+  junctionStatus(v.junction);
   // Convert angles clockwise from +X into conventional bearings clockwise from north.
   const bearing = (Math.round(v.heading + 90) + 360) % 360;
   show('heading', `${bearing}° · ${v.direction === 1 ? 'Clockwise' : 'Counterclockwise'}`);
@@ -312,6 +341,13 @@ function stats(s: Stats) {
       show('visiting', v.stopped);
     }
     show('braking', v.braking);
+    if (v.junctions) {
+      show('junction-passed', fmt.format(v.junctions.passed));
+      show('junction-committed', v.junctions.committed);
+      show('junction-yielding', v.junctions.yielding);
+      show('junction-blocked', v.junctions.blockedExits);
+      el('junction-blocked').classList.toggle('active', v.junctions.blockedExits > 0);
+    }
     show('max-speed', v.maxSpeed.toFixed(1) + ' km/h');
     show('min-clearance', v.minClearance.toFixed(2) + ' m');
     show('swept', fmt.format(v.sweptChecks));
@@ -368,10 +404,14 @@ function updateInspector(frame: ReturnType<typeof decodePose>) {
 }
 
 function updateBlocker(blocked: number) {
-  const id = yieldingTo || blocked;
+  const junction = vehicle?.junction;
+  const id = yieldingTo || blocked || junction?.blocker || 0;
   const link = button('blocker');
   const kind = mixed ? id <= activeVehicles ? 'Vehicle ' : 'Walker ' : '';
-  show('blocker-label', yieldingTo ? 'Yielding to' : 'Blocked by');
+  const atJunction = id === junction?.blocker;
+  show('blocker-label', yieldingTo ? 'Yielding to' :
+    atJunction && junction.state === 'exit blocked' ? 'Exit blocked by' :
+    atJunction && junction.state === 'yielding' ? 'Yielding to' : 'Blocked by');
   show('blocker', id === -1 ? 'Wall' : id > 0 ? kind + '#' + id : '—');
   link.disabled = id <= 0;
   link.onclick = id > 0 ? () => select(id, true) : null;
@@ -420,8 +460,7 @@ function receive(message: ServerMessage) {
       drive = message.scenario.drive;
       const driving = !!drive;
       lotTrips = (mixed || message.scenario.travel === 'lots') && !!map && map.lots.length >= 2;
-      prompt = mixed ? 'Click a vehicle or walker to follow · Drag to detach · Scroll to zoom' :
-        driving ? 'Click a vehicle to follow · Drag to detach · Scroll to zoom' :
+      prompt = driving ? 'Click to follow · Drag to detach · Scroll to zoom' :
         lotTrips ? 'Click a dot to see its route · Double-click to zoom · Drag to pan' :
         'Click a shape, then its destination · Scroll to zoom · Drag to pan';
       seed = message.scenario.seed;
@@ -468,6 +507,7 @@ function receive(message: ServerMessage) {
         show('hint', 'Could not start WebGL 2. Check browser hardware acceleration.');
         return;
       }
+      el('watch-junction').hidden = !driving || !scene.junctionCount;
       overlays();
       resetInspector();
       el('completed').title = '';
@@ -476,6 +516,8 @@ function receive(message: ServerMessage) {
       el('activity').classList.toggle('lot-trips', lotTrips || !!drive?.stops);
       show('visiting-label', driving && !mixed ? 'At stop' : 'Visiting');
       el('vehicle-stats').hidden = !driving;
+      el('junction-stats').hidden = el('performance').hidden || !drive?.network;
+      el('junction-blocked').classList.remove('active');
       el('vehicle-trips-row').hidden = el('traffic-stats').hidden = !mixed;
       show('clearance-label', mixed ? 'Min kerb' : 'Minimum clearance');
       show('marked-label', mixed ? 'Marked' : 'Marked crossings');
@@ -488,7 +530,7 @@ function receive(message: ServerMessage) {
         driving && !drive?.stops ? 'Checkpoints passed' : 'All completed trips');
       const size = map ? mapSummary(map) : `${maxX - minX} × ${maxZ - minZ} m`;
       if (drive) direction.value = String(activeVehicles === 1 && drive.direction === 0 ? 1 : drive.direction);
-      const detail = drive ? `${drive.speed} km/h cruise · ${direction.selectedOptions[0].text}` : size;
+      const detail = drive ? `${drive.speed} km/h · ${direction.selectedOptions[0].text} · ${drive.network ? 'Network' : 'Single loop'}` : size;
       show('scenario', `${detail} · Seed ${seed}`);
       el('scenario').title = size;
       const population = (n: number, unit: string) => fmt.format(n) + ' ' + unit + (n === 1 ? '' : 's');
@@ -501,6 +543,7 @@ function receive(message: ServerMessage) {
       el('goal').title = '';
       for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
         'blocked', 'goal', 'trips', 'position', 'blocker', 'braking', 'max-speed', 'min-clearance', 'swept', 'safety',
+        'junction-passed', 'junction-committed', 'junction-yielding', 'junction-blocked',
         'driving', 'vehicle-trips', 'yielding', 'waiting-walkers', 'yields', 'resumes', 'creeps', 'closest', 'impacts']) show(id, '—');
       updateBlocker(0);
       el('impacts').classList.remove('active');
@@ -524,8 +567,8 @@ function receive(message: ServerMessage) {
       stalled = message.stallTicks ?? 0;
       const point = coords(message.goal.x, message.goal.z);
       yieldingTo = message.yieldingTo ?? 0;
-      if (current) updateBlocker(current.blocked[selected - 1]);
       vehicle = message.vehicle;
+      if (current) updateBlocker(current.blocked[selected - 1]);
       if (vehicle) instruments(vehicle);
       else show('goal', message.destinationLot ? 'Lot ' + String(message.destinationLot).padStart(2, '0') : point);
       el('goal').title = vehicle || message.destinationLot ? point : '';

@@ -71,6 +71,23 @@ export function networkMap(): IslandMap {
   return { version: 1, roads, lots };
 }
 
+// Four blocks keep all four approaches to the middle junction on
+// closed routes. Put the crossings on the approaches explicitly.
+export function fourWayMap(): IslandMap {
+  const roads: Road[] = [], lots: Lot[] = [];
+  for (const axis of ['x', 'z'] as const) {
+    for (const at of [-160, 0, 160]) {
+      const id = roads.length + 1;
+      roads.push({ id, axis, x: axis === 'z' ? at : 0, z: axis === 'x' ? at : 0,
+        length: 320, crossing: 0, crossings: [-141, -19, 19, 141] });
+      for (const side of [-1, 1] as const) for (const offset of [-80, 80]) {
+        lots.push({ id: lots.length + 1, road: id, side, offset, width: 34, depth: 30 });
+      }
+    }
+  }
+  return { version: 1, roads, lots };
+}
+
 // Curved frontages, different building footprints and every junction type.
 // Keep enough clearance for front overhang at the apex of each bend.
 // test:vehicles checks both directions between the junctions.
