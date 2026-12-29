@@ -118,12 +118,13 @@ test('four-way traffic uses all approaches and manoeuvres, starts off the stripe
   assert.throws(() => verifyIncident(capture), /revision/);
 });
 
-test('the larger fleet shares lanes across routes and rejects out-of-range requests', () => {
-  const run = new Session(generateArena({ ...scenario, count: MAX_VEHICLES, drive: { ...drive, profile: -1 } }));
+test('Road lab shares lanes across routes and enforces physical starting space', () => {
+  const run = new Session(generateArena({ ...scenario, count: 48, drive: { ...drive, profile: -1 } }));
   assert.ok(run.actors instanceof Fleet);
   for (let i = 0; i < 1800; i++) run.step();
   assert.ok(run.actors.stats().junctions!.passed > 0);
   assert.equal(run.actors.stats().safetyStops, 0);
-  assert.throws(() => generateArena({ ...scenario, count: MAX_VEHICLES + 1 }));
+  assert.equal(MAX_VEHICLES, 500);
+  assert.throws(() => generateArena({ ...scenario, count: MAX_VEHICLES, drive: { ...drive, network: false } }), /loop is too short/);
   assert.throws(() => generateArena({ ...scenario, drive: { ...drive, network: 1 as unknown as boolean } }));
 });

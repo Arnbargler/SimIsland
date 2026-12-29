@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compileDriveCourse, sampleCourse } from '../src/driveCourse.js';
+import { compileDriveCourse, coursePoints, sampleCourse } from '../src/driveCourse.js';
 import { engineeringMap, starterMap, type IslandMap } from '../src/map.js';
 import { compileNetwork, overlaps, pathRoad } from '../src/network.js';
 import { biasLimit, vehicleBody, vehicles } from '../src/turns.js';
@@ -9,7 +9,8 @@ test('road lab loops close on the same tangent and clear the kerb between sample
   const map = engineeringMap(), network = compileNetwork(map.roads);
   for (const direction of [1, -1] as const) for (const [profile, vehicle] of vehicles.entries()) {
     const course = compileDriveCourse(map, profile, direction, 42, 1);
-    const { samples, length, stops, turns } = course;
+    const { length, stops, turns } = course;
+    const samples = coursePoints(course.samples);
     assert.equal(turns.length, 4);
     assert.equal(stops.length, 6);
     assert.deepEqual(sampleCourse(course, length), sampleCourse(course, 0));
@@ -41,6 +42,16 @@ test('road lab loops close on the same tangent and clear the kerb between sample
   }
 });
 
+test('transferred route samples retain precision and sequential previews wrap at the lap seam', () => {
+  const original = compileDriveCourse(engineeringMap(), 4, -1, 42, 500);
+  const distances = [0, .4, .8, original.samples.distance[123], original.length - .2, original.length + .2, -1, 2];
+  const expected = distances.map(at => sampleCourse(original, at));
+  const course = structuredClone(original, { transfer: [original.samples.distance.buffer] });
+  assert.equal(original.samples.x.byteLength, 0);
+  const cursor = { index: 0 };
+  assert.deepEqual(distances.map(at => sampleCourse(course, at, cursor)), expected);
+});
+
 test('lane bias is repeatable per driver, eases away for turns and changes the physical path', () => {
   const map = engineeringMap();
   const a = compileDriveCourse(map, 0, 1, 42, 1);
@@ -51,10 +62,11 @@ test('lane bias is repeatable per driver, eases away for turns and changes the p
     assert.equal(sampleCourse(a, start).offset, 0);
     assert.equal(sampleCourse(a, end).offset, 0);
   }
-  assert.ok(a.samples.some(p => Math.abs(p.offset) > .1));
-  assert.ok(a.samples.every(p => Math.abs(p.offset) <= biasLimit(vehicles[0])));
-  assert.ok(a.samples.some((p, i) => Math.abs(p.offset - b.samples[i].offset) > .1 &&
-    Math.hypot(p.x - b.samples[i].x, p.z - b.samples[i].z) > .1));
+  const left = coursePoints(a.samples), right = coursePoints(b.samples);
+  assert.ok(left.some(p => Math.abs(p.offset) > .1));
+  assert.ok(left.every(p => Math.abs(p.offset) <= biasLimit(vehicles[0])));
+  assert.ok(left.some((p, i) => Math.abs(p.offset - right[i].offset) > .1 &&
+    Math.hypot(p.x - right[i].x, p.z - right[i].z) > .1));
 });
 
 test('rotated editor joins form a circuit in both directions without axis-aligned junctions', () => {
@@ -65,7 +77,7 @@ test('rotated editor joins form a circuit in both directions without axis-aligne
     const course = compileDriveCourse({ version: 1, roads, lots: [] }, 4, direction, 42, 1);
     assert.equal(course.turns.length, 4);
     assert.equal(course.stops.length, 4);
-    assert.ok(course.samples.every(p => p.clearance > 0));
+    assert.ok(course.samples.clearance.every(gap => gap > 0));
   }
 });
 
@@ -79,7 +91,7 @@ test('open roads and turns that only fit a shorter body fail before any driving'
   }) };
   for (const direction of [1, -1] as const) {
     const bus = compileDriveCourse(map, 3, direction, 42, 1);
-    assert.ok(bus.samples.every(p => p.clearance > 0));
+    assert.ok(bus.samples.clearance.every(gap => gap > 0));
   }
   assert.throws(() => compileDriveCourse(map, 4, 1, 42, 1), /stay in its lane/);
   assert.throws(() => compileDriveCourse(map, 4, -1, 42, 1), /sidewalk/);

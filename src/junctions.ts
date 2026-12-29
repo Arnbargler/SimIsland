@@ -38,6 +38,7 @@ function locate(d: Driver) {
 
 export class Junctions {
   private readonly lanes: Map<string, Link>[];
+  private readonly occupants = new Map<string, number[]>();
   private positions: ReturnType<typeof locate>[] = [];
   private readonly active: (Approach | undefined)[];
   private readonly leaveAt: number[];
@@ -45,6 +46,7 @@ export class Junctions {
 
   constructor(private readonly drivers: Driver[]) {
     this.lanes = drivers.map(d => new Map(d.plan.course.links!.map(l => [l.id, l])));
+    for (const lanes of this.lanes) for (const id of lanes.keys()) this.occupants.set(id, []);
     this.active = Array(drivers.length);
     this.leaveAt = Array(drivers.length).fill(0);
   }
@@ -63,8 +65,9 @@ export class Junctions {
     const v = vehicles[this.drivers[a.i].plan.profile];
     const needed = v.rear + v.wheelbase + v.front + 2;
     let room = needed, blocker = 0;
-    for (const [j, p] of this.positions.entries()) {
-      if (j === a.i || p.link.id !== a.movement.to) continue;
+    for (const j of this.occupants.get(a.movement.to)!) {
+      if (j === a.i) continue;
+      const p = this.positions[j];
       const rear = (p.link.end - p.link.start) * p.fraction + p.offset - vehicles[this.drivers[j].plan.profile].rear;
       if (rear < room) { room = rear; blocker = j + 1; }
     }
@@ -76,6 +79,8 @@ export class Junctions {
   // traffic, then right turns, then left turns and finally the stable ID.
   decide(tick: number, traffic?: FleetTraffic) {
     this.positions = this.drivers.map(locate);
+    for (const list of this.occupants.values()) list.length = 0;
+    for (let i = 0; i < this.positions.length; i++) this.occupants.get(this.positions[i].link.id)!.push(i);
     const granted = new Set<number>(), candidates: Approach[] = [];
     for (const [i, d] of this.drivers.entries()) {
       const old = this.active[i];

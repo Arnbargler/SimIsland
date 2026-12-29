@@ -3,7 +3,7 @@ import type { IslandMap } from './map.js';
 import type { Scenario } from './arena.js';
 
 export const HZ = 60;
-export const MAX_VEHICLES = 48;
+export const MAX_VEHICLES = 500;
 export const EVERY = 2;
 export const HISTORY = 300;
 // Diagnostic thresholds only. Steering never reads the stall clock.

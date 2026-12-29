@@ -12,7 +12,7 @@ const scenario: Scenario = { version: 2, layout: 'island', travel: 'vehicles', c
 const drive = { profile: 3, direction: 1, speed: 40 } as const;
 
 test('driving settings and manual commands cannot silently change a recorded run', () => {
-  assert.throws(() => generateArena({ ...scenario, count: 49 }));
+  assert.throws(() => generateArena({ ...scenario, count: 501 }));
   assert.throws(() => generateArena({ ...scenario, layout: 'passage' }));
   assert.throws(() => generateArena({ ...scenario, drive, travel: 'lots' }));
   for (const bad of [{ speed: 61 }, { speed: 9 }, { speed: 12.5 }, { profile: 5 }, { profile: -2 }]) {

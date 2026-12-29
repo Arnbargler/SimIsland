@@ -1,5 +1,5 @@
 import { createEditor, mapSummary } from './editor.js';
-import { engineeringMap, fourWayMap, networkMap } from './map.js';
+import { district500, engineeringMap, fourWayMap, networkMap } from './map.js';
 import { vehicles } from './turns.js';
 import type { DriveOptions } from './drive.js';
 import { createScene } from './scene.js';
@@ -217,7 +217,8 @@ el('configure').onsubmit = event => {
   event.preventDefault();
   const driving = !driveSettings.disabled;
   const map = !driving || course.value === 'current' ? islandMap :
-    course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() : networkMap();
+    course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() :
+    course.value === 'district-500' ? district500() : networkMap();
   starting(true);
   el('settings-error').hidden = true;
   send('reset', { scenario: { version: 2, layout: layout.value,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
-import { crossingTestMap, editableMap, engineeringMap, networkMap, starterMap } from './map.js';
+import { crossingTestMap, district500, editableMap, engineeringMap, networkMap, starterMap } from './map.js';
 import type { Layout, Scenario } from './arena.js';
 import { decodePose } from './poses.js';
 import { EVERY, MAX_VEHICLES, type ServerMessage } from './protocol.js';
@@ -14,6 +14,7 @@ const fixtures = {
   island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap,
   engineering: engineeringMap, pedestrians: () => editableMap(engineeringMap()),
   vehicles: () => editableMap(engineeringMap()), mixed: () => editableMap(engineeringMap()),
+  capacity: district500,
 };
 type Fixture = keyof typeof fixtures;
 const layout = process.env.BENCH_LAYOUT;
@@ -21,15 +22,15 @@ const clients = process.env.BENCH_CLIENTS;
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
 assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
 assert.ok(!layout || Object.hasOwn(fixtures, layout),
-  'BENCH_LAYOUT must be open, passage, island, crossing, network, engineering, pedestrians, vehicles or mixed');
+  'BENCH_LAYOUT must be open, passage, island, crossing, network, engineering, pedestrians, vehicles, mixed or capacity');
 assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
 
 async function measure(fixture: Fixture, count: number) {
   const map = fixtures[fixture]?.();
   const layout: Layout = fixture === 'open' || fixture === 'passage' ? fixture : 'island';
   const pedestrians = fixture === 'pedestrians';
-  const vehicles = fixture === 'vehicles', mixed = fixture === 'mixed';
-  const fleet = vehicles || mixed ? Number(process.env.BENCH_VEHICLES ?? 24) : 0;
+  const vehicles = fixture === 'vehicles', mixed = fixture === 'mixed' || fixture === 'capacity';
+  const fleet = vehicles || mixed ? Number(process.env.BENCH_VEHICLES ?? (fixture === 'capacity' ? MAX_VEHICLES : 24)) : 0;
   assert.ok(Number.isInteger(fleet) && fleet >= (vehicles || mixed ? 1 : 0) && fleet <= MAX_VEHICLES,
     `BENCH_VEHICLES must be 1–${MAX_VEHICLES}`);
   const scenario: Scenario = { version: 2, layout, seed: 42, count: vehicles ? fleet : 1000, ...(map && { map }),
@@ -123,6 +124,11 @@ async function measure(fixture: Fixture, count: number) {
           assert.ok(s.traffic && s.pedestrians);
           assert.equal(s.pedestrians.walking + s.pedestrians.visiting, scenario.count);
           assert.equal(s.traffic.vehicleTrips + s.pedestrians.arrivals, result.completed);
+          if (fixture === 'capacity') {
+            assert.equal(recording.scenario.map?.lots.length, 500);
+            assert.equal(s.pedestrians.unreachableLots, 0);
+            assert.equal(s.traffic.impacts + s.traffic.overlaps, 0);
+          }
           console.log('Mixed traffic', s.traffic);
         }
         assert.ok(recording.inspection.selected.vehicle);

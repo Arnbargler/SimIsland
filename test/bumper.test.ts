@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena } from '../src/arena.js';
+import { coursePoints } from '../src/driveCourse.js';
 import { footprint } from '../src/drive.js';
 import { engineeringMap } from '../src/map.js';
 import { clearSegment, clearTiles, type Waypoint } from '../src/navigation.js';
@@ -18,7 +19,7 @@ function pickupArena(count: number, network = false) {
 function pickup(starts: Point[], routes: Waypoint[][], network = false) {
   const arena = pickupArena(starts.length, network);
   const plan = arena.fleet![0];
-  const p = plan.course.samples.find(p => p.z === -98 && p.x >= 13)!;
+  const p = coursePoints(plan.course.samples).find(p => p.z === -98 && p.x >= 13)!;
   plan.start = p.distance + 13.79652 - p.x;
   arena.starts = starts;
   return new Traffic(arena, routes);
@@ -85,7 +86,7 @@ test('a walker facing the flank can pass a pickup that stays stationary', () => 
 test('a stationary pickup on a bend leaves its future turning path open to walkers', () => {
   const arena = pickupArena(1);
   const plan = arena.fleet![0];
-  const p = plan.course.samples.find(p => p.heading >= .6)!;
+  const p = coursePoints(plan.course.samples).find(p => p.heading >= .6)!;
   plan.start = p.distance;
   const c = Math.cos(p.heading), s = Math.sin(p.heading);
   // Cross the pickup from right to left, passing around the front corner.
@@ -104,7 +105,7 @@ test('two opposing pickups leave a route around both through the space between l
   const arena = generateArena({ version: 2, layout: 'island', seed: 42, map: engineeringMap(),
     count: 1, travel: 'mixed', vehicleCount: 2, drive: { profile: 2, speed: 40, direction: 0 } });
   for (const plan of arena.fleet!) {
-    const p = plan.course.samples.find(p => p.z < -95 && p.x >= 13 && p.x <= 14)!;
+    const p = coursePoints(plan.course.samples).find(p => p.z < -95 && p.x >= 13 && p.x <= 14)!;
     const x = plan.direction === 1 ? 13.8 : 17.1;
     plan.start = p.distance + plan.direction * (x - p.x);
   }

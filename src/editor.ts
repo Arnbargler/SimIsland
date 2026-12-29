@@ -1,6 +1,6 @@
 import {
   bounds, crossingTestMap, crossingWidth, districtBounds, engineeringMap, halfStreet, laneWidth,
-  editableMap, lotGeometry, networkMap, starterMap, streetPoint, twoLotMap, validateMap,
+  editableMap, lotGeometry, MAX_LOTS, networkMap, starterMap, streetPoint, twoLotMap, validateMap,
   type IslandMap, type Lot, type Road,
 } from './map.js';
 import { corners, polygon } from './geometry.js';
@@ -14,7 +14,7 @@ import type { Point, Rect } from './world.js';
 const guides = {
   pan: 'Drag to pan. Choose a tool to change the map.',
   roads: 'Snap to a blue end or a gold junction, or start on open ground.',
-  lot: 'Click near the lot centre. A walkway connects to the sidewalk automatically.',
+  lot: `Click near the lot centre. A walkway connects to the sidewalk automatically. Up to ${MAX_LOTS} lots.`,
   crossing: 'Click a road to add a crosswalk. Click existing stripes to remove them.',
   erase: 'Remove a crosswalk, lot or road. Removing a road also removes its lots.',
 };

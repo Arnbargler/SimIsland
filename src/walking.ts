@@ -9,6 +9,7 @@ import type { Point, Rect } from './world.js';
 
 export const pedestrianRadius = .3;
 const footway = laneWidth + sidewalkWidth / 2;
+const localRange = 14;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const mix = (a: Point, b: Point, t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
 const middle = (a: Point, b: Point) => mix(a, b, .5);
@@ -61,22 +62,36 @@ function sidewalkNodes(tiles: Rect[]) {
 
 // Resolve all approaches to one entrance once at map generation. A queue
 // relaxes the short weighted links in stable order. -1 means unreachable.
-function towards(links: number[][], goal: number, relaxed = false) {
+function towards(links: number[][], goal: number, large: boolean, relaxed = false) {
   const next = new Int32Array(links.length).fill(-1);
   const cost = new Float64Array(links.length).fill(Infinity);
   const queued = new Uint8Array(links.length);
-  const queue = [goal];
+  // Each guide can be pending only once. Reuse the space when a cheaper
+  // route reopens one instead of appending every update to a growing list.
+  const queue = new Int32Array(links.length + 1);
+  queue[0] = goal;
   cost[goal] = 0;
   next[goal] = goal;
-  for (let k = 0; k < queue.length; k++) {
-    const i = queue[k], edges = links[i];
+  for (let head = 0, tail = 1; head !== tail;) {
+    const i = queue[head], edges = links[i];
+    head = (head + 1) % queue.length;
     queued[i] = 0;
     for (let e = 0; e < edges.length; e += 3) {
       const j = edges[e], d = cost[i] + edges[e + (relaxed ? 2 : 1)];
       if (d + 1e-8 >= cost[j]) continue;
       cost[j] = d;
       next[j] = i;
-      if (!queued[j]) { queue.push(j); queued[j] = 1; }
+      if (queued[j]) continue;
+      queued[j] = 1;
+      // Process nearby improvements first on larger maps. Retain FIFO
+      // tie breaks for every map supported by earlier replay versions.
+      if (large && head !== tail && d < cost[queue[head]]) {
+        head = (head + queue.length - 1) % queue.length;
+        queue[head] = j;
+      } else {
+        queue[tail] = j;
+        tail = (tail + 1) % queue.length;
+      }
     }
   }
   return next;
@@ -206,6 +221,47 @@ function populate(walks: Walks, sidewalk: WalkSurface, count: number, seed: numb
   throw new Error(`Room for ${starts.length} pedestrians. Lower the population or leave more space around the buildings.`);
 }
 
+// Keep routes across wide gaps between disconnected roads. Each guide
+// can connect to its nearest visible neighbour outside its group. Expand
+// the search until every door is linked or no further connection exists.
+function bridgeRoads(nodes: Point[], links: number[][], doors: { node: number }[], anchors: number[],
+                     area: Physical, shortcut: (i: number, j: number) => boolean) {
+  const b = area.bounds;
+  const span = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ);
+  for (let radius = 2 * localRange; ; radius *= 2) {
+    const group = new Int32Array(nodes.length).fill(-1);
+    for (let a = 0; a < nodes.length; a++) {
+      if (group[a] >= 0) continue;
+      group[a] = a;
+      const pending = [a];
+      while (pending.length) {
+        const edges = links[pending.pop()!];
+        for (let e = 0; e < edges.length; e += 3) {
+          const j = edges[e];
+          if (group[j] < 0) { group[j] = a; pending.push(j); }
+        }
+      }
+    }
+    if (doors.every(d => group[d.node] === group[doors[0].node])) return;
+    let added = false;
+    for (const i of anchors) {
+      const p = nodes[i];
+      let best = radius ** 2, target = -1;
+      for (let j = 0; j < nodes.length; j++) {
+        if (group[i] === group[j]) continue;
+        const q = nodes[j], d = (p.x - q.x) ** 2 + (p.z - q.z) ** 2;
+        if (d >= best || !clearSegment(area, p.x, p.z, q.x, q.z)) continue;
+        best = d;
+        target = j;
+      }
+      if (target >= 0 && shortcut(i, target)) added = true;
+    }
+    // Every successful pass merges at least two groups. A full scan
+    // with no new edge leaves only physically disconnected groups.
+    if (!added && radius > span) return;
+  }
+}
+
 export function compileWalks(map: IslandMap, network: ReturnType<typeof compileNetwork>,
                              lots: Frontage[], count: number, seed: number, physical: Physical, ground: Ground) {
   const sidewalk = buildSurface(network.sidewalks);
@@ -245,19 +301,20 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
   }
   function shortcut(i: number, j: number) {
     const p = nodes[i], q = nodes[j];
-    if (!clearSegment(physical, p.x, p.z, q.x, q.z)) return;
+    if (!clearSegment(physical, p.x, p.z, q.x, q.z)) return false;
     const m = middle(p, q);
     if (inside(ground.asphalt, m.x, m.z)) link(i, j, 12, 4);
     else link(i, j, 3, 1.5);
+    return true;
   }
   const order = nodes.map((_, i) => i).sort((a, b) => nodes[a].x - nodes[b].x);
   for (let a = 0; a < order.length; a++) {
     const i = order[a], p = nodes[i];
     for (let b = a - 1; b >= 0; b--) {
       const j = order[b], q = nodes[j];
-      if (p.x - q.x > 14) break;
+      if (p.x - q.x > localRange) break;
       const d = distance(p, q);
-      if (d > 14) continue;
+      if (d > localRange) continue;
       if (clear(sidewalk, p, q, .65)) {
         if (d <= 6) link(i, j);
       } else shortcut(i, j);
@@ -267,7 +324,8 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
 
   // Separate roads can be joined on foot across open land. Only build
   // these longer sight lines when the local links leave lots isolated.
-  const connected = towards(links, doors[0].node);
+  const large = doors.length > 32; // Previous lot limit.
+  const connected = towards(links, doors[0].node, large);
   if (doors.some(e => connected[e.node] < 0)) {
     const streetCount = nodes.length;
     for (const { pad } of lots) for (const p of corners(insetLot(pad, -.65))) {
@@ -276,11 +334,19 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
       links.push([]);
     }
     const anchors = [...doors.map(e => e.node), ...nodes.slice(streetCount).map((_, i) => streetCount + i)];
+    // Preserve every sight line on the original small maps. A large draft
+    // would feed millions of long links to both searches for every entrance.
+    // Start locally instead and bridge disconnected groups across open land.
+    const range = large ? localRange : Infinity;
     for (const i of anchors) for (let j = 0; j < Math.max(streetCount, i); j++) {
-      if (i !== j) shortcut(i, j);
+      if (i === j || Math.abs(nodes[i].x - nodes[j].x) > range || Math.abs(nodes[i].z - nodes[j].z) > range) continue;
+      shortcut(i, j);
     }
+    if (large) bridgeRoads(nodes, links, doors, anchors, physical, shortcut);
   }
-  const entrances = doors.map(e => ({ ...e, next: towards(links, e.node), direct: towards(links, e.node, true) }));
+  const entrances = doors.map(e => ({
+    ...e, next: towards(links, e.node, large), direct: towards(links, e.node, large, true),
+  }));
   const unreachableLots = entrances.filter(e => !candidates(entrances, { node: e.node, lot: e.id }).length).length;
   if (unreachableLots === entrances.length) {
     throw new Error('No two lots share a walking route. Check building clearance around the entrances.');

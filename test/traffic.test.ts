@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena, type Scenario } from '../src/arena.js';
 import { footprint } from '../src/drive.js';
-import { sampleCourse } from '../src/driveCourse.js';
+import { coursePoints, sampleCourse } from '../src/driveCourse.js';
 import { crossingWidth, engineeringMap, laneWidth, type IslandMap } from '../src/map.js';
 import { inspect, Monitor } from '../src/monitor.js';
 import { encodePose, decodePose, VISITING } from '../src/poses.js';
@@ -26,7 +26,7 @@ function encounter(start: number, z: number, end: number, profile = 3, stripes =
   const direction = start < 0 ? 1 : -1;
   const world = generateArena({ ...scenario, map: straight(stripes), drive: { profile, direction, speed: 40 } });
   const plan = world.fleet![0];
-  plan.start = plan.course.samples.find(p => p.z < -70 && direction * (p.x - start) >= 0)!.distance;
+  plan.start = coursePoints(plan.course.samples).find(p => p.z < -70 && direction * (p.x - start) >= 0)!.distance;
   world.starts = [{ x: 0, z }];
   const run = new Traffic(world, [[{ x: 0, z: end }]]);
   run.fleet.drivers[0].speed = 10;
@@ -73,7 +73,7 @@ test('opposing drivers wait for the last pedestrian and identify the remaining b
   const world = generateArena({ ...scenario, map: straight([0]), vehicleCount: 2, count: 2,
     drive: { profile: 3, direction: 0, speed: 40 } });
   for (const plan of world.fleet!) {
-    plan.start = plan.course.samples.find(p => p.z < -70 && p.x * plan.direction >= -14)!.distance;
+    plan.start = coursePoints(plan.course.samples).find(p => p.z < -70 && p.x * plan.direction >= -14)!.distance;
   }
   world.starts = [{ x: -4, z: -82 }, { x: 4, z: -77 }];
   const a = new Traffic(world, [[{ x: -4, z: -95 }], [{ x: 4, z: -95 }]]);
@@ -99,7 +99,7 @@ function busyCrossing(paths: [x: number, start: number, ...targets: number[]][])
   const world = generateArena({ ...scenario, count: paths.length, map: straight([0]),
     drive: { profile: 3, direction: 1, speed: 40 } });
   const plan = world.fleet![0];
-  plan.start = plan.course.samples.find(p => p.z < -70 && p.x >= -14)!.distance;
+  plan.start = coursePoints(plan.course.samples).find(p => p.z < -70 && p.x >= -14)!.distance;
   world.starts = paths.map(([x, z]) => ({ x, z }));
   const routes = paths.map(([x, , ...targets]) => targets.map(z => ({ x, z, passRadius: .03 })));
   const a = new Traffic(world, routes);
@@ -328,7 +328,7 @@ test('Stage 2.3 and 2.3.1 mixed replays retain their original driving rules', ()
 });
 
 test('mixed replay verifies both populations and rejects inconsistent settings or edits', () => {
-  for (const bad of [{ vehicleCount: 0 }, { vehicleCount: 49 }, { vehicleCount: 1.5 }, { layout: 'open' },
+  for (const bad of [{ vehicleCount: 0 }, { vehicleCount: 501 }, { vehicleCount: 1.5 }, { layout: 'open' },
     { drive: { profile: 0, direction: 0, speed: 40, stops: true } }]) {
     assert.throws(() => generateArena({ ...scenario, ...bad } as Scenario));
   }

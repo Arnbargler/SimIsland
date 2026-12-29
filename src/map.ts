@@ -9,6 +9,7 @@ export interface IslandMap { version: 1; roads: Road[]; lots: Lot[] }
 
 export const bounds: Rect = { minX: -500, minZ: -500, maxX: 500, maxZ: 500 };
 export const districtMargin = 40;
+export const MAX_LOTS = 500;
 
 // An explicit stripe is the only way to travel between these front doors.
 export function twoLotMap(): IslandMap {
@@ -167,7 +168,9 @@ export function validateMap(input: unknown): IslandMap {
   if (!Array.isArray(data.roads) || !data.roads.length) {
     throw new Error('Place at least one road before starting or saving.');
   }
-  if (!Array.isArray(data.lots) || data.lots.length > 32) throw new Error('Expected a list of up to 32 lots.');
+  if (!Array.isArray(data.lots) || data.lots.length > MAX_LOTS) {
+    throw new Error(`Expected a list of up to ${MAX_LOTS} lots.`);
+  }
   const roads: Road[] = [], lots: Lot[] = [];
   const ids = new Set<number>();
   for (const item of data.roads) {
@@ -236,4 +239,23 @@ export function editableMap(map: IslandMap): IslandMap {
   const roads = network.passages.map(({ road, offsets }) =>
     road.crossings ? road : { ...road, crossing: 0, crossings: [...offsets] });
   return { ...map, roads };
+}
+
+// A 5 × 4 grid of blocks. Leave 20 m at each end of a frontage for
+// junctions and place one marked crossing per block on each axis.
+export function district500(): IslandMap {
+  const roads: Road[] = [], lots: Lot[] = [];
+  for (let z = -360; z <= 360; z += 180) {
+    const road = roads.length + 1;
+    roads.push({ id: road, axis: 'x', x: 0, z, length: 800, crossing: 0, crossings: [-380, -220, -60, 100, 260] });
+    for (let left = -380; left < 400; left += 160) {
+      for (const side of [-1, 1] as const) for (let n = 0; n < 10; n++) {
+        lots.push({ id: lots.length + 1, road, side, offset: left + 6 + 12 * n, width: 10, depth: 22 });
+      }
+    }
+  }
+  for (let x = -400; x <= 400; x += 160) {
+    roads.push({ id: roads.length + 1, axis: 'z', x, z: 0, length: 720, crossing: 0, crossings: [-340, -160, 20, 200] });
+  }
+  return { version: 1, roads, lots };
 }

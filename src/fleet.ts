@@ -3,6 +3,7 @@ import { ahead, footprint, type TripPlan } from './drive.js';
 import { Junctions } from './junctions.js';
 import { sampleCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
+import { bounds } from './map.js';
 import { HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
 import { vehicleBody, vehicles } from './turns.js';
 import type { Rect } from './world.js';
@@ -13,6 +14,41 @@ export interface FleetTraffic {
   sweep(i: number, body: Rect): number;
   yielding?(i: number, entity: number): void;
   creeping?(i: number): boolean;
+}
+
+// Deposit each ID into the nine cells from which it can be seen. Queries
+// then visit nearby actors in the same ID order as a full scan, including
+// across cell edges. Every caller still applies its own exact geometry.
+const cellWidth = 81; // slightly larger than the 80 m following range
+const cols = Math.ceil((bounds.maxX - bounds.minX) / cellWidth) + 2;
+const rows = Math.ceil((bounds.maxZ - bounds.minZ) / cellWidth) + 2;
+function cell(x: number, z: number) {
+  const col = Math.floor((x - bounds.minX) / cellWidth);
+  const row = Math.floor((z - bounds.minZ) / cellWidth);
+  return 1 + Math.max(0, Math.min(cols - 3, col)) + cols * (1 + Math.max(0, Math.min(rows - 3, row)));
+}
+
+export class TrafficGrid {
+  private readonly cells: number[][] = Array.from({ length: rows * cols }, () => []);
+  private readonly all: number[];
+
+  constructor(private readonly x: Float64Array, private readonly z: Float64Array) {
+    this.all = Array.from(x.keys());
+  }
+
+  update() {
+    for (const list of this.cells) list.length = 0;
+    for (let i = 0; i < this.x.length; i++) {
+      const at = cell(this.x[i], this.z[i]);
+      for (let row = at - cols; row <= at + cols; row += cols) {
+        for (let j = row - 1; j <= row + 1; j++) this.cells[j].push(i);
+      }
+    }
+  }
+
+  near(x: number, z: number, range: number) {
+    return range < cellWidth ? this.cells[cell(x, z)] : this.all;
+  }
 }
 
 const dt = 1 / HZ;
@@ -36,8 +72,8 @@ function limits(plan: TripPlan) {
   const caps = new Float64Array(n).fill(plan.cruise ** 2);
   for (let k = 2 * n - 1; k >= 0; k--) {
     const i = k % n, next = (i + 1) % n;
-    const distance = samples[i + 1].distance - samples[i].distance;
-    const curve = plan.lateral / Math.abs(samples[i].curvature);
+    const distance = samples.distance[i + 1] - samples.distance[i];
+    const curve = plan.lateral / Math.abs(samples.curvature[i]);
     caps[next] = Math.min(caps[next], curve);
     caps[i] = Math.min(caps[i], curve, caps[next] + 2 * plan.deceleration * distance);
   }
@@ -46,7 +82,7 @@ function limits(plan: TripPlan) {
 
 function driver(plan: TripPlan) {
   const pose = sampleCourse(plan.course, plan.start);
-  const segment = plan.course.samples.findIndex(p => p.distance > pose.distance) - 1;
+  const segment = plan.course.samples.distance.findIndex(d => d > pose.distance) - 1;
   return { plan, pose, segment, caps: limits(plan), speed: 0, destination: plan.destination, dwell: 0,
     odometer: 0, brakeAt: 0, brakeSpeed: 0, lastStop: undefined as VehicleStatus['lastStop'] };
 }
@@ -82,12 +118,12 @@ function motion(d: Driver, speed: number, blocker: number, stopLine = Infinity) 
   const stop = d.plan.stops && arrived;
   const pose = sampleCourse(course, stop ? course.stops[d.destination] : d.pose.distance + distance);
   const { samples } = course;
-  let i = d.segment, clearance = samples[i].clearance, curve = Math.abs(samples[i].curvature);
+  let i = d.segment, clearance = samples.clearance[i], curve = Math.abs(samples.curvature[i]);
   // Include every crossed interval, even at the fastest cruise setting.
-  while (samples[i + 1].distance <= pose.distance || samples[i].distance > pose.distance) {
+  while (samples.distance[i + 1] <= pose.distance || samples.distance[i] > pose.distance) {
     i = (i + 1) % (samples.length - 1);
-    clearance = Math.min(clearance, samples[i].clearance);
-    curve = Math.max(curve, Math.abs(samples[i].curvature));
+    clearance = Math.min(clearance, samples.clearance[i]);
+    curve = Math.max(curve, Math.abs(samples.curvature[i]));
   }
   // Enclose translation and the maximum angular excursion of the farthest
   // corner over the whole step in the starting body's frame.
@@ -115,12 +151,14 @@ export class Fleet {
   private maxSpeed = 0;
   private safetyStops = 0;
   private readonly junctions?: Junctions;
+  private readonly grid: TrafficGrid;
 
   constructor(plans: TripPlan[]) {
     this.drivers = plans.map(driver);
     if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers);
     this.x = Float64Array.from(this.drivers, d => d.pose.x);
     this.z = Float64Array.from(this.drivers, d => d.pose.z);
+    this.grid = new TrafficGrid(this.x, this.z);
     this.headings = Float64Array.from(this.drivers, d => d.pose.heading);
     this.braking = new Uint8Array(plans.length);
     this.blockedBy = new Int32Array(plans.length);
@@ -140,8 +178,8 @@ export class Fleet {
     // Preview the speed limit at the end of the proposed step.
     let j = d.segment;
     const next = (pose.distance + .5 * (free + speed) * dt) % course.length;
-    while (course.samples[j + 1].distance <= next || course.samples[j].distance > next) j = (j + 1) % caps.length;
-    const fraction = (next - course.samples[j].distance) / (course.samples[j + 1].distance - course.samples[j].distance);
+    while (course.samples.distance[j + 1] <= next || course.samples.distance[j] > next) j = (j + 1) % caps.length;
+    const fraction = (next - course.samples.distance[j]) / (course.samples.distance[j + 1] - course.samples.distance[j]);
     const bend = Math.sqrt(caps[j] * (1 - fraction) + caps[(j + 1) % caps.length] * fraction);
     let target = Math.min(free, bend);
     if (plan.stops) target = Math.min(target, approachSpeed(speed, remaining(d), deceleration));
@@ -150,9 +188,13 @@ export class Fleet {
       if (limit <= target) { target = Math.max(0, limit); blocker = other + 1; }
     };
 
-    for (const [k, leader] of this.drivers.entries()) {
-      if (i === k || (!this.junctions && plan.direction !== leader.plan.direction)) continue;
-      if (Math.hypot(pose.x - leader.pose.x, pose.z - leader.pose.z) > 80) continue;
+    // Cull distant vehicles against the packed start-of-tick positions
+    // before loading their route data. Retain ID order for equal limits.
+    for (const k of this.grid.near(pose.x, pose.z, 80)) {
+      const dx = pose.x - this.x[k], dz = pose.z - this.z[k];
+      if (i === k || Math.abs(dx) > 80 || Math.abs(dz) > 80 || Math.hypot(dx, dz) > 80) continue;
+      const leader = this.drivers[k];
+      if (!this.junctions && plan.direction !== leader.plan.direction) continue;
       const gap = this.junctions ? this.junctions.distance(i, k) - vehicles[plan.profile].wheelbase
         - vehicles[plan.profile].front - vehicles[leader.plan.profile].rear - 2 : leadGap(d, leader);
       if (gap > 80) continue;
@@ -204,12 +246,20 @@ export class Fleet {
   }
 
   step(traffic?: FleetTraffic) {
+    this.grid.update();
     this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
+    // Include the whole sweep, even for a long vehicle turning at speed.
+    let reach = 0;
+    for (let i = 0; i < proposals.length; i++) {
+      const box = proposals[i].sweep;
+      reach = Math.max(reach, this.x[i] - box.minX, box.maxX - this.x[i], this.z[i] - box.minZ, box.maxZ - this.z[i]);
+    }
     // Last physical check. A rejected step keeps the original pose. A
     // stationary box is a subset of its sweep, so no retry order is needed.
     for (let i = 0; i < proposals.length; i++) {
-      for (let j = 0; j < i; j++) {
+      for (const j of this.grid.near(this.x[i], this.z[i], 2 * reach)) {
+        if (j >= i) break;
         if (!overlaps(proposals[i].sweep, proposals[j].sweep)) continue;
         for (const k of [i, j]) {
           const d = this.drivers[k], p = proposals[k];

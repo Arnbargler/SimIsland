@@ -37,7 +37,7 @@ test('every profile turns through both central junctions with contiguous lane an
     const [, west, east] = driveCircuits(map, direction);
     for (const block of [west, east]) for (const profile of vehicles.keys()) {
       const { length, samples, links, junctions } = compileDriveCourse(map, profile, direction, 42, 3, false, block);
-      assert.ok(samples.every(p => p.clearance > 0));
+      assert.ok(samples.clearance.every(gap => gap > 0));
       assert.ok(links && junctions);
       assert.equal(links.length, 4);
       assert.equal(junctions.length, links.length);

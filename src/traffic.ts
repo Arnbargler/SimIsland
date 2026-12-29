@@ -3,7 +3,7 @@ import type { Arena } from './arena.js';
 import { Crowd, type RoadTraffic } from './crowd.js';
 import { ahead, type DriveCrossing } from './drive.js';
 import { sampleCourse, type DriveSample } from './driveCourse.js';
-import { Fleet, minimumStop, type FleetTraffic } from './fleet.js';
+import { Fleet, minimumStop, TrafficGrid, type FleetTraffic } from './fleet.js';
 import { clearTiles, type Waypoint } from './navigation.js';
 import { HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
 import { VehicleObstacles, vehicleGap } from './vehicleObstacles.js';
@@ -17,10 +17,12 @@ interface Box {
   x: number; z: number; cos: number; sin: number;
   front: number; back: number; half: number;
 }
-function body(p: DriveSample, profile: number): Box {
+function body(p: DriveSample, profile: number, box: Box = { x: 0, z: 0, cos: 0, sin: 0, front: 0, back: 0, half: 0 }): Box {
   const v = vehicles[profile];
-  return { x: p.x, z: p.z, cos: Math.cos(p.heading), sin: Math.sin(p.heading),
-    front: v.wheelbase + v.front, back: v.rear, half: v.width / 2 };
+  box.x = p.x; box.z = p.z;
+  box.cos = Math.cos(p.heading); box.sin = Math.sin(p.heading);
+  box.front = v.wheelbase + v.front; box.back = v.rear; box.half = v.width / 2;
+  return box;
 }
 
 function sweptBox(rect: Rect): Box {
@@ -97,6 +99,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   readonly events: TrafficEvent[] = [];
   private readonly limits: (Limit | undefined)[];
   private readonly nearby: number[][];
+  private readonly grid: TrafficGrid;
+  // A single driver's lookahead. Only a copied approach can outlive it.
+  private readonly preview: { box: Box; at: number; time: number }[] = [];
   private readonly approaches: Approach[][];
   private readonly brakingFor: Int32Array;
   private readonly stops?: (CrossingStop | undefined)[];
@@ -112,6 +117,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
 
   constructor(arena: Arena, routes?: Waypoint[][]) {
     this.crowd = new Crowd(arena, routes);
+    this.grid = new TrafficGrid(this.crowd.x, this.crowd.z);
     this.fleet = new Fleet(arena.fleet!);
     if (arena.vehicleDetours) this.obstacles = new VehicleObstacles(arena);
     const v = this.vehicleCount, count = this.crowd.x.length + v;
@@ -307,29 +313,32 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     const stopping = speed ** 2 / (2 * plan.deceleration);
     const reach = Math.max(stopping + 4 + speed * .45, 12);
     const range = (reach + 13) ** 2;
-    for (let j = 0; j < c.x.length; j++) {
+    for (const j of this.grid.near(pose.x, pose.z, reach + 13)) {
       if ((c.x[j] - pose.x) ** 2 + (c.z[j] - pose.z) ** 2 < range) near.push(j);
     }
     this.limits[i] = this.crossingLimit(i, stopping);
     if (!near.length) return;
     // Also look along the actual turning envelope, including jaywalkers.
     const interval = .4;
-    const preview = [];
+    const preview = this.preview;
+    const cursor = { index: d.segment };
     // Bound the complete preview, including outward swing on bends.
     // Reject a pedestrian only when even the segment from their current
     // position to the maximum two-second projection misses that region.
     let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
-    for (let k = 0; k * interval <= reach; k++) {
+    let k = 0;
+    for (; k * interval <= reach; k++) {
       const at = k * interval;
-      const point = k ? sampleCourse(plan.course, pose.distance + at) : pose;
+      const point = k ? sampleCourse(plan.course, pose.distance + at, cursor) : pose;
       const time = Math.min(2, 2 * at / Math.max(.01, speed + Math.sqrt(speed ** 2 + 2 * plan.acceleration * at)));
-      const box = body(point, plan.profile);
+      const box = body(point, plan.profile, preview[k]?.box);
+      if (k === preview.length) preview.push({ box, at, time });
+      else preview[k].time = time;
       const dx = box.half * Math.abs(box.sin), dz = box.half * Math.abs(box.cos);
       minX = Math.min(minX, box.x - dx + Math.min(-box.back * box.cos, box.front * box.cos));
       maxX = Math.max(maxX, box.x + dx + Math.max(-box.back * box.cos, box.front * box.cos));
       minZ = Math.min(minZ, box.z - dz + Math.min(-box.back * box.sin, box.front * box.sin));
       maxZ = Math.max(maxZ, box.z + dz + Math.max(-box.back * box.sin, box.front * box.sin));
-      preview.push({ box, at, time });
     }
     for (const j of near) {
       const x = c.x[j], z = c.z[j], velocity = c.displacement(j);
@@ -345,7 +354,8 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       const horizon = flank ? Math.max(stopping + 1, along + first.back + .5) : stopping + 1;
       let nearest = Infinity, closest = preview[0].box;
       let limit = Infinity, previous = Infinity;
-      for (const { box, at, time } of preview) {
+      for (let n = 0; n < k; n++) {
+        const { box, at, time } = preview[n];
         const gap = clearance(box, x, z, this.radius);
         if (at <= horizon && gap < nearest) { nearest = gap; closest = box; }
         // A committed driver needs room to finish braking. A walker
@@ -364,7 +374,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       // A stopped driver's possible future turn is not a solid wall.
       // sweep() still checks the full accepted step, even on restart.
       if ((!this.obstacles || speed > 0) && (flank || speed > .1) && nearest >= margin && nearest < .36) {
-        this.approaches[j].push({ vehicle: i + 1, box: closest, gap: nearest, margin: .25 });
+        this.approaches[j].push({ vehicle: i + 1, box: { ...closest }, gap: nearest, margin: .25 });
       }
       if (limit < (this.limits[i]?.gap ?? Infinity)) {
         this.limits[i] = { gap: limit, entity: this.vehicleCount + j + 1 };
@@ -422,6 +432,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   step() {
     for (const list of this.approaches) list.length = 0;
     this.brakingFor.fill(0);
+    this.grid.update();
     for (let i = 0; i < this.vehicleCount; i++) this.anticipate(i);
     this.fleet.step(this);
     this.obstacles?.update(this.fleet);

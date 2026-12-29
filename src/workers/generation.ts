@@ -6,7 +6,8 @@ sim.on('message', (scenario: Scenario) => {
   const start = performance.now();
   try {
     const world = generateArena(scenario);
-    sim.postMessage({ world, generationMs: performance.now() - start });
+    const buffers = world.fleet?.map(plan => plan.course.samples.distance.buffer);
+    sim.postMessage({ world, generationMs: performance.now() - start }, buffers);
   } catch (error) {
     sim.postMessage({ error: error instanceof Error ? error.message : 'Could not compile this map.' });
   }

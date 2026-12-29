@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
-import { compileDriveCourse, driveCircuits, sampleCourse, type DriveCircuit, type DriveCourse, type DriveSample } from './driveCourse.js';
+import { compileDriveCourse, coursePoints, driveCircuits, sampleCourse, type DriveCircuit, type DriveCourse, type DriveSample } from './driveCourse.js';
 import { overlaps } from './geometry.js';
 import { bounds, editableMap, engineeringMap, validateMap } from './map.js';
 import { compileNetwork } from './network.js';
@@ -46,7 +46,7 @@ export function ahead(course: DriveCourse, from: number, to: number) {
   return to >= from ? to - from : course.length - from + to;
 }
 
-export function footprint(p: DriveSample, profile: number) {
+export function footprint(p: Pick<DriveSample, 'x' | 'z' | 'heading'>, profile: number) {
   return vehicleBody(p, { x: Math.cos(p.heading), z: Math.sin(p.heading) }, vehicles[profile]);
 }
 
@@ -58,20 +58,21 @@ export function driveCrossings({ course, profile }: Pick<TripPlan, 'course' | 'p
   const reach = Math.hypot(v.wheelbase + v.front, v.width / 2);
   const result: DriveCrossing[] = [];
   for (const { area, tiles } of crossings) {
-    const touches = (p: DriveSample) => {
-      if (p.x < area.minX - reach || p.x > area.maxX + reach ||
-          p.z < area.minZ - reach || p.z > area.maxZ + reach) return false;
-      const box = footprint(p, profile);
+    const touches = (x: number, z: number, heading: number) => {
+      if (x < area.minX - reach || x > area.maxX + reach ||
+          z < area.minZ - reach || z > area.maxZ + reach) return false;
+      const box = footprint({ x, z, heading }, profile);
       return tiles.some(tile => overlaps(box, tile));
     };
-    let inside = touches(samples[0]);
+    let inside = touches(samples.x[0], samples.z[0], samples.heading[0]);
     const entries: number[] = [], exits: number[] = [];
     for (let k = 1; k < samples.length; k++) {
-      if (touches(samples[k]) === inside) continue;
-      let lo = samples[k - 1].distance, hi = samples[k].distance;
+      if (touches(samples.x[k], samples.z[k], samples.heading[k]) === inside) continue;
+      let lo = samples.distance[k - 1], hi = samples.distance[k];
       while (hi - lo > 1e-5) {
         const mid = (lo + hi) / 2;
-        if (touches(sampleCourse(course, mid)) === inside) lo = mid;
+        const p = sampleCourse(course, mid);
+        if (touches(p.x, p.z, p.heading) === inside) lo = mid;
         else hi = mid;
       }
       if (inside) exits.push(hi);
@@ -91,16 +92,28 @@ export function driveCrossings({ course, profile }: Pick<TripPlan, 'course' | 'p
 // both individual sweeps clear every kerb. Compare the actual bodies on
 // opposing turns once, before the run. No intersection-wide exclusion.
 function sharedTurns(plans: TripPlan[]) {
-  const sweeps = plans.map(plan => plan.course.turns.map(turn => ({
-    turn, bodies: plan.course.samples.filter(p => p.distance >= turn.start && p.distance <= turn.end)
-      .map(p => footprint(p, plan.profile)),
-  })));
+  // Every driver on this loop returns to the lane centre for each turn.
+  // The sweep depends only on model, direction and corner. Keep per-driver
+  // stations, since lateral choices change distance along the approaches.
+  const paths = new Map<string, ReturnType<typeof footprint>[]>();
+  const shared = new Map<string, boolean>();
+  const sweeps = plans.map(plan => plan.course.turns.map(turn => {
+    const key = [plan.direction, plan.profile, turn.id].join(':');
+    if (!paths.has(key)) {
+      const points = coursePoints(plan.course.samples, turn.start, turn.end);
+      paths.set(key, points.map(p => footprint(p, plan.profile)));
+    }
+    return { key, turn, bodies: paths.get(key)! };
+  }));
   for (let i = 0; i < plans.length; i++) {
     for (let j = 0; j < i; j++) {
       if (plans[i].direction === plans[j].direction) continue;
       for (const a of sweeps[i]) {
         const b = sweeps[j].find(b => b.turn.id === a.turn.id);
-        if (!b || !a.bodies.some(p => b.bodies.some(q => overlaps(p, q, .2)))) continue;
+        if (!b) continue;
+        const key = a.key + '|' + b.key;
+        if (!shared.has(key)) shared.set(key, a.bodies.some(p => b.bodies.some(q => overlaps(p, q, .2))));
+        if (!shared.get(key)) continue;
         plans[i].conflicts.push({ other: j, here: a.turn, there: b.turn });
         plans[j].conflicts.push({ other: i, here: b.turn, there: a.turn });
       }
@@ -165,7 +178,7 @@ function junctionConflicts(plans: TripPlan[]) {
       if (turn.end <= turn.start) continue;
       const key = [turn.from, turn.to, plan.profile].join(':');
       if (!bodies.has(key)) {
-        const samples = plan.course.samples.filter(p => p.distance >= turn.start && p.distance <= turn.end);
+        const samples = coursePoints(plan.course.samples, turn.start, turn.end);
         bodies.set(key, samples.map(p => footprint(p, plan.profile)));
       }
       const group = paths.get(turn.id) ?? [];
@@ -208,29 +221,30 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   const revision = (legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
   const fleet: TripPlan[] = [];
   const space = startingSpace();
-  const stripes = network ? compileNetwork(map.roads).crossings : [];
+  const roads = compileNetwork(map.roads);
+  const stripes = network ? roads.crossings : [];
   const circuits = new Map<number, DriveCircuit[]>();
   function route(model: number, sign: 1 | -1, i: number, slot: number) {
-    if (!circuits.has(sign)) circuits.set(sign, driveCircuits(map, sign));
+    if (!circuits.has(sign)) circuits.set(sign, driveCircuits(map, sign, roads));
     const choices = circuits.get(sign)!;
     let failure;
     for (let j = 0; j < choices.length; j++) {
       const loop = choices[(slot + j) % choices.length];
       let course: DriveCourse;
-      try { course = compileDriveCourse(map, model, sign, seed, i + 1, stops, loop); }
+      try { course = compileDriveCourse(map, model, sign, seed, i + 1, stops, loop, roads); }
       catch (error) { failure = error; continue; } // A different block may fit a long vehicle.
       const crossings = driveCrossings({ course, profile: model }, stripes);
       const start = space(course, model, crossings);
       if (start !== undefined) return { course, start, crossings };
     }
-    throw failure ?? new Error('Not enough clear lane space to start this fleet. Try fewer vehicles.');
+    throw failure ?? new Error(`Only ${i} of ${count} vehicles found clear starting space. Try fewer vehicles or a larger road network.`);
   }
   for (let i = 0; i < count; i++) {
     const model = profile === -1 ? i % vehicles.length : profile;
     const sign = direction || (i % 2 ? -1 : 1);
     const slot = direction ? i : Math.floor(i / 2);
     const selected = network ? route(model, sign, i, slot) : undefined;
-    const course = selected?.course ?? compileDriveCourse(map, model, sign, seed, i + 1, stops);
+    const course = selected?.course ?? compileDriveCourse(map, model, sign, seed, i + 1, stops, undefined, roads);
     const [acceleration, deceleration, lateral] = dynamics[model];
     const inLane = direction ? count : Math.ceil((count - i % 2) / 2);
     if (!network && course.length < 22 * inLane) throw new Error('This loop is too short. Try fewer vehicles.');
@@ -243,7 +257,7 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   }
   if (network) junctionConflicts(fleet);
   else sharedTurns(fleet);
-  const starts = [], goals = [];
+  const starts = [], goals = [], bodies: ReturnType<typeof footprint>[] = [];
   for (const [i, plan] of fleet.entries()) {
     const { course, conflicts } = plan;
     // Never install a run with two bodies already committed to a shared turn.
@@ -253,10 +267,10 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
     if (occupied) plan.start = occupied.here.start;
     const p = sampleCourse(course, plan.start);
     const body = footprint(p, plan.profile);
-    if (fleet.slice(0, i).some(q => overlaps(body, footprint(sampleCourse(q.course, q.start), q.profile),
-      !network && q.direction === plan.direction ? 2 : .2))) {
+    if (bodies.some((other, j) => overlaps(body, other, !network && fleet[j].direction === plan.direction ? 2 : .2))) {
       throw new Error('Too little space to start this fleet. Try fewer vehicles or the Road lab.');
     }
+    bodies.push(body);
     const stop = course.stops.findIndex(d => d >= plan.start + 35);
     plan.destination = stop < 0 ? 0 : stop;
     const goal = sampleCourse(course, course.stops[plan.destination]);

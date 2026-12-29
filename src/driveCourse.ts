@@ -18,9 +18,49 @@ export interface DriveSample extends Point {
   clearance: number;
 }
 
+// A large fleet can have millions of stations. Keep one transferable buffer
+// per course, with full precision for both replay and swept-body checks.
+type Stations = { [K in keyof DriveSample]: Float64Array<ArrayBuffer> } & { length: number };
+
+function pack(points: DriveSample[]): Stations {
+  const length = points.length;
+  const data = new Float64Array(7 * length);
+  const column = (k: number) => data.subarray(k * length, (k + 1) * length);
+  const x = column(0), z = column(1), distance = column(2), heading = column(3);
+  const curvature = column(4), offset = column(5), clearance = column(6);
+  for (let i = 0; i < length; i++) {
+    const p = points[i];
+    x[i] = p.x; z[i] = p.z; distance[i] = p.distance; heading[i] = p.heading;
+    curvature[i] = p.curvature; offset[i] = p.offset; clearance[i] = p.clearance;
+  }
+  return { x, z, distance, heading, curvature, offset, clearance, length };
+}
+
+function segmentAt(stations: Float64Array, distance: number) {
+  let low = 0, high = stations.length - 1;
+  while (high > low + 1) {
+    const mid = (low + high) >>> 1;
+    if (stations[mid] > distance) high = mid;
+    else low = mid;
+  }
+  return low;
+}
+
+// Read exact compiler poses, including the repeated point at the lap seam.
+export function coursePoints(s: Stations, start = 0, end = Infinity): DriveSample[] {
+  const points: DriveSample[] = [];
+  for (let i = segmentAt(s.distance, start); i < s.length && s.distance[i] <= end; i++) {
+    if (s.distance[i] >= start) points.push({
+      x: s.x[i], z: s.z[i], distance: s.distance[i], heading: s.heading[i],
+      curvature: s.curvature[i], offset: s.offset[i], clearance: s.clearance[i],
+    });
+  }
+  return points;
+}
+
 export interface DriveCourse {
   length: number;
-  samples: DriveSample[];
+  samples: Stations;
   stops: number[]; // Path stations. Only the braking test requires space to dwell.
   turns: { id: string; start: number; end: number }[];
   links?: { id: string; start: number; end: number }[];
@@ -113,8 +153,8 @@ function circuit({ exits, reverse }: ReturnType<typeof roadGraph>, direction: nu
 // Close a link or a through movement using the fewest other links.
 // This includes inner blocks without enumerating every possible loop
 // through a grid. Never return on the same stretch or revisit a node.
-export function driveCircuits(map: IslandMap, direction: 1 | -1): DriveCircuit[] {
-  const graph = roadGraph(compileNetwork(map.roads)), { exits, reverse } = graph;
+export function driveCircuits(map: IslandMap, direction: 1 | -1, network = compileNetwork(map.roads)): DriveCircuit[] {
+  const graph = roadGraph(network), { exits, reverse } = graph;
   const first = circuit(graph, direction);
   const key = (loop: Leg[]) => loop.map(l => l.id).sort().join('|');
   const routes = new Map([[key(first), first]]);
@@ -172,11 +212,11 @@ function sweepGap(a: Pose, b: Pose, vehicle: Vehicle, tiles: Rect[], limit = rep
   const ax = Math.cos(a.heading), az = Math.sin(a.heading);
   const bx = Math.cos(b.heading), bz = Math.sin(b.heading);
   function support(dx: number, dz: number) {
-    const extent = (p: Pose, x: number, z: number) => {
-      const f = dx * x + dz * z;
-      return p.x * dx + p.z * dz + Math.max(nose * f, -vehicle.rear * f) + half * Math.abs(dx * z - dz * x);
-    };
-    return Math.max(extent(a, ax, az), extent(b, bx, bz));
+    const fa = dx * ax + dz * az, fb = dx * bx + dz * bz;
+    return Math.max(
+      a.x * dx + a.z * dz + Math.max(nose * fa, -vehicle.rear * fa) + half * Math.abs(dx * az - dz * ax),
+      b.x * dx + b.z * dz + Math.max(nose * fb, -vehicle.rear * fb) + half * Math.abs(dx * bz - dz * bx),
+    );
   }
   const left = -support(-ax, -az), right = support(ax, az);
   const low = -support(az, -ax), high = support(-az, ax);
@@ -237,8 +277,8 @@ function roadPose(leg: Leg, at: number, offset = 0): Pose {
 }
 
 export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number,
-    plannedStops = true, route?: DriveCircuit): DriveCourse {
-  const network = compileNetwork(map.roads), vehicle = vehicles[profile];
+    plannedStops = true, route?: DriveCircuit, network = compileNetwork(map.roads)): DriveCourse {
+  const vehicle = vehicles[profile];
   const loop = route ?? circuit(roadGraph(network), direction);
   const links: NonNullable<DriveCourse['links']> = [], junctions: NonNullable<DriveCourse['junctions']> = [];
   const maxCurve = Math.tan(vehicle.lock * Math.PI / 180) / vehicle.wheelbase;
@@ -271,7 +311,7 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
       }
       if (!(prev.clearance > 0)) throw new Error(vehicle.name + ' would clip the sidewalk. Try a gentler loop or Road lab.');
     }
-    samples.push({ ...p, distance: length, curvature: 0, clearance: 0 });
+    samples.push({ x: p.x, z: p.z, heading: p.heading, offset: p.offset, distance: length, curvature: 0, clearance: 0 });
   }
 
   const joins = loop.map((leg, i) => {
@@ -377,26 +417,29 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
   append(samples[0]);
   Object.assign(samples.at(-1)!, samples[0], { distance: length });
   if (stops.length < 2) throw new Error('Add longer stretches clear of junctions and crosswalks or try Road lab.');
-  return { samples, length, stops, turns, ...(route && { links, junctions }) };
+  return { samples: pack(samples), length, stops, turns, ...(route && { links, junctions }) };
 }
 
-export function sampleCourse({ samples, length }: DriveCourse, distance: number): DriveSample {
+export function sampleCourse({ samples: s, length }: DriveCourse, distance: number, cursor?: { index: number }): DriveSample {
   distance %= length;
   if (distance < 0) distance += length;
-  let low = 0, high = samples.length - 1;
-  while (high > low + 1) {
-    const mid = (low + high) >>> 1;
-    if (samples[mid].distance > distance) high = mid;
-    else low = mid;
-  }
-  const a = samples[low], b = samples[high], f = (distance - a.distance) / (b.distance - a.distance);
+  // A driver's lookahead advances from the known segment. Random reads
+  // and the first point after a lap wrap use a binary search.
+  const stations = s.distance;
+  let i: number;
+  if (cursor && distance >= stations[cursor.index]) {
+    i = cursor.index;
+    while (i + 2 < s.length && stations[i + 1] <= distance) i++;
+  } else i = segmentAt(stations, distance);
+  if (cursor) cursor.index = i;
+  const step = stations[i + 1] - stations[i], f = (distance - stations[i]) / step;
   // Second-order circular interpolation. The rear axle follows the turn
   // between poses as well, with maximum bow at the midpoint.
-  const turn = a.curvature * (b.distance - a.distance), bow = turn * f * (1 - f) / 2;
-  const dx = b.x - a.x, dz = b.z - a.z;
+  const turn = s.curvature[i] * step, bow = turn * f * (1 - f) / 2;
+  const dx = s.x[i + 1] - s.x[i], dz = s.z[i + 1] - s.z[i];
   return {
-    x: a.x + dx * f + dz * bow, z: a.z + dz * f - dx * bow, distance,
-    heading: a.heading + turn * f, curvature: a.curvature,
-    offset: a.offset + (b.offset - a.offset) * f, clearance: a.clearance,
+    x: s.x[i] + dx * f + dz * bow, z: s.z[i] + dz * f - dx * bow, distance,
+    heading: s.heading[i] + turn * f, curvature: s.curvature[i],
+    offset: s.offset[i] + (s.offset[i + 1] - s.offset[i]) * f, clearance: s.clearance[i],
   };
 }

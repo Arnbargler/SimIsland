@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generateArena } from '../src/arena.js';
 import { footprint } from '../src/drive.js';
-import { sampleCourse } from '../src/driveCourse.js';
+import { coursePoints, sampleCourse } from '../src/driveCourse.js';
 import { overlaps } from '../src/geometry.js';
 import { engineeringMap } from '../src/map.js';
 import { clearTiles } from '../src/navigation.js';
@@ -126,7 +126,7 @@ test('pedestrians can get around every side of all five stopped vehicle profiles
     const plan = arena.fleet![0];
     const front = v.wheelbase + v.front, rear = -v.rear, half = v.width / 2;
     for (const angle of [0, .6, 1.5, 2.7]) {
-      plan.start = plan.course.samples.find(p => p.heading >= angle)!.distance;
+      plan.start = coursePoints(plan.course.samples).find(p => p.heading >= angle)!.distance;
       const p = sampleCourse(plan.course, plan.start);
       const c = Math.cos(p.heading), s = Math.sin(p.heading);
       const at = (u: number, h: number) => ({ x: p.x + u * c - h * s, z: p.z + u * s + h * c });
