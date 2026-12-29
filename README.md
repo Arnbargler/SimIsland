@@ -1,28 +1,24 @@
 # SimIsland
 
-SimIsland is a browser-based simulation of a small island where residents have homes, jobs, needs and their own imperfect knowledge of the world. The long-term target is 1,000–2,000 residents sharing the island with a few hundred vehicles.
+SimIsland is a browser-based simulation of a contemporary island. Residents have homes, jobs, needs and imperfect knowledge. Two neighbours may both walk across town for the last seat at a bakery. Only someone inside can claim it. The other still needs lunch.
 
-**Functional before pretty.** First prove that 1,000 simple shapes can move and replay reliably. Then give 24 people a neighbourhood and follow them through a day. A fast city where nobody eats fails.
+**Functional before pretty.** Start with a 1 × 1 km island. Prove movement and replay with 1,000 simple shapes, then follow 24 named people through a day. Work toward a city that runs for a week and eventually supports 5,000 residents on up to 5 × 5 km.
 
-[Read the development plan](PLAN.md) · [Build stages and acceptance checks](PLAN.md#build-sequence-and-acceptance-checks) · [First playable neighbourhood](PLAN.md#first-playable-neighbourhood)
+## Project status
 
-## Current status
+The design interview is complete. This repository contains the plan. Implementation has yet to start. Use `main` for future builds on Thinker.
 
-The plan is agreed. Implementation has yet to start. `main` is the branch to pull on Thinker.
-
-## First runnable build
-
-1. **Foundation.** Create a Node.js server, a minimal Three.js client and a shared scenario format. A clean checkout should have documented install, start and test commands. Use the same scenario for the live server, tests, benchmarks and replay.
-2. **Movement.** Run 1,000 individually selectable shapes on a bounded map with obstacles. One simulation worker owns movement and collision. Use **G** for settings and **B** for measurements. Test open space and a crowded passage with the same code.
-3. **Replay.** Select one shape and change its destination. Export the incident, replay it offline and compare the simulation state at the same tick. Repeat with the inspectors closed. Then change the destination in a controlled test and verify that the result changes.
-
-### What to show at the first review
-
-| Check | Evidence |
+| Read | What it covers |
 |---|---|
-| Correctness | Stable IDs, completed journeys, no overlaps or escaped boundaries, and an explanation for any sustained blockage |
-| Reproduction | Matching state digests for identical runs on the same build and runtime, plus a detected difference for the changed input |
-| Colossus | Actual simulation rate against a 60 Hz target, p99 step time, late ticks and memory growth |
-| Thinker | Received updates against a 30 Hz target, delivery gaps and displayed FPS against a 60 FPS target at 1920 × 1080 |
+| [55 design decisions](DECISIONS.md) | The choices, their original numbers and what comes later |
+| [Technical architecture](ARCHITECTURE.md) | How the workers, replay, world, residents and browser fit together |
+| [Development plan](PLAN.md#build-sequence-and-acceptance-checks) | The build order and what each phase must demonstrate |
+| [First playable neighbourhood](PLAN.md#first-playable-neighbourhood) | The incidents that will test whether residents can actually live here |
 
-Stop for review here. Roads, lot placement and the first two blocks come next. Save detailed artwork for the stage after the city has run for a simulated week.
+## Next proposed build
+
+[Stage 0](PLAN.md#first-implementation-brief) takes one shape around one obstacle. A TypeScript server on Node.js runs four dedicated workers for generation, navigation, simulation and networking. Only the simulation changes the world. A minimal Three.js browser sends a destination and displays the result.
+
+The first test is whether we can reproduce that journey offline, even when a worker runs late, and detect the difference when the destination changes. Review that evidence before moving to 1,000 shapes.
+
+The initial performance targets are 60 simulation steps per second on Colossus, 30 updates per second over the LAN and a consistent 60 FPS at 1920 × 1080 on Thinker. Test an older Intel integrated GPU separately at reduced quality. These are targets awaiting measurements.

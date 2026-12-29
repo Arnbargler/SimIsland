@@ -1,0 +1,99 @@
+# SimIsland technical architecture
+
+This is the design for the first implementation. The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. The mechanisms below are engineering choices we can revise with evidence.
+
+**One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
+
+## How the choices fit together
+
+| Decisions | Rule |
+|---|---|
+| 3, 5, 43, 49, 54 | Each resident has one record shared by all players. Any nearby player gets full simulation. A change of view never grants control, a second inventory or a free action. |
+| 6, 43, 53 | The observer can fly, walk and see through a Sim's eyes. Changing a destination is a recorded developer command. A future physical player has a separate identity. |
+| 9, 35, 36 | The map editor places roads and complete buildings. A future design tool authors buildings. In-world renovation and construction are actions subject to world rules. All use the same validation. |
+| 10, 23, 48, 49 | Civil time, physical steps, aging and display frames have separate rates. A slow frame never changes the length of a step. |
+| 20, 24 | The simulation resolves a conversation's effects. A model can verbalize them for an observer. A model proposing a new intention uses a separate, recorded input. |
+| 27, 33 | A simulated impact, including an accidental crash, produces a contact event and consequences. Unexplained clipping is a defect. |
+| 32, 40 | Choose routes using available modes, costs and personal constraints. Cosmetic rain cannot change a trip. |
+| 41, 44–49 | Players can lower visual quality independently. Only the server chooses simulation detail. It reports the cost and effect of each change. |
+| 50, 55 | Start all four worker roles in the first build. Measure their costs from day one. Further parallelism needs evidence and belongs in an agreed phase. |
+
+## Runtime and ownership
+
+Use TypeScript for the browser, Node.js server, shared protocols, workers, tests and tools. Serve Three.js and the browser bundle locally with native HTML and CSS controls. Use WebSockets on the LAN. Prefer an established library when its correctness, maintenance or performance warrants the dependency. Test it on a representative case and lock versions. Keep the simulation independent of Three.js, the DOM and sockets so headless tests run the same rules.
+
+A small Node.js supervisor starts and stops four dedicated worker threads and reports failures. Each does real work even in the smallest running example.
+
+| Worker | Owns | First proof |
+|---|---|---|
+| World generation | Seeded generation, validation and compilation of versioned world data | Compile bounds, an obstacle and a reachable destination. Produce the same revision twice. |
+| Navigation | Route searches on a read-only map revision | Return a route around the obstacle or a specific reason no route exists. |
+| Simulation | The only writable live state, clock, random streams, command order, actions, movement, claims and replay | Assign a stable ID, accept a destination, request the route, advance and publish the result. |
+| Networking | HTTP, WebSockets, sessions, input decoding and snapshot delivery | Serve the browser, forward a command and stream the resulting movement. Measure delivery gaps per client. |
+
+Use bounded message queues and versioned data. Share immutable map data or send it once per revision. Batch work by tick where useful. Measure queue depth, round-trip time, bytes copied, worker time and delays at synchronization points. A slow browser can discard superseded poses and resynchronize from a snapshot. Keep reliable commands and their acknowledgements distinct from replaceable poses.
+
+## Time, ordering and replay
+
+Start at **60 fixed physical steps per simulated physical second**. At normal physical speed the budget is 16.67 ms per step. Publish a full snapshot every second step as the initial 30 Hz baseline. The browser interpolates between snapshots. Measure before adding deltas or changing publication frequency.
+
+Civil time advances by the configured amount per physical step. Changing it affects schedules and the civil cost of a journey. Physical fast-forward runs more fixed steps per real second. Pause stops the world and single-step advances exactly one tick. Headless runs can remove wall-clock pacing. Report missed budgets and achieved speed. Never hide overload by dropping physics steps, silently changing the clock or moving a stuck resident.
+
+### What happens at a tick
+
+1. Assign each accepted external command a tick and sequence number. Apply commands in that order, including edits and time controls. While paused, the control channel must still accept step and resume.
+2. Resolve due work in a defined order. A deterministic job carries its request ID, subject, plan version, map revision and intended commit tick. Discard obsolete proposals. Sort the remaining results by stable request ID. If a required result is late, hold the boundary and measure the wait. Never let the fastest worker win a contested resource.
+3. Process due events, evaluate goals, resolve competing claims and advance actions and movement using stable tie-breaks. A failed replacement route leaves the previous route intact if still valid.
+4. Schedule new work for future ticks, then publish the completed state on the configured cadence. Use deterministic random streams keyed by purpose and stable identity. Logging, presentation and inspectors consume no simulation draws.
+
+### What a replay must recover
+
+Record from tick zero. Include the build and runtime, format versions, map identity and reproducible starting data, seed, settings, accepted inputs with their tick and order, and the stop tick. Capture any external result used by the simulation, including a model intention, its effective tick or a fallback. Replay uses the recording without a live model or network. Include changes to observer regions when they alter simulation detail. Omit camera smoothing, rendered frames and inspector focus.
+
+Periodically digest canonical state in stable ID order, including timers, random stream positions, outstanding logical requests, resources and claims. Exclude wall time, worker completion timing, transport buffers and diagnostics. Compare the first mismatching checkpoint and narrow to the first divergent tick and entity. Require matches on the same build and runtime. Across intentional rule changes, check the expected incident outcomes. Keep private recordings out of Git.
+
+Fresh starts and reproducible replays work together. Later automatic saves will need a versioned checkpoint of all state needed to resume, including pending actions, scheduled events and random streams. Test restart against an uninterrupted run before enabling persistent worlds.
+
+## World data and live changes
+
+Use metres, stable IDs and a signed vertical coordinate with an explicit unit and range in the wire format. Round-trip a basement, a rooftop and a tall tower in tests. Preserve local positions and floor connections when rotating a building. Partition spatial queries into cells so a larger island need not scan every lot.
+
+A versioned scenario identifies the generator and seed or authored map, catalogue versions, population, fleet, time settings and controlled events. Server, editor, scenario creator, benchmarks and replays use this format. The compiler derives walkable surfaces, openings, crossings, collision shapes, vehicle clearances, approach and use positions, and render descriptions from the same roads, lots, spaces, access rules and modular placements. Replacing a mesh cannot move a door.
+
+For an edit, compile a candidate against the current revision. Validate entrances, clearance, affected occupants, claims and connections. Reject a conflict with a reason and preserve the working world. Commit a valid revision atomically at a tick boundary, invalidate affected routes and reject stale results. A future demolition must account for occupants and possessions before it can take effect.
+
+## Residents, resources and movement
+
+| Question | Responsible system |
+|---|---|
+| What do I think is possible? | Personal knowledge records source, time, confidence and emotion. Someone may remember yesterday's queue or believe a rumour. Only the world knows actual occupancy. |
+| What do I want? | A goal planner scores needs, preferences and obligations, then builds a short plan. Reconsider on arrival, interruption, deadline or a relevant event. Keep the goal if one attempt fails. |
+| What can I use here? | Spaces expose activities, permissions and opening hours. Objects describe approach, capacity, use positions and contents. Separate home and job assignments, queues, temporary claims and actual occupancy. |
+| Can I get there? | Navigation proposes a path. Simulation validates and executes crossings, doors, stairs and vehicle interactions. Its collision data determines real progress and arrival. |
+| What actually happened? | One action controller validates, starts, interrupts, completes and cleans up actions. Transfer a resource or change a need exactly when the action earns it. Release a claim on a valid lifecycle event. |
+
+For example, a hungry resident can choose a bakery without knowing whether a chair is free. **Choosing a destination grants no seat.** Once inside, the resident can attempt a reachable seat claim under the venue's rules. On failure, remember the rejection, leave hungry and reconsider available food sources. A second café supplies the same activities through data. No special meal-routing branch is needed.
+
+Use typed arrays for frequently updated movement data and a spatial index for local queries. Wake sleeping and seated Sims on relevant events. Test swept movement against thin obstacles. Genuine gridlock and poor choices can persist. An inspector may flag a long wait, but a timer alone cannot release a live claim, move a resident or award a meal.
+
+Give the future Boss only personal observations and memories. Model requests run asynchronously. Validate returned intentions through the ordinary planner and action rules. If an answer is stale or unavailable, continue with local planning. Watching someone speak cannot change what the participants learned.
+
+## Distance, performance and observation
+
+Start the movement benchmark at full detail. Keep it as a comparison when adding distance-based simulation. A resident moves gradually between these levels, using separate entry and exit distances to avoid repeated changes near a boundary.
+
+| Level | Work performed |
+|---|---|
+| Nearby | Full movement, collision, perception and object interaction. |
+| Intermediate | Simplified movement along the actual route, preserving elapsed time and checking consequential boundaries. |
+| Distant | Scheduled or statistical activity with individual state. Scarce resources and contested interactions still pass through the authoritative rules. |
+
+Use the highest detail required by any of the two to four players. Promote in advance along a player's approach. When jumping to a distant Sim's eyes, prepare the new view through intermediate levels before displaying it. Preserve route progress, identity, needs, possessions, relationships, claims and pending actions through every change. Resolve contested interactions at sufficient detail before granting anything. An inspector selecting an ID does not pin it at full simulation.
+
+Track the number of Sims and cost per level. If the server falls behind, expose and optimize the bottleneck first. Then benchmark any further distant simplification against the same scenarios and report losses. Keep nearby simulation intact. Record the policy in the scenario and any run-time changes in replay. Graphics quality, weather effects and frame rate remain local. At high altitude the browser draws terrain and simplified buildings only.
+
+## Developer mode
+
+Build tools alongside the systems they inspect. **B** shows the build, scenario, seed, tick, live timing graphs and outcomes. **G** exposes scenarios, controls for both clocks, pause and step. **N** explains a resident's decision history, alternatives, actions, blockers and failures. **V** follows vehicle wait dependencies. Add navigation and collision overlays, object inspection, replay capture and playback, a controlled scenario creator and explicit test edits for destinations, needs and personality. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
+
+[Development plan and acceptance tests](PLAN.md) · [All design decisions](DECISIONS.md)

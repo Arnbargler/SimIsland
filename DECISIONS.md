@@ -1,0 +1,80 @@
+# SimIsland design decisions
+
+These are the 55 choices behind the [architecture](ARCHITECTURE.md) and [build sequence](PLAN.md#build-sequence-and-acceptance-checks). The numbers and letters match the design interview. A plus combines choices. An arrow separates the initial choice from a later one. Some choices describe the finished world and will take several stages to reach.
+
+## Island, players and time
+
+| # | Choice | Decision |
+|---|---|---|
+| 1 | C | Start with a 1 × 1 km island. Allow growth to 5 × 5 km. |
+| 2 | B | Design for 5,000 individual residents eventually. Measure progress at 1,000 and 2,000. |
+| 3 | B + C | Simplify distant travel and use statistical activity models far away. Preserve each person's identity, intentions, needs and consequences. |
+| 4 | A → C | Start fresh on launch. Later keep the world running continuously with automatic saves. Offline catch-up remains undecided. |
+| 5 | B | Support two to four human players sharing one world on the LAN. |
+| 6 | A → B | Start as an invisible observer who can walk or fly. Later allow a physical resident player with collision, housing and possessions. |
+| 7 | D | Allow mountains, rivers, lakes and cliffs, with bridges and tunnels. |
+| 8 | Custom | Alongside ordinary floors, support accessible basements and rooftops for now. |
+| 9 | E | Eventually allow live furnishing and renovation, player construction and demolition, autonomous development by Sims and businesses, and road changes while the world runs. |
+| 10 | D | Configure the rate of the civil clock and the speed of physical simulation independently. |
+| 11 | A | The browser is the only game client. Headless testing remains available on the server. |
+| 12 | E | Build toward a full society. Include needs and routines, social lives, earning and spending, changing jobs and homes, marriage, children, aging, death, businesses, supply chains, bankruptcy, government, crime and AI leadership. |
+
+## Residents and society
+
+| # | Choice | Decision |
+|---|---|---|
+| 13 | C | Residents plan actions around goals. Use a language model occasionally for higher-level decisions. |
+| 14 | C | Experience can change preferences, habits, fears and personality. |
+| 15 | D | Give memories short and long lifetimes. Emotional significance affects retention. Allow forgetting, mistaken recall and exaggeration. |
+| 16 | D | Learn through local discovery and information from others. A confident neighbour can be wrong. |
+| 17 | D | Combine inherited and learned traits with moods and values. |
+| 18 | D | Skills improve through practice, education and instruction. Unused skills decay. |
+| 19 | D | Track friendship, trust, attraction, respect, jealousy, resentment, loyalty, fear and dependency in each direction. Gossip and third parties can influence relationships. |
+| 20 | D | Simulate exchanges of information and emotion internally. When observed, a language model can put the exchange into words. |
+| 21 | C | Let residents make bad decisions and live with the consequences. |
+| 22 | B | Population changes through births and deaths. Exclude migration. |
+| 23 | D | Start with aging disabled. Later give it its own configurable rate. |
+| 24 | B → D | Begin AI leadership with one autonomous Boss who can direct scripted subordinates. Leave room for multiple autonomous residents forming organizations, businesses, political parties and competing power structures. |
+| 25 | D | Allow open-ended development under physical, legal and economic rules. Model the consequences of breaking laws. |
+
+## Transport, buildings and objects
+
+| # | Choice | Decision |
+|---|---|---|
+| 26 | C | Every vehicle trip has a purpose and destination. Track the vehicle's owner, location, condition and history between trips. |
+| 27 | D | Drivers steer, accelerate, brake, avoid obstacles, reverse, park, overtake and change lanes. Personalities, errors, speeding and accidents matter. |
+| 28 | J, start A | Assemble streets from interchangeable lanes, sidewalks and medians. Build a plain two-lane residential street first. |
+| 29 | D | Configure right of way, stops, yields, timed and demand-driven signals, pedestrian buttons, turning lanes and phases. Drivers can break the rules. |
+| 30 | D | Drivers search for parking and physically manoeuvre into spaces, including on the street. Allow illegal parking and enforcement. |
+| 31 | A–L eventually | Include walking, bicycles, motorcycles, private cars, public buses, taxis, delivery and commercial trucks, emergency vehicles, trains and streetcars, boats and ferries, helicopters and fixed-wing aircraft. |
+| 32 | D | Plan trips across modes and transfers. Weigh time, price, personality, fitness and availability. Apply the cosmetic weather limit in #40. |
+| 33 | D | Model crashes, physical injuries, vehicle and property damage, emergency response, insurance, investigations and legal consequences. |
+| 34 | C | Make every floor and room physically accessible, furnished and functional, subject to permissions. |
+| 35 | D, start B | Start with hand-authored floor plans assembled from modular parts. Later support procedural layouts and a separate building design tool. |
+| 36 | A | Limit the map editor to roads and whole buildings. |
+| 37 | D | Allow buying, moving, cleaning, wearing out, repairing and replacing furniture. Give objects individual inventories and finite physical contents. |
+| 38 | C → optional D | In the first domestic cooking system, use real ingredients, prepare food, eat and clean the dishes. Detailed animation of object handling can come later. |
+| 39 | H | Defer infrastructure and utility simulation. Leave room to add it later. |
+| 40 | A | Weather affects appearance only. It has no effect on travel decisions or physics. |
+
+## Presentation, performance and development
+
+| # | Choice | Decision |
+|---|---|---|
+| 41 | D, adjustable | Aim for as much visual realism as the hardware allows. Let players turn quality down. Apply this after the functional tests. |
+| 42 | B | Use a contemporary setting. |
+| 43 | A + B + G | Offer free flight, ground-level first person and the view through any Sim's eyes. The Sim keeps control. |
+| 44 | A | From several kilometres overhead, draw only terrain and simplified buildings. |
+| 45 | D | Aim beyond AIsland's lighting, with realistic interiors, windows, street lighting, headlights, reflections and shadows as practical. |
+| 46 | D | Vary faces, hair, bodies and clothing. Include expression, blinking, head tracking, gestures, skeletal animation, inverse kinematics and detailed interaction with objects. |
+| 47 | C | Target an older Intel integrated GPU such as the i5-9500T EliteDesk at reduced settings as the minimum supported class. |
+| 48 | B | Prioritize consistent 60 FPS at reasonable quality over maximum detail. Measure on Thinker at 1920 × 1080. |
+| 49 | B + D | Expose bottlenecks and optimize first. If needed, measure and disclose further reductions to distant detail. Preserve full nearby simulation and consequential state. |
+| 50 | C | Start with dedicated workers for simulation, navigation, world generation and networking. |
+| 51 | C | Use TypeScript throughout the project, including the browser, server, workers, shared code, tests and tools. |
+| 52 | B | Use established libraries where they offer a clear benefit. Evaluate the fit and pin versions. |
+| 53 | A | Build a full developer mode with decision history, navigation and collision overlays, vehicle dependency chains, pause and single-step, time controls, object inspection, performance graphs, replay capture and playback, edits to needs, personality and destinations, and a controlled scenario creator. |
+| 54 | B | Change simulation detail gradually through intermediate levels as players approach. |
+| 55 | B | Agree on each phase's objectives first. Work independently within those bounds, then review the results before starting the next phase. |
+
+See [how the choices fit together](ARCHITECTURE.md#how-the-choices-fit-together) for the boundaries between observation, simulation, editing and development tools.
