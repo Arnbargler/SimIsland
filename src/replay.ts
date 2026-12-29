@@ -3,10 +3,19 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { identify } from './build.js';
 import { Run } from './kernel.js';
-import { HZ, type Recording } from './protocol.js';
+import { HZ, type Recording, type Incident } from './protocol.js';
+import { verifyIncident } from './session.js';
 import { generate, isValidGoal, planRoute } from './world.js';
 
-export function verify(recording: Recording) {
+export function verify(recording: Recording): ReturnType<typeof verifyOriginal>;
+export function verify(recording: Incident): ReturnType<typeof verifyIncident>;
+export function verify(recording: Recording | Incident): ReturnType<typeof verifyIncident> | ReturnType<typeof verifyOriginal>;
+export function verify(recording: Recording | Incident) {
+  if (recording.version === 2) return verifyIncident(recording);
+  return verifyOriginal(recording);
+}
+
+function verifyOriginal(recording: Recording) {
   const { scenario, commands, checks, stopTick } = recording;
   if (recording.version !== 1 || recording.hz !== HZ ||
       typeof recording.build !== 'string' || typeof recording.runtime !== 'string' ||
@@ -56,13 +65,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const path = process.argv[2];
     if (!path) throw new Error('Usage: npm run replay -- <recording.json>');
-    const recording: Recording = JSON.parse(readFileSync(path, 'utf8'));
+    const recording: Recording | Incident = JSON.parse(readFileSync(path, 'utf8'));
     const info = identify();
     if (recording.build !== info.build || recording.runtime !== info.runtime) {
       console.warn('Build or runtime differs. For a supported comparison use', recording.build, recording.runtime);
     }
     const result = verify(recording);
     console.log(`MATCH  tick ${result.tick}  commands ${result.commands}  checkpoints ${result.checkpoints}\n${result.digest}`);
+    if (recording.version === 2 && recording.performance?.server?.latest) {
+      const { server, client } = recording.performance;
+      const { latest: end } = server;
+      console.log(`At export  ${end.completed} trips  ${end.blocked} blocked  ${end.late} late ticks`);
+      const running = server.samples?.slice().reverse().find(s => !s.paused) ?? end;
+      console.log(`Server at tick ${running.tick}  ${running.hz} Hz  p99 ${running.p99Ms} ms`);
+      const view = client?.samples?.slice().reverse().find(s => s.visible && !s.paused) ?? client?.latest;
+      if (view) console.log(`Browser at tick ${view.tick}  ${view.fps} FPS  received ${view.receivedHz} Hz  max gap ${view.maxGapMs} ms`);
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

@@ -1,12 +1,21 @@
 import { workerData, type MessagePort } from 'node:worker_threads';
-import { planRoute, type World } from '../world.js';
-import type { RouteRequest, RouteResult } from '../protocol.js';
+import { initialRoutes, plan, type Arena } from '../arena.js';
+import type { Move } from '../protocol.js';
+import type { Point } from '../world.js';
 
-const { world, navDelay, sim }: { world: World; navDelay: number; sim: MessagePort } = workerData;
-sim.on('message', (job: RouteRequest) => {
+type Request = { world: Arena } | { revision: string; command: Move; from: Point };
+const { navDelay, sim }: { navDelay: number; sim: MessagePort } = workerData;
+let world: Arena;
+sim.on('message', (job: Request) => {
+  if ('world' in job) {
+    world = job.world;
+    sim.postMessage(initialRoutes(world));
+    return;
+  }
   if (job.revision !== world.revision) throw new Error('Unknown navigation revision');
-  const result: RouteResult = { ...job, route: planRoute(world, job.from, job.point) };
-  const reply = () => sim.postMessage(result);
-  if (job.seq && navDelay) setTimeout(reply, navDelay);
+  const { tick, seq, entity, point } = job.command;
+  const route = plan(world, job.from, point);
+  const reply = () => sim.postMessage({ tick, seq, entity, revision: world.revision, route });
+  if (navDelay) setTimeout(reply, navDelay);
   else reply();
 });

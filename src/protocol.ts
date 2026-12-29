@@ -1,7 +1,10 @@
-import type { Point, Scenario, World } from './world.js';
+import type { Point, Rect, Scenario as OriginalScenario } from './world.js';
+import type { Scenario } from './arena.js';
 
 export const HZ = 60;
 export const EVERY = 2;
+export const HISTORY = 300;
+export const defaultScenario: Scenario = { version: 2, layout: 'open', seed: 42, count: 1000 };
 
 export interface Build {
   build: string;
@@ -19,58 +22,116 @@ export interface Checkpoint {
   digest: string;
 }
 
-export interface Recording extends Build {
-  version: 1;
-  scenario: Scenario;
+interface Capture extends Build {
   revision: string;
   hz: number;
   stopTick: number;
-  commands: Command[];
   checks: Checkpoint[];
 }
 
-export interface RouteRequest extends Command {
-  from: Point;
-  revision: string;
+// Keep the original single-shape recordings readable.
+export interface Recording extends Capture {
+  version: 1;
+  scenario: OriginalScenario;
+  commands: Command[];
 }
 
-export interface RouteResult extends RouteRequest {
-  route: Point[] | null;
-}
+export interface Move extends Command { entity: number }
 
 export interface Stats {
+  tick: number;
+  paused: boolean;
+  elapsedMs: number;
   hz: number;
   sentHz: number;
   meanMs: number;
   p95Ms: number;
   p99Ms: number;
+  maxStepMs: number;
   late: number;
+  maxLagMs: number;
+  queued: number;
+  peakQueue: number;
   lastWaitMs: number;
   totalWaitMs: number;
   jobs: number;
   clients: number;
   generationMs: number;
+  initialRoutesMs: number;
+  rssMiB: number;
+  moving: number;
+  completed: number;
+  distinctArrivals: number;
+  blocked: number;
+  longestWaitTicks: number;
+  longestWaitId: number;
 }
 
-export interface Snapshot {
-  type: 'snapshot';
+export interface ClientSample {
   tick: number;
-  entity: 1;
+  elapsedMs: number;
+  paused: boolean;
+  visible: boolean;
+  fps: number;
+  p95FrameMs: number;
+  p99FrameMs: number;
+  maxFrameMs: number;
+  receivedHz: number;
+  bytesPerSecond: number;
+  maxGapMs: number;
+}
+
+export interface ClientReport {
+  viewport: { width: number; height: number; pixelRatio: number };
+  startedAtTick: number;
+  frames: number;
+  snapshots: number;
+  bytes: number;
+  longestGapMs: number;
+  samples: ClientSample[];
+  latest: ClientSample;
+  partial: ClientSample;
+}
+
+export interface Incident extends Capture {
+  version: 2;
+  scenario: Scenario;
+  commands: Move[];
+  focus: number;
+  inspection: {
+    selected: Inspection;
+    longestWaits: Inspection[];
+  };
+  performance: {
+    server: { latest: Stats; samples: Stats[]; partial: Stats };
+    client?: ClientReport;
+  };
+}
+
+export interface Inspection {
+  entity: number;
   position: Point;
   route: Point[];
-  // Keep the complete accepted path for the trail, even after arrival.
-  path: Point[];
-  seq: number;
-  stats: Stats;
+  trips: number;
+  waitTicks: number;
+  blockedBy: number | 'wall' | null;
 }
 
-export type ServerMessage =
-  | ({ type: 'init'; world: World; scenario: Scenario; preview: Point[] } & Build)
-  | Snapshot
-  | { type: 'accepted'; tick: number; seq: number }
-  | { type: 'error'; message: string }
-  | { type: 'recording'; recording: Recording };
+export type Request = { runId: number } & (
+  | { type: 'pause' | 'resume' | 'step' | 'export' }
+  | { type: 'reset'; scenario: Scenario }
+  | { type: 'select'; entity: number }
+  | { type: 'move'; entity: number; point: Point }
+);
 
-export type NetworkEvent =
-  | { type: 'connect' | 'disconnect' | 'export'; id: number }
-  | { type: 'move'; id: number; point: Point };
+export type NetworkEvent = { id: number } & (Request | { type: 'connect' | 'disconnect' });
+
+export type ServerMessage =
+  | ({ type: 'init'; runId: number; world: { revision: string; bounds: Rect; walls: Rect[]; radius: number };
+       scenario: Scenario; paused: boolean } & Build)
+  | { type: 'state'; runId: number; paused: boolean; tick: number }
+  | { type: 'stats'; stats: Stats }
+  | { type: 'focus'; entity: number; goal: Point; route: Point[]; waitTicks: number; trips: number }
+  | { type: 'accepted'; tick: number; seq: number; entity: number }
+  | { type: 'error'; message: string }
+  | { type: 'recording'; recording: Incident };

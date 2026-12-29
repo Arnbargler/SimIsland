@@ -1,88 +1,119 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
-import { EVERY, type ServerMessage, type Snapshot } from './protocol.js';
-import { startServer } from './supervisor.js';
+import type { Layout } from './arena.js';
+import { decodePose } from './poses.js';
+import { EVERY, type ServerMessage } from './protocol.js';
 import { verify } from './replay.js';
-import { isValidGoal } from './world.js';
+import { startServer } from './supervisor.js';
 
-// A real loopback client, independent of the browser and any running server.
+const seconds = Number(process.env.BENCH_SECONDS ?? 18);
 const navDelay = Number(process.env.NAV_DELAY_MS ?? 0);
-if (!Number.isInteger(navDelay) || navDelay < 0 || navDelay > 5000) {
-  throw new Error('NAV_DELAY_MS must be an integer from 0 to 5000');
-}
-const app = await startServer({ host: '127.0.0.1', port: 0, navDelay });
-const socket = new WebSocket(`ws://127.0.0.1:${app.port}/live`);
-try {
-  const frames = on(socket, 'message', { signal: AbortSignal.timeout(20000), close: ['close'] });
-  let accepted = 0;
-  let start = 0;
-  let firstTick = 0;
-  let last = 0;
-  let gaps = 0;
-  let longest = 0;
-  let count = 0;
-  let end: Snapshot | undefined;
-  let verified = false;
-  console.log('Stage 0 loopback', app.info, app.world.revision, { navDelay });
-  for await (const [raw] of frames) {
-    const msg: ServerMessage = JSON.parse(raw.toString());
-    if (msg.type === 'error') throw new Error(msg.message);
-    if (msg.type === 'accepted') {
-      accepted = msg.tick;
-    } else if (msg.type === 'snapshot' && !end) {
-      const now = performance.now();
-      if (!count) {
-        firstTick = msg.tick;
-        start = now;
-        // Include the navigation delay itself in the delivery measurement.
-        socket.send(JSON.stringify({ type: 'move', point: app.world.goal }));
-      } else {
+const layout = process.env.BENCH_LAYOUT;
+const clients = process.env.BENCH_CLIENTS;
+assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
+assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
+assert.ok(!layout || layout === 'open' || layout === 'passage', 'BENCH_LAYOUT must be open or passage');
+assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
+
+async function measure(layout: Layout, count: number) {
+  const scenario = { version: 2 as const, layout, seed: 42, count: 1000 };
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay, scenario });
+  const signal = AbortSignal.timeout(seconds * 1000 + navDelay + 15000);
+  const peers = Array.from({ length: count }, () => {
+    const socket = new WebSocket(`ws://127.0.0.1:${app.port}/live`);
+    return { socket, inbox: on(socket, 'message', { signal, close: ['close'] }) };
+  });
+  try {
+    // Start the measurement with all observers attached to one run.
+    const initial = await Promise.all(peers.map(async ({ inbox }) => {
+      const frame = await inbox.next();
+      assert.ok(!frame.done);
+      const init = JSON.parse(frame.value[0].toString());
+      assert.equal(init.type, 'init');
+      assert.deepEqual(init.scenario, scenario);
+      return init;
+    }));
+    const runId = initial[0].runId;
+    console.log(`\n${layout} · ${count} observers · ${seconds}s · navigation delay ${navDelay} ms`, app.info);
+    const send = (body: object) => peers[0].socket.send(JSON.stringify({ runId, ...body }));
+    const start = performance.now();
+    const results = await Promise.all(peers.map(async ({ inbox }, index) => {
+      let bytes = 0, packets = 0, missing = 0, longest = 0;
+      let last = start, first = 0, firstTick = 0, tick = 0;
+      for await (const [raw, binary] of inbox) {
+        bytes += raw.length;
+        if (!binary) {
+          const message = JSON.parse(raw.toString());
+          if (message.type === 'error') throw new Error(message.message);
+          continue;
+        }
+        const now = performance.now();
+        const pose = decodePose(new Uint8Array(raw).buffer);
+        assert.equal(pose.runId, runId);
+        assert.equal(pose.positions.length, scenario.count * 2);
+        if (packets) {
+          assert.ok(pose.tick > tick, 'Duplicate or out-of-order tick');
+          missing += Math.max(0, (pose.tick - tick) / EVERY - 1);
+        } else {
+          first = now;
+          firstTick = pose.tick;
+          // Include any injected route delay in the measured delivery gaps.
+          if (!index) send({ type: 'move', entity: 1000, point: { x: 50, z: 10 } });
+        }
         longest = Math.max(longest, now - last);
-        if (msg.tick !== firstTick + count * EVERY) gaps++;
+        tick = pose.tick;
+        last = now;
+        if (++packets >= 2 && now - start >= seconds * 1000) {
+          return {
+            observer: index + 1, frames: packets, missing, maxGapMs: +longest.toFixed(2),
+            simHz: +((tick - firstTick) * 1000 / (now - first)).toFixed(2),
+            receivedHz: +((packets - 1) * 1000 / (now - first)).toFixed(2),
+            KiBps: +(bytes * 1000 / (now - start) / 1024).toFixed(1),
+          };
+        }
       }
-      last = now;
-      count++;
-      assert.ok(isValidGoal(app.world, msg.position));
-      if (accepted && !msg.route.length) {
-        end = msg;
-        assert.deepEqual(msg.position, app.world.goal);
-        socket.send(JSON.stringify({ type: 'export' }));
-      }
-    } else if (msg.type === 'recording' && end) {
-      const result = verify(msg.recording);
-      const seconds = (last - start) / 1000;
-      const stats = end.stats;
-      const measurements = {
-        'Simulation Hz over trip': (end.tick - firstTick) / seconds,
-        'Published Hz (last window)': stats.sentHz,
-        'Received Hz over trip': (count - 1) / seconds,
-        'Longest delivery gap ms': longest,
-        'Out-of-sequence frames': gaps,
-        'World generation ms': stats.generationMs,
-        'Navigation wait ms': stats.lastWaitMs,
-        'Late ticks': stats.late,
-        'Step mean ms (last window)': stats.meanMs,
-        'Step p95 ms (last window)': stats.p95Ms,
-        'Step p99 ms (last window)': stats.p99Ms,
-      };
-      for (const [key, value] of Object.entries(measurements)) {
-        console.log(key.padEnd(30), +value.toFixed(3));
-      }
-      assert.equal(gaps, 0);
-      assert.equal(result.commands, 1);
-      assert.deepEqual(result.position, app.world.goal);
-      assert.ok(stats.lastWaitMs >= navDelay - 2);
+      throw new Error('Observer disconnected during measurement');
+    }));
+    console.table(results);
+
+    // Capture after measurement. Keep verification CPU time out of the rates.
+    const socket = peers[0].socket;
+    const messages = on(socket, 'message', { signal, close: ['close'] });
+    send({ type: 'export' });
+    for await (const [raw, binary] of messages) {
+      if (binary) continue;
+      const msg: ServerMessage = JSON.parse(raw.toString());
+      if (msg.type === 'error') throw new Error(msg.message);
+      if (msg.type !== 'recording') continue;
+      const { recording } = msg;
+      const s = recording.performance.server.latest;
+      console.log('Server', {
+        simHz: s.hz, sentHz: s.sentHz, meanMs: s.meanMs, p95Ms: s.p95Ms, p99Ms: s.p99Ms,
+        late: s.late, navigationMs: s.lastWaitMs, rssMiB: s.rssMiB, trips: s.completed,
+        distinctArrivals: s.distinctArrivals, moving: s.moving, blocked: s.blocked,
+        longestWaitTicks: s.longestWaitTicks, longestWaitId: s.longestWaitId,
+      });
+      const result = verify(recording);
+      assert.equal(recording.commands.length, 1);
+      const command = recording.commands[0];
+      assert.equal(command.entity, 1000);
       console.log(`MATCH at tick ${result.tick} across ${result.checkpoints} checkpoints`);
-      msg.recording.commands[0].point.z = 1;
-      assert.throws(() => verify(msg.recording), /diverged/);
-      console.log(`Changed destination detected at tick ${accepted}`);
-      verified = true;
-      break;
+      command.point.z = -10;
+      assert.throws(() => verify(recording), new RegExp(`diverged at checkpoint tick ${command.tick}\\b`));
+      console.log(`Changed destination detected at tick ${command.tick}`);
+      return;
     }
+    throw new Error('Disconnected before export');
+  } finally {
+    for (const { socket } of peers) socket.terminate();
+    await app.close();
   }
-  assert.ok(verified, 'Disconnected before replay verification');
-} finally {
-  socket.terminate();
-  await app.close();
+}
+
+for (const fixture of ['open', 'passage'] as const) {
+  if (layout && layout !== fixture) continue;
+  for (const n of [2, 4]) {
+    if (!clients || n === Number(clients)) await measure(fixture, n);
+  }
 }

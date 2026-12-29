@@ -2,7 +2,7 @@ import { readFile } from 'node:fs';
 import { createServer } from 'node:http';
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { ServerMessage } from '../protocol.js';
+import type { Request, ServerMessage } from '../protocol.js';
 
 type NetworkOptions = { host: string; port: number; sim: MessagePort };
 const { host, port, sim } = workerData as NetworkOptions;
@@ -15,7 +15,8 @@ const files = new Map([
   ['/client.js', 'dist/src/client.js'],
   ['/scene.js', 'dist/src/scene.js'],
   ['/protocol.js', 'dist/src/protocol.js'],
-  ['/world.js', 'dist/src/world.js'],
+  ['/poses.js', 'dist/src/poses.js'],
+  ['/telemetry.js', 'dist/src/telemetry.js'],
   ['/three.module.js', 'node_modules/three/build/three.module.js'],
   ['/three.core.js', 'node_modules/three/build/three.core.js'],
 ]);
@@ -51,28 +52,58 @@ const clients = new Map<number, WebSocket>();
 const initialized = new Set<number>();
 let nextId = 1;
 
-function send(socket: WebSocket, json: string, snapshot = false) {
+function send(socket: WebSocket, data: string | ArrayBuffer, snapshot = false) {
   if (socket.readyState !== WebSocket.OPEN) return;
   // Only snapshots can be superseded. Disconnect a stalled reader before
   // its reliable queue can grow without bound.
   if (socket.bufferedAmount > 4 * 1024 * 1024) return socket.terminate();
   if (snapshot && socket.bufferedAmount > 64 * 1024) return;
-  socket.send(json);
+  socket.send(data);
 }
 
-sim.on('message', ({ id, body }: { id: number | null; body: ServerMessage }) => {
-  const json = JSON.stringify(body);
-  const snapshot = body.type === 'snapshot';
+type Delivery = { id: number | null; body: ServerMessage | ArrayBuffer; replaceable: boolean };
+sim.on('message', ({ id, body, replaceable }: Delivery) => {
+  const json = body instanceof ArrayBuffer ? body : JSON.stringify(body);
   if (id === null) {
     for (const [key, client] of clients) {
-      if (initialized.has(key)) send(client, json, snapshot);
+      if (initialized.has(key)) send(client, json, replaceable);
     }
   } else {
     const client = clients.get(id);
-    if (client && body.type === 'init') initialized.add(id);
-    if (client) send(client, json, snapshot);
+    if (client && !(body instanceof ArrayBuffer) && body.type === 'init') initialized.add(id);
+    if (client) send(client, json, replaceable);
   }
 });
+
+// Rebuild the accepted message from known fields. The connection, never
+// the caller, supplies its client ID.
+function parse(text: string): Request | null {
+  let value;
+  try { value = JSON.parse(text); } catch { return null; }
+  if (!Number.isSafeInteger(value?.runId)) return null;
+  const { type, runId, entity, point, scenario } = value;
+  switch (type) {
+    case 'pause': case 'resume': case 'export': case 'step':
+      return { type, runId };
+    case 'select':
+      if (Number.isInteger(entity)) return { type, runId, entity };
+      break;
+    case 'move':
+      if (Number.isInteger(entity) && Number.isFinite(point?.x) && Number.isFinite(point.z)) {
+        return { type, runId, entity, point: { x: point.x, z: point.z } };
+      }
+      break;
+    case 'reset':
+      if (scenario?.version !== 2) break;
+      const { count, layout, seed } = scenario;
+      if (Number.isInteger(count) && count > 0 && count <= 1000 &&
+          Number.isInteger(seed) && seed >= 0 && seed <= 0xffffffff &&
+          (layout === 'open' || layout === 'passage')) {
+        return { type, runId, scenario: { version: 2, count, layout, seed } };
+      }
+  }
+  return null;
+}
 
 function connect(socket: WebSocket) {
   const id = nextId++;
@@ -94,21 +125,13 @@ function connect(socket: WebSocket) {
       budget = 40;
     }
     if (--budget < 0) return socket.close(1008, 'Too many requests');
-    let command;
-    try {
-      if (!binary) command = JSON.parse(data.toString());
-    } catch {
-      // Malformed JSON gets the same response as an invalid command.
+    const command = binary ? null : parse(data.toString());
+    if (!command) {
+      send(socket, JSON.stringify({ type: 'error', message: 'Invalid command or scenario.' }));
+      return;
     }
-    if (command?.type === 'export') {
-      budget -= 9;
-      sim.postMessage({ type: 'export', id });
-    } else if (command?.type === 'move' && Number.isFinite(command.point?.x) && Number.isFinite(command.point?.z)) {
-      const { x, z } = command.point;
-      sim.postMessage({ type: 'move', id, point: { x, z } });
-    } else {
-      send(socket, JSON.stringify({ type: 'error', message: 'Expected a destination or an export request.' }));
-    }
+    if (command.type === 'export' || command.type === 'reset') budget -= 9;
+    sim.postMessage({ ...command, id });
   });
 }
 

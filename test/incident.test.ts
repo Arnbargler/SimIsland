@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { generateArena, plan } from '../src/arena.js';
+import { inspect, Monitor } from '../src/monitor.js';
+import { encodePose, decodePose } from '../src/poses.js';
+import { defaultScenario, HISTORY, type Incident } from '../src/protocol.js';
+import { Session } from '../src/session.js';
+import { verify } from '../src/replay.js';
+
+test('binary snapshots preserve stable indexing, signed blockers and long tick values', () => {
+  const x = Float64Array.of(0, -1.625, 4);
+  const z = Float64Array.of(-3, 5, 0);
+  const data = encodePose(4, 2 ** 32 + 1, x, z, Int32Array.of(-1, 0, 2));
+  const pose = decodePose(data);
+  assert.equal(pose.runId, 4);
+  assert.equal(pose.tick, 2 ** 32 + 1);
+  assert.deepEqual([...pose.positions], [0, -3, -1.625, 5, 4, 0]);
+  assert.deepEqual([...pose.blocked], [-1, 0, 2]);
+  assert.throws(() => decodePose(data.slice(1)));
+});
+
+test('diagnostics bound history, report active waits and retain a partial interval', () => {
+  const { crowd } = new Session(generateArena({ ...defaultScenario, count: 12 }));
+  const meter = new Monitor(2, 3);
+  for (let i = 0; i <= HISTORY; i++) {
+    meter.step(1, 0, true);
+    meter.read(crowd, false, 2, 0, true);
+  }
+  crowd.blockedBy[0] = -1;
+  crowd.waitTicks[0] = 120;
+  crowd.blockedBy[1] = 1;
+  crowd.waitTicks[1] = 450;
+  meter.step(27, 12, false);
+  const { latest, samples, partial } = meter.read(crowd, true, 2, 0);
+  assert.equal(samples.length, HISTORY);
+  assert.equal(partial.maxStepMs, 27);
+  assert.equal(latest.maxLagMs, 12);
+  assert.equal(latest.longestWaitId, 2);
+  const report = inspect(crowd, 1);
+  assert.equal(report.selected.blockedBy, 'wall');
+  assert.deepEqual(report.longestWaits.map(s => s.entity), [2, 1]);
+});
+
+test('replay detects a changed direction even across consecutive updates and a regular checkpoint', () => {
+  const world = generateArena({ ...defaultScenario, layout: 'passage', count: 70, seed: 78 });
+  const run = new Session(world);
+  const meter = new Monitor(0, 0);
+  for (let tick = 1; tick <= 175; tick++) {
+    if (tick === 59 || tick === 60 || tick === 61) {
+      const entity = 17;
+      const point = { x: 30, z: 60 - tick };
+      const start = { x: run.crowd.x[entity - 1], z: run.crowd.z[entity - 1] };
+      const route = plan(world, start, point)!;
+      run.step({ command: { tick, seq: tick - 58, point, entity }, route });
+    } else run.step();
+  }
+  const recording: Incident = { ...run.capture(), build: 'test', runtime: process.version,
+    focus: 17, inspection: inspect(run.crowd, 17), performance: { server: meter.read(run.crowd, true, 1, 0) } };
+  const copy = structuredClone(recording);
+  copy.focus = 3;
+  copy.performance.server.latest.hz = 1;
+  assert.equal(verify(copy).digest, run.checkpoint().digest);
+  copy.commands[1].point.z = 10;
+  assert.throws(() => verify(copy), /diverged at checkpoint tick 60/);
+  recording.checks.pop();
+  assert.throws(() => verify(recording));
+});

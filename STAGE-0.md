@@ -1,6 +1,6 @@
 # Stage 0 handoff
 
-**Ready for LAN review.** [Start the server on Colossus](README.md#start-on-colossus) and [open the browser on Thinker](README.md#thinker-checklist). The server's Git revision and Node version appear in the footer and in each recording.
+**Historical results for the single-shape build.** The [LAN build](https://github.com/Arnbargler/SimIsland/commit/d6eeaf520459c1e4be16d776dd2f6e8e06182454) completed its review. The first submitted recording reproduced all 57 checkpoints. The [current build](README.md#start-on-colossus) serves the Stage 1 crowd scenarios.
 
 ## What passed
 
@@ -34,4 +34,4 @@ The headless Chromium test used **software rendering** at 1920 × 1080. It showe
 
 The live simulation accepts at most one move per tick. It waits for the required navigation result at the boundary. The route planner handles one rectangle, with conservative clearance at corners. The server holds the run in memory and starts fresh after restart. The offline tool checks recorded commands and state digests without displaying a movie.
 
-Before stage 1, check movement and display timing in Thinker's browser, then verify the exported replay on Colossus. If a trip looks wrong, export it before restarting the server. Retain the build and Node version alongside the JSON. The next proposed experiment is 1,000 selectable moving shapes, with open and crowded fixtures.
+Stage 1 retains the original single-body replay reader and adds [open and crowded fixtures](STAGE-1.md).

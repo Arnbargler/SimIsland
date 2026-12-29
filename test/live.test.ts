@@ -2,73 +2,125 @@ import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
+import { decodePose } from '../src/poses.js';
+import type { Request, ServerMessage } from '../src/protocol.js';
 import { verify } from '../src/replay.js';
 import { startServer } from '../src/supervisor.js';
 
-// Start buffering at connection time so an ack and a snapshot delivered in
-// the same network read are both available to the test.
-function connect(url: string, signal: AbortSignal, browserHost?: string) {
-  // Send the headers a LAN browser would use without depending on local DNS.
-  const socket = new WebSocket(url, browserHost ? {
-    headers: { Host: browserHost }, origin: `http://${browserHost}`,
+type Message = ServerMessage | ({ type: 'pose' } & ReturnType<typeof decodePose>);
+
+function connect(port: number, signal: AbortSignal, browser = false) {
+  const host = `colossus.local:${port}`;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/live`, browser ? {
+    headers: { Host: host }, origin: `http://${host}`,
   } : {});
+  // Buffer from connection time so simultaneous acknowledgements and poses survive.
   const incoming = on(socket, 'message', { signal, close: ['close'] });
   return {
     close: () => socket.terminate(),
-    send: (body: unknown) => socket.send(JSON.stringify(body)),
-    async next(type: string, minTick = 0) {
+    send: (body: Request) => socket.send(JSON.stringify(body)),
+    async next<T extends Message['type']>(type: T, minTick = 0): Promise<Extract<Message, { type: T }>> {
       for (;;) {
         const frame = await incoming.next();
         assert.ok(!frame.done, `Connection closed while waiting for ${type}`);
-        const body = JSON.parse(frame.value[0].toString());
-        if (body.type === 'snapshot' && (type !== 'snapshot' || body.tick < minTick)) continue;
-        assert.equal(body.type, type, body.message);
-        return body;
+        const [raw, binary] = frame.value;
+        if (binary && type !== 'pose') continue;
+        const body = binary ? { type: 'pose', ...decodePose(new Uint8Array(raw).buffer) }
+          : JSON.parse(raw.toString());
+        if (body.type === 'error' && type !== 'error') assert.fail(body.message);
+        if (body.type === type && (body.tick ?? 0) >= minTick) return body;
       }
     },
   };
 }
 
-test('two browsers share a delayed detour and its recording replays offline', {
-  timeout: 8_000,
+test('two browsers share 1,000 poses, pause, step, export and switch scenarios', {
+  timeout: 12_000,
 }, async t => {
-  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 60 });
-  const address = `127.0.0.1:${app.port}`;
-  const driver = connect(`ws://${address}/live`, t.signal, `colossus.local:${app.port}`);
-  const observer = connect(`ws://${address}/live`, t.signal);
+  const scenario = { version: 2 as const, layout: 'open' as const, seed: 42, count: 1000 };
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 60, scenario });
+  const driver = connect(app.port, t.signal, true);
+  const observer = connect(app.port, t.signal);
   t.after(async () => {
     driver.close();
     observer.close();
     await app.close();
   });
 
-  const page = await fetch(`http://${address}/`, { signal: t.signal });
+  const page = await fetch(`http://127.0.0.1:${app.port}/`, { signal: t.signal });
   assert.equal(page.status, 200);
   assert.match(await page.text(), /SimIsland/i);
-  const { world } = await driver.next('init');
-  assert.deepEqual((await observer.next('init')).world, world);
-  assert.deepEqual((await driver.next('snapshot')).position, world.start);
-
-  driver.send({ type: 'move', point: { x: 0, z: 0 } });
+  const init = await driver.next('init');
+  const { runId } = init;
+  assert.deepEqual(init.scenario, scenario);
+  assert.equal((await observer.next('init')).runId, runId);
+  const first = await driver.next('pose');
+  assert.equal(first.positions.length, 2000);
+  assert.equal(first.blocked.length, 1000);
+  driver.send({ type: 'select', runId, entity: 1000 });
+  let focus = await driver.next('focus');
+  while (focus.entity !== 1000) focus = await driver.next('focus');
+  assert.ok(focus.route.length > 0);
+  driver.send({ type: 'move', runId, entity: 1000, point: { x: 1000, z: 0 } });
   assert.ok((await driver.next('error')).message);
-  driver.send({ type: 'move', point: world.goal });
-  const accepted = await driver.next('accepted');
-  const moving = await driver.next('snapshot', accepted.tick + 1);
-  assert.ok(moving.stats.lastWaitMs >= 40);
-  assert.ok(moving.position.x > world.start.x);
-  assert.notEqual(moving.position.z, world.start.z);
-  assert.ok(moving.route.length > 1);
-  assert.deepEqual(moving.route.at(-1), world.goal);
-  const shared = await observer.next('snapshot', moving.tick);
-  assert.equal(shared.tick, moving.tick);
-  assert.deepEqual(shared.position, moving.position);
 
-  driver.send({ type: 'export' });
+  driver.send({ type: 'pause', runId });
+  const paused = await driver.next('state');
+  assert.ok(paused.paused);
+  const tick = paused.tick + 1;
+  const point = { x: 50, z: 10 };
+  driver.send({ type: 'move', runId, entity: 1000, point });
+  driver.send({ type: 'step', runId });
+  const accepted = await driver.next('accepted');
+  assert.equal(accepted.tick, tick);
+  assert.equal(accepted.entity, 1000);
+  assert.equal((await observer.next('pose', tick)).tick, tick);
+
+  driver.send({ type: 'step', runId });
+  const next = await driver.next('pose', tick + 1);
+  assert.equal(next.tick, tick + 1);
+  assert.deepEqual(await observer.next('pose', tick + 1), next);
+  assert.notDeepEqual(next.positions, first.positions);
+
+  driver.send({ type: 'export', runId });
   const { recording } = await driver.next('recording');
+  assert.equal(recording.version, 2);
+  assert.equal(recording.focus, 1000);
+  assert.equal(recording.inspection.selected.entity, 1000);
+  assert.equal(Math.fround(recording.inspection.selected.position.x), next.positions[1998]);
+  assert.equal(recording.performance.server.partial.tick, next.tick);
+  assert.equal(recording.stopTick, next.tick);
   assert.equal(recording.commands.length, 1);
-  assert.equal(recording.commands[0].tick, accepted.tick);
-  assert.equal(recording.commands[0].seq, accepted.seq);
-  verify(recording);
-  recording.commands[0].point.z = 1;
-  assert.throws(() => verify(recording), /diverg/i);
+  assert.equal(recording.commands[0].tick, tick);
+  assert.equal(recording.commands[0].entity, 1000);
+  assert.deepEqual(recording.commands[0].point, point);
+  const { latest, samples } = recording.performance.server;
+  assert.ok(latest.lastWaitMs >= 40);
+  assert.equal(latest.clients, 2);
+  assert.ok(Array.isArray(samples));
+  const verified = verify(recording);
+  latest.meanMs = 999; // Diagnostic readings must not affect replay.
+  assert.deepEqual(verify(recording), verified);
+  recording.commands[0].point.z = -10;
+  assert.throws(() => verify(recording), new RegExp(`diverged at checkpoint tick ${tick}\\b`));
+
+  driver.send({ type: 'resume', runId });
+  assert.ok((await driver.next('pose', tick + 2)).tick > next.tick);
+  const passage = { ...scenario, layout: 'passage' as const };
+  driver.send({ type: 'reset', runId, scenario: passage });
+  const reset = await driver.next('init');
+  assert.notEqual(reset.runId, runId);
+  assert.deepEqual(reset.scenario, passage);
+  assert.ok(reset.world.walls.length > 0);
+  assert.equal((await observer.next('init')).runId, reset.runId);
+  assert.equal((await observer.next('pose')).runId, reset.runId);
+  driver.send({ type: 'move', runId, entity: 1, point });
+  assert.match((await driver.next('error')).message, /run changed/i);
+  let sample = await observer.next('stats');
+  while (!sample.stats.hz) sample = await observer.next('stats');
+  driver.send({ type: 'export', runId: reset.runId });
+  const restarted = await driver.next('recording');
+  assert.equal(restarted.recording.commands.length, 0);
+  assert.ok(restarted.recording.performance.server.samples.some(s => s.hz > 0 && s.sentHz > 0));
+  verify(restarted.recording);
 });

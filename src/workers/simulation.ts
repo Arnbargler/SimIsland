@@ -1,127 +1,191 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
-import { Run } from '../kernel.js';
-import { isValidGoal, type Scenario, type World } from '../world.js';
+import { Session } from '../session.js';
+import { inspect, Monitor } from '../monitor.js';
+import { validGoal, type Arena, type Scenario } from '../arena.js';
+import type { Point } from '../world.js';
+import { encodePose } from '../poses.js';
 import {
-  EVERY, HZ, type Build, type Command, type NetworkEvent, type RouteRequest,
-  type RouteResult, type ServerMessage, type Stats,
+  EVERY, HZ, type Build, type Move, type NetworkEvent, type ServerMessage,
 } from '../protocol.js';
 
 interface Options {
-  world: World;
   scenario: Scenario;
   info: Build;
-  generationMs: number;
-  net: MessagePort;
+  generation: MessagePort;
   nav: MessagePort;
+  net: MessagePort;
 }
-const { world, scenario, info, generationMs, net, nav } = workerData as Options;
-const run = new Run(world);
-const queue: NetworkEvent[] = [];
-const stats: Stats = {
-  hz: 0, sentHz: 0, meanMs: 0, p95Ms: 0, p99Ms: 0, late: 0, lastWaitMs: 0,
-  totalWaitMs: 0, jobs: 0, clients: 0, generationMs,
-};
+const { scenario, info, generation, net, nav } = workerData as Options;
+const observers = new Map<number, number>();
+const events: NetworkEvent[] = [];
+const moves: Extract<NetworkEvent, { type: 'move' }>[] = [];
+const period = 1000 / HZ;
+let session: Session;
+let monitor: Monitor;
+let runId = 0;
+let paused = false;
+let next = 0;
 
 function send(id: number | null, body: ServerMessage) {
-  net.postMessage({ id, body });
+  net.postMessage({ id, body, replaceable: !paused && body.type === 'focus' });
 }
 
-// Stage 0 has one entity and at most one outstanding job. Hold the tick
-// while it runs. Incoming commands cannot replace a route mid-step.
-async function request(command: Command) {
-  const job: RouteRequest = { ...command, revision: world.revision, from: run.position };
-  const result = await new Promise<RouteResult>(resolve => {
-    nav.once('message', resolve);
-    nav.postMessage(job);
+function reject(id: number, message: string) { send(id, { type: 'error', message }); }
+
+// One outstanding job per port. Only the simulation commits results, in
+// command order. Inputs received during a worker wait stay in the queue.
+function request<T>(port: MessagePort, job: unknown) {
+  return new Promise<T>(resolve => {
+    port.once('message', resolve);
+    port.postMessage(job);
   });
-  if (result.revision !== world.revision || result.seq !== job.seq || result.tick !== job.tick) {
-    throw new Error('Unexpected navigation result');
-  }
-  return result.route;
 }
 
-// The preview is a read-only route. Only an explicit move starts the journey.
-const preview = await request({ seq: 0, tick: 0, point: world.goal });
-if (!preview) throw new Error('Scenario destination is unreachable');
-net.on('message', (event: NetworkEvent) => {
-  const { id } = event;
-  if (event.type === 'connect') {
-    stats.clients++;
-    send(id, { type: 'init', ...info, world, scenario, preview });
-  } else if (event.type === 'disconnect') {
-    stats.clients--;
-  } else if (event.type === 'move' && !isValidGoal(world, event.point)) {
-    send(id, { type: 'error', message: 'Choose open ground inside the boundary.' });
-  } else if (queue.length >= 64) {
-    send(id, { type: 'error', message: 'Command queue full. Try again shortly.' });
-  } else {
-    queue.push(event);
-  }
-});
-
-async function step() {
-  // Serialize exports with moves so an export after a click includes it.
-  while (queue.length) {
-    const event = queue.shift()!;
-    if (event.type === 'export') {
-      send(event.id, { type: 'recording', recording: run.export(scenario, info) });
-      continue;
-    }
-    if (event.type !== 'move') continue;
-    const command = { tick: run.tick + 1, seq: run.commands.length + 1, point: event.point };
-    const start = performance.now();
-    const route = await request(command);
-    stats.lastWaitMs = performance.now() - start;
-    stats.totalWaitMs += stats.lastWaitMs;
-    stats.jobs++;
-    if (route) {
-      run.step({ command, route });
-      send(event.id, { type: 'accepted', seq: command.seq, tick: run.tick });
-      return;
-    }
-    send(event.id, { type: 'error', message: 'Destination unreachable. Existing route retained.' });
-    break;
-  }
-  run.step();
+function init(id: number) {
+  const { bounds, revision, walls, radius, scenario } = session.world;
+  observers.set(id, 1);
+  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius }, paused });
 }
 
-const period = 1000 / HZ;
-let windowStart = performance.now();
-let next = windowStart + period;
-let sent = 0;
-let costs: number[] = [];
-async function pump() {
+function focus(id: number, entity: number) {
+  const { crowd } = session;
+  send(id, { type: 'focus', entity, goal: crowd.goal(entity), route: crowd.route(entity),
+    waitTicks: crowd.waitTicks[entity - 1], trips: crowd.trips[entity - 1] });
+}
+
+function publish(id: number | null = null) {
+  const { tick, x, z, blockedBy } = session.crowd;
+  const body = encodePose(runId, tick, x, z, blockedBy);
+  net.postMessage({ id, body, replaceable: !paused }, [body]);
+  if (id !== null) focus(id, observers.get(id)!);
+  else for (const [client, entity] of observers) focus(client, entity);
+}
+
+function readings(commit = false) {
+  return monitor.read(session.crowd, paused, observers.size, events.length + moves.length, commit);
+}
+
+async function reset(scenario: Scenario) {
+  const { world, generationMs } = await request<{ world: Arena; generationMs: number }>(generation, scenario);
   const start = performance.now();
-  if (start < next) {
-    setTimeout(pump, Math.ceil(next - start));
-    return;
+  const routes = await request<Point[][]>(nav, { world });
+  const routeMs = performance.now() - start;
+  session = new Session(world, routes);
+  monitor = new Monitor(generationMs, routeMs);
+  moves.length = 0;
+  runId++;
+  paused = false;
+  for (const id of observers.keys()) init(id);
+  if (observers.size) {
+    publish();
+    send(null, { type: 'stats', stats: readings().latest });
   }
-  await step();
-  if (run.tick % EVERY === 0) {
-    send(null, { type: 'snapshot', tick: run.tick, entity: 1, position: run.position,
-      route: run.route, path: run.path, seq: run.commands.length, stats });
-    sent++;
+  next = performance.now() + period;
+}
+
+async function advance() {
+  const start = performance.now();
+  const event = moves.shift();
+  let input: { command: Move; route: Point[] } | undefined;
+  if (event) {
+    const { point, entity } = event;
+    const { crowd, world, commands } = session;
+    const command = { tick: crowd.tick + 1, seq: commands.length + 1, entity, point };
+    const from = { x: crowd.x[entity - 1], z: crowd.z[entity - 1] };
+    const result = await request<Omit<Move, 'point'> & { revision: string; route: Point[] | null }>(
+      nav, { revision: world.revision, command, from });
+    monitor.route(performance.now() - start);
+    if (result.revision !== world.revision || result.seq !== command.seq ||
+        result.tick !== command.tick || result.entity !== entity) {
+      throw new Error('Unexpected navigation result');
+    }
+    if (result.route) input = { command, route: result.route };
+    else reject(event.id, 'Destination unreachable. Existing route retained.');
   }
+
+  session.step(input);
+  if (event && input) {
+    const { tick, seq, entity } = input.command;
+    send(event.id, { type: 'accepted', tick, seq, entity });
+  }
+  const published = paused || session.tick % EVERY === 0;
+  if (published && observers.size) publish();
   next += period;
   const end = performance.now();
-  if (end > next) stats.late++;
-  costs.push(end - start);
-  const elapsed = end - windowStart;
-  if (elapsed >= 1000) {
-    const n = costs.length;
-    costs.sort((a, b) => a - b);
-    stats.hz = n * 1000 / elapsed;
-    stats.sentHz = sent * 1000 / elapsed;
-    stats.meanMs = costs.reduce((a, b) => a + b, 0) / n;
-    stats.p95Ms = costs[Math.ceil(n * 0.95) - 1];
-    stats.p99Ms = costs[Math.ceil(n * 0.99) - 1];
-    costs = [];
-    sent = 0;
-    windowStart = end;
-  }
-  // Service messages between catch-up steps. Do not skip logical time.
-  if (end >= next) setImmediate(pump);
-  else setTimeout(pump, Math.ceil(next - end));
+  monitor.step(end - start, paused ? 0 : end - next, published && observers.size > 0);
 }
-parentPort!.postMessage({ type: 'ready' });
+
+async function control(event: NetworkEvent) {
+  const { id } = event;
+  if (event.type === 'connect') {
+    init(id);
+    if (paused) publish(id);
+    send(id, { type: 'stats', stats: readings().latest });
+    return;
+  }
+  if (event.type === 'disconnect') {
+    observers.delete(id);
+    return;
+  }
+  if (!('runId' in event) || event.runId !== runId) return reject(id, 'Run changed. Please try again.');
+  if ('entity' in event && (event.entity < 1 || event.entity > session.world.scenario.count)) {
+    return reject(id, 'Unknown shape ID.');
+  }
+
+  switch (event.type) {
+    case 'select':
+      observers.set(id, event.entity);
+      return focus(id, event.entity);
+    case 'move':
+      if (!validGoal(session.world, event.point)) return reject(id, 'Choose open ground inside the boundary.');
+      moves.push(event);
+      return;
+    case 'export': {
+      const selected = observers.get(id) ?? 1;
+      send(id, { type: 'recording', recording: {
+        ...session.capture(), ...info, focus: selected,
+        inspection: inspect(session.crowd, selected), performance: { server: readings() },
+      } });
+      return;
+    }
+    case 'reset':
+      return reset(event.scenario);
+    case 'pause':
+      paused = true;
+      publish();
+      break;
+    case 'resume':
+      if (paused) next = performance.now() + period;
+      paused = false;
+      break;
+    case 'step':
+      if (!paused) return reject(id, 'Pause the simulation before stepping.');
+      await advance();
+      break;
+  }
+  send(null, { type: 'state', runId, paused, tick: session.tick });
+  send(null, { type: 'stats', stats: readings().latest });
+}
+
+async function pump() {
+  // Process a move before a subsequent export. While paused, a queued
+  // destination only enters the recording when step or resume commits it.
+  while (events.length && (paused || !moves.length)) await control(events.shift()!);
+  if (!paused && performance.now() >= next) await advance();
+  if (monitor.due()) send(null, { type: 'stats', stats: readings(true).latest });
+  const delay = paused ? 15 : Math.ceil(next - performance.now());
+  if (delay > 0) setTimeout(pump, delay);
+  else setImmediate(pump);
+}
+
+await reset(scenario);
+net.on('message', (event: NetworkEvent) => {
+  const size = events.length + moves.length;
+  if (size >= 64 && 'runId' in event && (event.type === 'move' || events.length >= 64)) {
+    return reject(event.id, 'Command queue full. Try again shortly.');
+  }
+  events.push(event);
+  monitor.peakQueue = Math.max(monitor.peakQueue, size + 1);
+});
+parentPort!.postMessage({ type: 'ready', revision: session!.world.revision });
 void pump();

@@ -16,7 +16,7 @@
 body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column }
 header, footer, button, .row, .section-title, .distances, .metrics { display: flex; align-items: center }
 header, footer { padding: 0 26px }
-header { height: 72px; border-bottom: 1px solid var(--line); gap: 11px }
+header { height: 64px; border-bottom: 1px solid var(--line); gap: 11px }
 .logo { width: 32px; color: var(--mint) }
 strong { font-size: 22px; letter-spacing: -1px }
 .stage, .tick, output, .distances, #build, #scenario { font-family: var(--mono) }
@@ -36,69 +36,108 @@ button:disabled { cursor: default; opacity: .55 }
 button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 main { display: grid; grid-template-columns: minmax(0,1fr) clamp(300px,24vw,355px); flex: 1 }
 #viewport { background: radial-gradient(ellipse at 50% 40%, #192d38, #0b121a 76%); position: relative; min-height: 480px; overflow: hidden }
-.heading, .tick, #hint { position: absolute; z-index: 1; pointer-events: none }
+.heading, .transport, .tools { position: absolute; z-index: 1; pointer-events: none }
 .heading { left: 30px; top: 26px }
 h1, h2 { margin: 0; font-weight: 600; letter-spacing: -.035em }
 h1 { font-size: 27px }
 #scenario { color: var(--muted); font-size: 12px; margin-top: 4px }
-.tick { top: 36px; right: 30px }
+.transport { top: 24px; right: 24px; display:flex; align-items:center; gap:8px; pointer-events:auto }
+.tick { margin-right: 10px }
 #tick { color: #e1eaf2; font-size: 14px; letter-spacing: 0 }
-#board { position: absolute; inset: 78px 0 45px }
+#board { position: absolute; inset: 84px 0 60px }
 canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: manipulation }
-#hint { text-align: center; bottom: 26px; width: 100%; padding: 0 15px; color: #becdd9; font-size: 13px }
+#hint { margin-left: auto; text-align: right; color: #becdd9; font-size: 13px }
 #hint.error { color: var(--gold) }
 aside { border-left: 1px solid var(--line); background: #141e28 }
-aside section { padding: clamp(22px,3.2vh,40px) 25px }
-.journey { border-bottom: 1px solid var(--line) }
+aside section { padding: clamp(15px,2.3vh,30px) 23px }
+.journey, .population { border-bottom: 1px solid var(--line) }
 .section-title, .row, .distances { justify-content: space-between }
-.section-title { margin-bottom: 19px }
+.section-title { margin-bottom: 12px }
 h2 { font-size: 18px }
 #status { font-size: 12px; font-weight: 550; color: var(--mint); background: #1d3a38; padding: 4px 10px; border-radius: 20px }
-.row { font-size: 13px; padding: 6px 0; color: #b6c3d0 }
+.row { font-size: 13px; padding: 4px 0; color: #b6c3d0 }
 output { color: var(--text); font-size: 13px }
 .entity::before, .target::before { height: 9px; width: 9px; vertical-align: 0 }
 .target::before { width: 6px; height: 6px; border: 2px solid var(--gold); background: transparent }
-.progress { margin-top: 18px; background: #2b3a47; height: 4px; border-radius: 3px; overflow: hidden }
-#progress { height: 100%; background: var(--mint); width: 0; transition: width .07s linear }
-.distances { margin: 10px 0 20px; font-size: 12px; color: var(--muted) }
-#cross { width: 100%; border: none; background: var(--mint); color: #082c28; height: 43px; font-size: 14px }
-.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 17px 22px; padding-bottom: 18px; margin-bottom: 11px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px }
-.metrics b { font: 500 24px/1.45 var(--mono); color: var(--text); letter-spacing: -.05em }
-footer { min-height: 42px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); gap: 22px }
+[hidden] { display: none !important }
+#pause, #restart { background: var(--mint); color: #0c302a; border-color: transparent }
+#pause { min-width: 84px }
+button[aria-pressed=true] { color: var(--mint); border-color: #377063 }
+kbd { color: var(--muted); font: 11px var(--mono); border: 1px solid #485865; padding: 1px 4px; border-radius: 3px }
+.tools {
+  bottom: 12px; left: 25px; right: 25px; pointer-events: auto;
+  display: flex; gap: 15px; align-items: center; color: #ccdae5; font-size: 13px;
+}
+.tools label { display: flex; align-items: center; gap: 5px; cursor: pointer }
+input[type=checkbox] { accent-color: var(--mint); width: 15px; height: 15px; cursor: pointer }
+#fit, #focus { font-size: 12px; padding: 7px 11px; white-space: nowrap }
+#find { display: flex; align-items: center; gap: 8px; color: #bfccda; font-size: 13px; margin-bottom: 8px }
+#find label { margin-right: auto }
+input[type=number], select {
+  border: 1px solid #40505e; border-radius: 6px; color: var(--text);
+  background: #0e1720; font: 14px var(--mono); padding: 7px 9px;
+}
+#entity { width: 82px; color: var(--gold) }
+#clients, #count { color: var(--muted); font-size: 12px }
+#longest { padding: 1px 0; border: 0; background: transparent; color: var(--gold); font: 13px var(--mono) }
+#longest:disabled { color: var(--text) }
+.metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px; padding-bottom: 12px; margin-bottom: 9px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px }
+.metrics b { font: 500 24px/1.4 var(--mono); color: var(--text); letter-spacing: -.05em }
+footer { min-height: 38px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); gap: 22px }
 .worker::before { width: 6px; height: 6px; vertical-align: 2px; margin-right: 6px }
 #build { margin-left: auto; font-size: 11px }
-@media (max-height: 790px) and (min-width: 761px) {
+dialog { color: var(--text); background: #141e28; border: 1px solid #415362; border-radius: 13px; width: min(400px,94vw); padding: 25px }
+dialog::backdrop { background: #020912ae }
+dialog label { display: grid; gap: 6px; margin-top: 15px }
+dialog p { margin: 20px 0; color: #b9c9d7 }
+.buttons { display: flex; gap: 10px; justify-content: flex-end }
+@media (max-height: 850px) and (min-width: 761px) {
   header { height: 56px }
-  footer { min-height: 34px }
-  aside section { padding: 16px 22px }
-  .section-title { margin-bottom: 10px }
-  .metrics { row-gap: 6px; padding-bottom: 11px; margin-bottom: 7px }
-  .row { padding: 4px 0 }
-  .progress { margin-top: 12px }
-  .distances { margin: 8px 0 14px }
+  footer { min-height: 32px }
+  aside section { padding: 13px 20px }
+  .section-title { margin-bottom: 8px }
+  .metrics { row-gap: 5px; padding-bottom: 9px; margin-bottom: 5px }
+  .row { padding: 3px 0 }
+  .metrics b { font-size: 22px }
+}
+@media (min-width: 761px) and (max-height: 720px) {
+  main { height: calc(100dvh - 88px); flex: none }
+  aside { overflow: auto }
+}
+@media (max-width: 1080px) {
+  .tools { flex-wrap: wrap; justify-content: center; row-gap: 6px }
+  #hint { flex-basis: 100%; text-align: center }
+  #board { bottom: 80px }
+  .heading { top: 18px; left: 18px }
+  h1 { font-size: 21px }
+  .transport { right: 18px; top: 14px }
+  .tick { position: absolute; right: 0; top: 43px; margin: 0 }
+  .stage, kbd { display: none }
 }
 @media (max-width: 760px) {
   main { display: block }
   header, footer { padding: 0 14px }
-  header { height: 58px; gap: 7px }
+  header { min-height: 58px; height: auto; gap: 7px; flex-wrap: wrap; padding-block: 9px }
   .logo { width: 25px }
   strong { font-size: 18px }
-  .stage { display: none }
   #connection { margin-right: 2px; font-size: 12px }
-  #export { font-size: 12px; padding: 8px 10px }
-  #viewport { min-height: 0; height: calc(55vw + 115px) }
-  #board { inset: 62px 0 34px }
-  #hint { bottom: 12px; font-size: 12px }
-  .heading { left: 18px; top: 12px }
-  h1 { font-size: 21px }
-  .tick { top: 18px; right: 18px }
+  header button, .transport button { font-size: 12px; padding: 7px 10px }
+  #viewport { min-height: 0; height: calc(58vw + 170px) }
+  #board { inset: 80px 0 90px }
+  #scenario { font-size: 11px }
+  #hint { font-size: 12px }
+  #pause { min-width: 64px }
+  .tick { top: 36px }
+  .heading { max-width: 52% }
   aside { border-left: none; border-top: 1px solid var(--line) }
-  aside section { padding: 19px 22px }
-  .section-title { margin-bottom: 12px }
+  aside section { padding: 18px 22px }
   footer { padding: 14px; gap: 8px 14px; flex-wrap: wrap }
   #build { width: 100%; margin-left: 0 }
 }
-@media (max-width: 385px) {
-  #export svg { display: none }
-  #connection::before { margin-right: 4px }
+@media (max-width: 543px) {
+  #connection { margin-right: 0; flex: 1; text-align: right }
+  header::after { content: ""; flex-basis: 100%; order: 1; height: 0; margin-bottom: -7px }
+  header button { order: 2 }
+  .tools { left: 6px; right: 6px; font-size: 12px; gap: 7px }
+  #export { margin-left: auto }
 }

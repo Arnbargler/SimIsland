@@ -1,166 +1,267 @@
 import { createScene } from './scene.js';
-import { advance, type World, type Point } from './world.js';
-import { HZ, type Snapshot, type ServerMessage } from './protocol.js';
+import { decodePose } from './poses.js';
+import { BrowserMeter } from './telemetry.js';
+import { HZ, type ServerMessage, type Stats } from './protocol.js';
+import type { Point } from './world.js';
 
 const el = (id: string) => document.getElementById(id)!;
-const cross = el('cross') as HTMLButtonElement;
-const download = el('export') as HTMLButtonElement;
-const coords = ({ x, z }: Point) => `${x.toFixed(1)}, ${z.toFixed(1)}`;
-function distance(points: Point[]) {
-  let sum = 0;
-  for (let i = 1; i < points.length; i++) {
-    sum += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
-  }
-  return sum;
+const button = (id: string) => el(id) as HTMLButtonElement;
+const input = (id: string) => el(id) as HTMLInputElement;
+const dialog = el('options') as HTMLDialogElement;
+const layout = el('layout') as HTMLSelectElement;
+const fmt = new Intl.NumberFormat('en-US');
+function show(id: string, value: string | number) {
+  const element = el(id);
+  if (element.textContent !== String(value)) element.textContent = String(value);
 }
+const coords = (x: number, z: number) => `${x.toFixed(1)}, ${z.toFixed(1)}`;
+const wait = (ticks: number) => (ticks / HZ).toFixed(2) + ' s';
+const prompt = 'Click a shape, then its destination · Scroll to zoom · Drag to pan';
 
 let scene: ReturnType<typeof createScene> | undefined;
-let world: World;
-let preview: Point[];
 let socket: WebSocket;
-let current: Snapshot | undefined;
-let previous: Snapshot | undefined;
-let lastArrival = 0;
-let frames = 0;
-let receipts = 0;
-let windowStart = performance.now();
-let hintTimer: number;
-const prompt = 'Click the grid to set a destination';
+let runId = 0, selected = 1, longest = 0, arrival = 0, hintTimer = 0;
+let paused = false;
+let waiting = 0;
+let current: ReturnType<typeof decodePose> | undefined;
+let previous: typeof current;
+let display: Float32Array = new Float32Array(0);
+let route: Point[] = [];
+let meter = new BrowserMeter();
 
 function hint(message: string, error = false) {
   window.clearTimeout(hintTimer);
-  el('hint').textContent = message;
+  show('hint', message);
   el('hint').classList.toggle('error', error);
-  if (socket.readyState === WebSocket.OPEN) {
-    hintTimer = window.setTimeout(() => hintDefault(), 3200);
+  if (socket.readyState === WebSocket.OPEN && message !== prompt) {
+    hintTimer = window.setTimeout(() => hint(prompt), 3500);
   }
 }
-function hintDefault() {
-  el('hint').textContent = prompt;
-  el('hint').classList.remove('error');
+
+function send(type: string, data = {}) {
+  if (socket.readyState === WebSocket.OPEN && runId) {
+    socket.send(JSON.stringify({ type, runId, ...data }));
+  }
+}
+
+function select(entity: number, zoom = false) {
+  if (!current || entity < 1 || entity > current.blocked.length) return;
+  selected = entity;
+  input('entity').value = String(entity);
+  route = [];
+  updateInspector(current);
+  send('select', { entity });
+  if (zoom) scene?.focus({ x: current.positions[entity * 2 - 2], z: current.positions[entity * 2 - 1] });
 }
 
 function move(point: Point | null) {
-  if (!current || socket.readyState !== WebSocket.OPEN) return;
   if (!point) return hint('Choose open ground inside the boundary.', true);
-  socket.send(JSON.stringify({ type: 'move', point }));
+  send('move', { entity: selected, point });
+  if (paused) hint('Destination queued. Step or resume to apply it.');
 }
 
-function crossingGoal(snapshot: Snapshot) {
-  const dest = snapshot.path.at(-1);
-  return dest && dest.x > 0 ? world.start : world.goal;
+function overlays() {
+  scene?.overlays(input('path').checked, input('collision').checked);
 }
-cross.onclick = () => { if (current) move(crossingGoal(current)); };
-download.onclick = () => {
-  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'export' }));
+
+function setPaused(value: boolean) {
+  if (paused !== value) meter.pauseChanged();
+  paused = value;
+  previous = undefined;
+  show('pause', paused ? 'Resume' : 'Pause');
+  button('step').disabled = !paused;
+  show('connection', paused ? 'Paused' : 'Live');
+  show('status', paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : 'Moving');
+}
+
+el('find').onsubmit = event => {
+  event.preventDefault();
+  input('entity').blur();
+  select(input('entity').valueAsNumber, true);
 };
-
-function show(snapshot: Snapshot) {
-  if (!scene) return;
-  receipts++;
-  lastArrival = performance.now();
-  previous = current;
-  current = snapshot;
-  const { tick, seq, path, route, position, stats } = snapshot;
-  const points = seq ? path : [world.start, ...preview];
-  if (seq !== previous?.seq) {
-    scene.drawPath(points);
-    el('goal').textContent = coords(points.at(-1)!);
+button('longest').onclick = () => select(longest, true);
+button('pause').onclick = () => send(paused ? 'resume' : 'pause');
+button('step').onclick = () => send('step');
+button('export').onclick = () => send('export');
+button('fit').onclick = () => scene?.reset();
+input('path').onchange = input('collision').onchange = overlays;
+button('settings').onclick = () => dialog.showModal();
+button('cancel').onclick = () => dialog.close();
+el('configure').onsubmit = event => {
+  event.preventDefault();
+  send('reset', { scenario: { version: 2, layout: layout.value,
+    seed: input('seed').valueAsNumber, count: input('population').valueAsNumber } });
+  dialog.close();
+};
+button('toggle').onclick = () => {
+  const panel = el('performance');
+  panel.hidden = !panel.hidden;
+  button('toggle').setAttribute('aria-pressed', String(!panel.hidden));
+};
+window.addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || dialog.open ||
+      (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox')) return;
+  if (e.key.toLowerCase() === 'b') button('toggle').click();
+  if (e.key.toLowerCase() === 'g') button('settings').click();
+  if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement)) {
+    e.preventDefault();
+    button('pause').click();
   }
-  const total = distance(points);
-  const left = seq ? distance([position, ...route]) : total;
-  el('progress').style.width = `${total ? (1 - left / total) * 100 : 100}%`;
-  el('distance').textContent = `${left.toFixed(2)} m left`;
-  el('speed').textContent = `${route.length ? world.speed : 0} m/s`;
-  el('status').textContent = !seq ? 'Ready' : route.length ? 'Moving' : 'Arrived';
-  el('action').textContent = !seq ? 'Run crossing' :
-    crossingGoal(snapshot) === world.start ? 'Return to start' : 'Cross to goal';
-  el('position').textContent = coords(position);
-  el('tick').textContent = tick.toLocaleString('en-US');
-  el('hz').textContent = stats.hz ? stats.hz.toFixed(1) : '—';
-  el('published').textContent = stats.sentHz ? stats.sentHz.toFixed(1) : '—';
-  el('mean').textContent = stats.hz ? stats.meanMs.toFixed(3) + ' ms' : '—';
-  el('p99').textContent = stats.hz ? stats.p99Ms.toFixed(3) + ' ms' : '—';
-  el('wait').textContent = stats.jobs ? stats.lastWaitMs.toFixed(2) + ' ms' : '—';
-  el('late').textContent = String(stats.late);
-  el('navigation').title = `${stats.jobs} move requests, ${stats.totalWaitMs.toFixed(2)} ms total wait`;
-  el('network').title = `${stats.clients} connected`;
-  el('simulation').title = `${tick} fixed steps`;
-  el('generation').title = `Compiled in ${stats.generationMs.toFixed(2)} ms`;
-  cross.disabled = false;
-  download.disabled = !seq;
+  if (e.key === '.') button('step').click();
+});
+
+function stats(s: Stats) {
+  show('hz', s.hz.toFixed(1));
+  show('published', s.sentHz.toFixed(1));
+  show('cost', `${s.meanMs.toFixed(2)} / ${s.p99Ms.toFixed(2)} ms`);
+  show('late', fmt.format(s.late));
+  show('moving', fmt.format(s.moving));
+  show('blocked', fmt.format(s.blocked));
+  show('completed', fmt.format(s.completed));
+  show('rss', Math.round(s.rssMiB) + ' MiB');
+  show('clients', s.clients + (s.clients === 1 ? ' client' : ' clients'));
+  longest = s.longestWaitId;
+  show('longest', longest ? `#${longest} · ${wait(s.longestWaitTicks)}` : '—');
+  button('longest').disabled = !longest;
+  el('navigation').title = `Initial routes ${s.initialRoutesMs} ms · ${s.jobs} redirects · last wait ${s.lastWaitMs} ms`;
+  el('network').title = `${s.clients} connected`;
+  el('simulation').title = `Step p95 ${s.p95Ms} ms · peak lag ${s.maxLagMs} ms`;
+  el('generation').title = `Compiled in ${s.generationMs} ms`;
+}
+
+function pose(data: ArrayBuffer) {
+  const frame = decodePose(data);
+  if (!scene || frame.runId !== runId) return;
+  arrival = performance.now();
+  meter.packet(data.byteLength, frame.tick, paused);
+  previous = paused ? undefined : current;
+  current = frame;
+  updateInspector(frame);
+  show('tick', fmt.format(frame.tick));
+  button('focus').disabled = false;
+}
+
+function updateInspector(frame: ReturnType<typeof decodePose>) {
+  const i = selected - 1;
+  const blocker = frame.blocked[i];
+  show('position', coords(frame.positions[i * 2], frame.positions[i * 2 + 1]));
+  show('blocker', blocker === -1 ? 'Wall' : blocker ? '#' + blocker : '—');
 }
 
 function frame(now: number) {
   if (scene && current) {
-    let position = current.position;
-    if (previous && previous.seq === current.seq && previous.route.length) {
-      // Interpolate along the polyline so a frame never cuts through a corner.
-      const elapsed = Math.max(0, now - lastArrival) / 1000;
-      const span = (current.tick - previous.tick) / HZ;
-      position = advance(previous.position, previous.route, world.speed * Math.min(span, elapsed)).position;
-    }
-    scene.render(position);
-    frames++;
-    const ms = now - windowStart;
-    if (ms >= 1000) {
-      el('fps').textContent = String(Math.round(frames * 1000 / ms));
-      el('received').textContent = (receipts * 1000 / ms).toFixed(1);
-      frames = receipts = 0;
-      windowStart = now;
-    }
+    if (previous && current.tick > previous.tick) {
+      const t = Math.min(1, Math.max(0, now - arrival) * HZ / (1000 * (current.tick - previous.tick)));
+      for (let i = 0; i < display.length; i++) {
+        display[i] = previous.positions[i] + (current.positions[i] - previous.positions[i]) * t;
+      }
+    } else display.set(current.positions);
+    scene.render(display, current.blocked, selected, route);
+    meter.frame(now);
   }
   requestAnimationFrame(frame);
 }
 
+// Sample independently from render callbacks to retain slow or hidden frames.
+setInterval(() => {
+  if (!current) return;
+  const s = meter.sample(current.tick, paused);
+  if (!s) return;
+  show('fps', Math.round(s.fps));
+  show('received', s.receivedHz.toFixed(1));
+  show('gap', s.maxGapMs.toFixed(1) + ' ms');
+}, 100);
+
 function receive(message: ServerMessage) {
-  if (message.type === 'init') {
-    world = message.world;
-    preview = message.preview;
-    scene?.dispose();
-    try {
-      scene = createScene(el('board'), world, move);
-    } catch (error) {
-      scene = undefined;
-      console.error(error);
-      el('hint').textContent = 'Could not start WebGL 2. Check browser hardware acceleration.';
-      return;
+  switch (message.type) {
+    case 'init': {
+      runId = message.runId;
+      const { count, seed } = message.scenario;
+      const { minX, maxX, minZ, maxZ } = message.world.bounds;
+      meter = new BrowserMeter();
+      current = previous = undefined;
+      selected = 1;
+      waiting = 0;
+      route = [];
+      display = new Float32Array(2 * count);
+      input('entity').value = '1';
+      input('entity').max = String(count);
+      input('population').value = String(count);
+      input('seed').value = String(seed);
+      layout.value = message.scenario.layout;
+      dialog.close();
+      scene?.dispose();
+      try {
+        scene = createScene(el('board'), message.world, count, select, move);
+      } catch (error) {
+        scene = undefined;
+        console.error(error);
+        show('hint', 'Could not start WebGL 2. Check browser hardware acceleration.');
+        return;
+      }
+      overlays();
+      show('title', layout.selectedOptions[0].text);
+      show('scenario', `${maxX - minX} × ${maxZ - minZ} m · Seed ${seed}`);
+      show('count', fmt.format(count) + (count === 1 ? ' shape' : ' shapes'));
+      show('build', `${message.build} · Node ${message.runtime}`);
+      for (const id of ['pause', 'export', 'settings']) button(id).disabled = false;
+      for (const id of ['fps', 'received', 'gap']) show(id, '—');
+      setPaused(message.paused);
+      document.body.classList.add('live');
+      hint(prompt);
+      break;
     }
-    el('title').textContent = message.scenario.name;
-    const { minX, maxX, minZ, maxZ } = world.bounds;
-    el('scenario').textContent = `${maxX - minX} × ${maxZ - minZ} m  ·  Seed ${message.scenario.seed}`;
-    el('build').textContent = `${message.build}  ·  Node ${message.runtime}`;
-    el('connection').textContent = 'Live';
-    document.body.classList.add('live');
-    hintDefault();
-    windowStart = performance.now();
-    frames = receipts = 0;
-  } else if (message.type === 'snapshot') {
-    show(message);
-  } else if (message.type === 'error') {
-    hint(message.message, true);
-  } else if (message.type === 'accepted') {
-    hint(`Destination accepted at tick ${message.tick.toLocaleString('en-US')}`);
-  } else if (message.type === 'recording') {
-    const { recording } = message;
-    const link = document.createElement('a');
-    link.download = `simisland-${recording.scenario.seed}-tick-${recording.stopTick}.json`;
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(recording, null, 2)], { type: 'application/json' }));
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 15000);
-    hint(`Replay exported through tick ${recording.stopTick.toLocaleString('en-US')}`);
+    case 'state':
+      setPaused(message.paused);
+      show('tick', fmt.format(message.tick));
+      break;
+    case 'stats':
+      stats(message.stats);
+      break;
+    case 'focus':
+      if (message.entity !== selected) break;
+      route = message.route;
+      waiting = message.waitTicks;
+      show('goal', coords(message.goal.x, message.goal.z));
+      show('trips', message.trips);
+      show('status', paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : 'Moving');
+      break;
+    case 'error':
+      hint(message.message, true);
+      break;
+    case 'accepted':
+      hint(`Shape #${message.entity} redirected at tick ${fmt.format(message.tick)}`);
+      break;
+    case 'recording': {
+      const { recording } = message;
+      recording.performance.client = meter.report(recording.stopTick, paused);
+      const link = document.createElement('a');
+      link.download = `simisland-${recording.scenario.layout}-${recording.scenario.seed}-tick-${recording.stopTick}.json`;
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(recording, null, 2)], { type: 'application/json' }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 15000);
+      hint(`Replay and performance exported through tick ${fmt.format(recording.stopTick)}`);
+      break;
+    }
   }
 }
 
 function connect() {
   socket = new WebSocket(`ws://${location.host}/live`);
-  socket.onmessage = event => receive(JSON.parse(event.data));
+  socket.binaryType = 'arraybuffer';
+  socket.onmessage = event => {
+    if (event.data instanceof ArrayBuffer) return pose(event.data);
+    const message: ServerMessage = JSON.parse(event.data);
+    if (message.type !== 'recording') meter.packet(event.data.length);
+    receive(message);
+  };
   socket.onclose = () => {
+    runId = 0;
     current = previous = undefined;
-    cross.disabled = download.disabled = true;
+    for (const id of ['settings', 'step', 'pause', 'export', 'focus', 'longest']) button(id).disabled = true;
     document.body.classList.remove('live');
-    el('connection').textContent = 'Offline';
-    el('status').textContent = 'Offline';
+    show('connection', 'Offline');
+    show('status', 'Offline');
     hint('Connection lost. Retrying…', true);
     window.setTimeout(connect, 1500);
   };

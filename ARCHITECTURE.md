@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-This is the design for the first implementation. The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. The mechanisms below are engineering choices we can revise with evidence.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. The [Stage 1 handoff](STAGE-1.md) distinguishes the implemented movement benchmark from the longer-term designs below.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -50,7 +50,7 @@ Civil time advances by the configured amount per physical step. Changing it affe
 
 ### What a replay must recover
 
-Record from tick zero. Include the build and runtime, format versions, map identity and reproducible starting data, seed, settings, accepted inputs with their tick and order, and the stop tick. Capture any external result used by the simulation, including a model intention, its effective tick or a fallback. Replay uses the recording without a live model or network. Include changes to observer regions when they alter simulation detail. Omit camera smoothing, rendered frames and inspector focus.
+Record from tick zero. Include the build and runtime, format versions, map identity and reproducible starting data, seed, settings, accepted inputs with their tick and order, and the stop tick. Capture any external result used by the simulation, including a model intention, its effective tick or a fallback. Replay uses the recording without a live model or network. Include changes to observer regions when they alter simulation detail. Camera smoothing and rendered frames stay outside replay. Include inspector focus and performance samples as diagnostic metadata only.
 
 Periodically digest canonical state in stable ID order, including timers, random stream positions, outstanding logical requests, resources and claims. Exclude wall time, worker completion timing, transport buffers and diagnostics. Compare the first mismatching checkpoint and narrow to the first divergent tick and entity. Require matches on the same build and runtime. Across intentional rule changes, check the expected incident outcomes. Keep private recordings out of Git.
 

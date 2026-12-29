@@ -13,7 +13,7 @@ const app = await startServer({ host, port, navDelay, onFailure(error) {
   console.error(error);
   process.exitCode = 1;
 } });
-console.log(`SimIsland  ${app.info.build}  Node ${app.info.runtime}  ${app.world.revision}
+console.log(`SimIsland  ${app.info.build}  Node ${app.info.runtime}  ${app.revision}
 Generation, navigation, simulation and networking ready
 Listening on ${host} port ${app.port}`);
 if (host === '0.0.0.0' || host === '::') {

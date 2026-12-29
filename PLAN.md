@@ -2,7 +2,9 @@
 
 **Functional before pretty.** Prove movement and replay with simple shapes. Then build one neighbourhood that works for an entire day and see if the same rules can run a city for a week. A fast city where nobody eats fails.
 
-[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [First implementation brief](#first-implementation-brief)
+[Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Stage 1 results](STAGE-1.md)
+
+**Stage 1 is implemented and awaiting LAN review.** Run both 1,000-shape scenarios using the [Thinker checklist](README.md#thinker-checklist). Verify the exported performance readings and replay before moving to the editor.
 
 ## What starts fresh
 
@@ -75,11 +77,11 @@ Repeat the chair case when adding distance-based simulation. Have two players ap
 
 ## First implementation brief
 
-**Stage 0 is implemented and awaiting review.** See the [test results](STAGE-0.md) and [Thinker checklist](README.md#thinker-checklist). The acceptance criteria below cover one moving shape.
+**Stage 0 passed its initial review.** The first LAN recording matched all 57 checkpoints through tick 3,248. See the [original measurements](STAGE-0.md). The acceptance criteria below cover the original one-shape experiment.
 
 1. Document clean installation, start, test and headless replay commands. Serve the browser locally. Report the running build, runtime, scenario, seed and tick.
 2. Start the four workers described in [runtime and ownership](ARCHITECTURE.md#runtime-and-ownership). Generate a bounded world with one obstacle. Send a destination from the browser, plan around the obstacle, advance in fixed steps and show the movement.
 3. Record the accepted command and export a replay. Run it offline with no browser. Require matching state digests at the same ticks on the same build and runtime. Change the destination and require a detected difference.
 4. Delay a navigation result and verify the same outcome with the wait visible in timing data. Report worker activity, step times, publication and receipt rates, displayed FPS and known limitations.
 
-Hand off the tested commit on `main` with a short Thinker checklist. Review the result before scaling to 1,000 shapes in stage 1. Keep residents, detailed assets and the editor out of this first build.
+The [Stage 1 handoff](STAGE-1.md) describes how these checks scale to 1,000 shapes. Residents, detailed assets and the editor remain in later stages.

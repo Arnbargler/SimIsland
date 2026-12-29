@@ -1,15 +1,17 @@
 import { MessageChannel, Worker, type MessagePort } from 'node:worker_threads';
 import { identify } from './build.js';
-import { scenario, type World } from './world.js';
+import { defaultScenario } from './protocol.js';
+import type { Scenario } from './arena.js';
 
 interface Options {
   host: string;
   port: number;
   navDelay: number;
+  scenario?: Scenario;
   onFailure?: (error: Error) => void;
 }
 
-export async function startServer({ host, port, navDelay, onFailure }: Options) {
+export async function startServer({ host, port, navDelay, onFailure, scenario = defaultScenario }: Options) {
   const workers: Worker[] = [];
   let stopping = false;
   let running = false;
@@ -44,21 +46,19 @@ export async function startServer({ host, port, navDelay, onFailure }: Options) 
 
   try {
     const info = identify();
-    const generation = spawn('generation');
-    generation.postMessage(scenario);
-    const { world, generationMs } = await firstMessage<{ world: World; generationMs: number }>(generation);
-
+    const generation = new MessageChannel();
     const nav = new MessageChannel();
     const net = new MessageChannel();
-    spawn('navigation', { world, navDelay, sim: nav.port1 }, [nav.port1]);
+    spawn('generation', { sim: generation.port1 }, [generation.port1]);
+    spawn('navigation', { navDelay, sim: nav.port1 }, [nav.port1]);
     const simulation = spawn('simulation', {
-      scenario, info, world, generationMs, nav: nav.port2, net: net.port1,
-    }, [nav.port2, net.port1]);
-    await firstMessage(simulation);
+      scenario, info, generation: generation.port2, nav: nav.port2, net: net.port1,
+    }, [generation.port2, nav.port2, net.port1]);
+    const { revision } = await firstMessage<{ revision: string }>(simulation);
     const network = spawn('network', { host, port, sim: net.port2 }, [net.port2]);
     const address = await firstMessage<{ port: number }>(network);
     running = true;
-    return { port: address.port, world, scenario, info, close };
+    return { port: address.port, revision, scenario, info, close };
   } catch (error) {
     await close();
     throw error;

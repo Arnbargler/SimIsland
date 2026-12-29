@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SimIsland · Crossing</title>
+  <title>SimIsland · Movement</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
@@ -15,44 +15,84 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 0</span>
+    <strong>SimIsland</strong><span class="stage">Stage 1</span>
     <span id="connection">Connecting</span>
+    <button id="settings" disabled>Scenario <kbd>G</kbd></button>
+    <button id="toggle" aria-pressed="true">Stats <kbd>B</kbd></button>
     <button id="export" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Export replay</button>
   </header>
   <main>
     <section id="viewport" aria-label="Live simulation">
       <div class="heading">
-        <h1 id="title">Crossing</h1>
+        <h1 id="title">Open space</h1>
         <div id="scenario">Loading scenario…</div>
       </div>
-      <div class="tick">Tick <span id="tick">0</span></div>
+      <div class="transport">
+        <div class="tick">Tick <span id="tick">0</span></div>
+        <button id="pause" disabled>Pause</button>
+        <button id="step" disabled>Step</button>
+      </div>
       <div id="board"></div>
-      <div id="hint" role="status">Connecting to simulation…</div>
+      <div class="tools">
+        <label><input type="checkbox" id="path" checked> Route</label>
+        <label><input type="checkbox" id="collision"> Collision</label>
+        <button id="fit">Fit view</button>
+        <span id="hint" role="status">Connecting to simulation…</span>
+      </div>
     </section>
     <aside>
       <section class="journey">
-        <div class="section-title"><h2>Journey</h2><span id="status">Waiting</span></div>
-        <div class="row"><span class="entity">Shape 01</span><output id="position">—</output></div>
+        <div class="section-title"><h2>Shape inspector</h2><span id="status">Waiting</span></div>
+        <form id="find">
+          <label for="entity">Shape ID</label>
+          <input type="number" id="entity" min="1" max="1000" value="1" required>
+          <button id="focus" disabled>Locate</button>
+        </form>
+        <div class="row"><span>Position</span><output id="position">—</output></div>
         <div class="row"><span class="target">Destination</span><output id="goal">—</output></div>
-        <div class="progress"><div id="progress"></div></div>
-        <div class="distances"><span id="distance">—</span><span id="speed">—</span></div>
-        <button id="cross" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6 3.5v17l14-8.5z"/></svg><span id="action">Run crossing</span></button>
+        <div class="row"><span>Trips completed</span><output id="trips">—</output></div>
+        <div class="row"><span>Blocked by</span><output id="blocker">—</output></div>
       </section>
-      <section class="performance">
-        <div class="section-title"><h2>Performance</h2></div>
+      <section class="population">
+        <div class="section-title"><h2>Population</h2><span id="count"></span></div>
+        <div class="row"><span>Moving</span><output id="moving">—</output></div>
+        <div class="row"><span>Blocked</span><output id="blocked">—</output></div>
+        <div class="row"><span>All completed trips</span><output id="completed">—</output></div>
+        <div class="row"><span>Longest current wait</span><button id="longest" disabled>—</button></div>
+      </section>
+      <section class="performance" id="performance">
+        <div class="section-title"><h2>Performance</h2><span id="clients"></span></div>
         <div class="metrics">
           <div>Simulation<div><b id="hz">—</b> Hz</div></div>
           <div>Display<div><b id="fps">—</b> FPS</div></div>
           <div>Published<div><b id="published">—</b> Hz</div></div>
           <div>Received<div><b id="received">—</b> Hz</div></div>
         </div>
-        <div class="row"><span>Step mean</span><output id="mean">—</output></div>
-        <div class="row"><span>Step p99</span><output id="p99">—</output></div>
-        <div class="row"><span>Last route wait</span><output id="wait">—</output></div>
+        <div class="row"><span>Step mean / p99</span><output id="cost">—</output></div>
         <div class="row"><span>Late ticks</span><output id="late">—</output></div>
+        <div class="row"><span>Max gap this sample</span><output id="gap">—</output></div>
+        <div class="row"><span>Server memory</span><output id="rss">—</output></div>
       </section>
     </aside>
   </main>
+  <dialog id="options" aria-labelledby="settings-title">
+    <form id="configure">
+      <h2 id="settings-title">Scenario settings</h2>
+      <label>Layout
+        <select id="layout">
+          <option value="open">Open space</option>
+          <option value="passage">Crowded passage</option>
+        </select>
+      </label>
+      <label>Shapes · 1 to 1,000<input id="population" type="number" min="1" max="1000" required></label>
+      <label>Seed<input id="seed" type="number" min="0" max="4294967295" required></label>
+      <p>Starting a new run resets the world for everyone. Export any replay you want to keep first.</p>
+      <div class="buttons">
+        <button type="button" id="cancel">Cancel</button>
+        <button type="submit" id="restart">Start new run</button>
+      </div>
+    </form>
+  </dialog>
   <footer>
     <span class="worker" id="generation">Generation</span>
     <span class="worker" id="navigation">Navigation</span>
