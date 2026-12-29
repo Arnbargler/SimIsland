@@ -13,6 +13,7 @@ const root = new URL('../../../', import.meta.url);
 const files = new Map([
   ['/', 'public/index.html'],
   ['/style.css', 'public/style.css'],
+  ['/network.js', 'dist/src/network.js'],
   ['/map.js', 'dist/src/map.js'],
   ['/editor.js', 'dist/src/editor.js'],
   ['/editor.css', 'public/editor.css'],

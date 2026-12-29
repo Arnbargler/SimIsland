@@ -1,5 +1,5 @@
-import { createEditor } from './editor.js';
-import { starterMap, type IslandMap } from './map.js';
+import { createEditor, mapSummary } from './editor.js';
+import { networkMap, type IslandMap } from './map.js';
 import { createScene } from './scene.js';
 import { decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
@@ -30,7 +30,7 @@ let previous: typeof current;
 let display: Float32Array = new Float32Array(0);
 let route: Point[] = [];
 let meter = new BrowserMeter();
-let islandMap = starterMap();
+let islandMap = networkMap();
 let activeLayout = 'island';
 let seed = 42, population = 1000, draftRun = 0;
 let applying: IslandMap | undefined;
@@ -242,8 +242,7 @@ function receive(message: ServerMessage) {
       }
       overlays();
       show('title', map ? 'Island district' : layout.selectedOptions[0].text);
-      const size = map ? `1 km² · ${map.roads.length} street${map.roads.length === 1 ? '' : 's'} · ${map.lots.length} lot${map.lots.length === 1 ? '' : 's'}`
-        : `${maxX - minX} × ${maxZ - minZ} m`;
+      const size = map ? mapSummary(map) : `${maxX - minX} × ${maxZ - minZ} m`;
       show('scenario', `${size} · Seed ${seed}`);
       show('count', fmt.format(count) + (count === 1 ? ' shape' : ' shapes'));
       show('build', `${message.build} · Node ${message.runtime}`);

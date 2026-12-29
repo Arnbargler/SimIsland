@@ -11,7 +11,7 @@ function compile(map: IslandMap, count = 10) {
 }
 
 test('starter district and reloaded placements produce the same world and seed', () => {
-  const original = generateArena(defaultScenario);
+  const original = generateArena({ ...defaultScenario, map: starterMap() });
   assert.deepEqual(original.bounds, { minX: -500, minZ: -500, maxX: 500, maxZ: 500 });
   const map = starterMap();
   assert.equal(map.roads.length, 1);

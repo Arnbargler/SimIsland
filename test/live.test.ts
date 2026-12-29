@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
-import { starterMap } from '../src/map.js';
+import { networkMap, starterMap } from '../src/map.js';
 import { decodePose } from '../src/poses.js';
 import type { Request, ServerMessage } from '../src/protocol.js';
 import { verify } from '../src/replay.js';
@@ -139,7 +139,7 @@ test('island edits preserve a rejected run and publish a replayable replacement 
     await app.close();
   });
 
-  for (const file of ['map.js', 'editor.js', 'editor.css']) {
+  for (const file of ['map.js', 'network.js', 'editor.js', 'editor.css']) {
     const asset = await fetch(`http://127.0.0.1:${app.port}/${file}`, { signal: t.signal });
     assert.equal(asset.status, 200, file);
     assert.match(asset.headers.get('content-type') ?? '', file.endsWith('.css') ? /css/ : /javascript/);
@@ -199,4 +199,44 @@ test('island edits preserve a rejected run and publish a replayable replacement 
   assert.equal(verify(recording).tick, tick);
   recording.scenario = scenario;
   assert.throws(() => verify(recording), /revision mismatch|diverged/i);
+});
+
+test('live network rejects a clipped junction, then applies a new arm and replays a crossing', {
+  timeout: 20_000,
+}, async t => {
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0 });
+  const driver = connect(app.port, t.signal);
+  const observer = connect(app.port, t.signal);
+  t.after(async () => { driver.close(); observer.close(); await app.close(); });
+  const initial = await driver.next('init');
+  assert.deepEqual(initial.scenario.map, networkMap());
+  assert.deepEqual(await observer.next('init'), initial);
+  const scenario = structuredClone(initial.scenario);
+  const road = { id: 6, axis: 'z' as const, x: -200, z: 19, length: 160, crossing: 0 };
+  scenario.map!.roads.push(road);
+  driver.send({ type: 'reset', runId: initial.runId, scenario });
+  assert.ok((await driver.next('error')).message);
+  driver.send({ type: 'export', runId: initial.runId });
+  assert.equal((await driver.next('recording')).recording.revision, initial.world.revision);
+  road.z = 20;
+  driver.send({ type: 'reset', runId: initial.runId, scenario });
+  const next = await driver.next('init');
+  const { runId } = next;
+  assert.deepEqual(await observer.next('init'), next);
+  assert.deepEqual(next.scenario, scenario);
+  assert.notEqual(next.world.revision, initial.world.revision);
+  driver.send({ type: 'pause', runId });
+  await driver.next('state');
+  driver.send({ type: 'move', runId, entity: 50, point: { x: -200, z: -60 } });
+  assert.ok((await driver.next('error')).message);
+  const point = { x: -200, z: -44 };
+  driver.send({ type: 'move', runId, entity: 50, point });
+  driver.send({ type: 'step', runId });
+  await driver.next('accepted');
+  await driver.next('pose');
+  observer.send({ type: 'export', runId });
+  const { recording } = await observer.next('recording');
+  assert.equal(recording.commands.length, 1);
+  assert.deepEqual(recording.commands[0].point, point);
+  assert.equal(verify(recording).tick, recording.stopTick);
 });

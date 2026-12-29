@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 import WebSocket from 'ws';
-import { crossingTestMap, starterMap } from './map.js';
+import { crossingTestMap, networkMap, starterMap } from './map.js';
 import type { Layout } from './arena.js';
 import { decodePose } from './poses.js';
 import { EVERY, type ServerMessage } from './protocol.js';
@@ -10,18 +10,20 @@ import { startServer } from './supervisor.js';
 
 const seconds = Number(process.env.BENCH_SECONDS ?? 18);
 const navDelay = Number(process.env.NAV_DELAY_MS ?? 0);
+const fixtures = { island: starterMap, open: null, passage: null, crossing: crossingTestMap, network: networkMap };
+type Fixture = keyof typeof fixtures;
 const layout = process.env.BENCH_LAYOUT;
 const clients = process.env.BENCH_CLIENTS;
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && seconds <= 60, 'BENCH_SECONDS must be 1–60');
 assert.ok(Number.isInteger(navDelay) && navDelay >= 0 && navDelay <= 5000, 'NAV_DELAY_MS must be 0–5000');
-assert.ok(!layout || ['open', 'passage', 'island', 'crossing'].includes(layout),
-  'BENCH_LAYOUT must be open, passage, island or crossing');
+assert.ok(!layout || Object.hasOwn(fixtures, layout),
+  'BENCH_LAYOUT must be open, passage, island, crossing or network');
 assert.ok(!clients || clients === '2' || clients === '4', 'BENCH_CLIENTS must be 2 or 4');
 
-async function measure(fixture: Layout | 'crossing', count: number) {
-  const layout = fixture === 'crossing' ? 'island' : fixture;
-  const scenario = { version: 2 as const, layout, seed: 42, count: 1000,
-    ...(layout === 'island' ? { map: fixture === 'crossing' ? crossingTestMap() : starterMap() } : {}) };
+async function measure(fixture: Fixture, count: number) {
+  const map = fixtures[fixture]?.();
+  const layout: Layout = fixture === 'open' || fixture === 'passage' ? fixture : 'island';
+  const scenario = { version: 2 as const, layout, seed: 42, count: 1000, ...(map ? { map } : {}) };
   const app = await startServer({ host: '127.0.0.1', port: 0, navDelay, scenario });
   const signal = AbortSignal.timeout(seconds * 1000 + navDelay + 15000);
   const peers = Array.from({ length: count }, () => {
@@ -115,8 +117,8 @@ async function measure(fixture: Layout | 'crossing', count: number) {
   }
 }
 
-for (const fixture of ['island', 'open', 'passage', 'crossing'] as const) {
-  if (layout ? layout !== fixture : fixture === 'crossing') continue;
+const selected: Fixture[] = layout ? [layout as Fixture] : ['island', 'open', 'passage'];
+for (const fixture of selected) {
   for (const n of [2, 4]) {
     if (!clients || n === Number(clients)) await measure(fixture, n);
   }

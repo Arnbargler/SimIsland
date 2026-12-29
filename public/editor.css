@@ -28,7 +28,7 @@
   color: #bfccda;
   font-size: 13px;
 }
-#editor .map-head small, #editor .map-actions span { margin-right: auto }
+#editor .map-summary, #editor .map-actions span { margin-right: auto }
 #editor .map-bar { border-top: 1px solid var(--line); padding-block: 10px; gap: 6px }
 #editor .map-bar button { border-color: transparent; background: transparent }
 #editor .map-bar button:hover:not(:disabled) { background: #253645 }
@@ -55,10 +55,15 @@
 #editor .map-help output { font: 500 13px system-ui; color: var(--mint) }
 #editor .map-help output.error { color: var(--gold) }
 #editor .map-help span { color: var(--muted); font-size: 12px }
+@media (max-width: 1080px) {
+  #editor .map-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; width: 100% }
+  #editor .map-head button { flex: auto }
+  #editor .map-help span { display: none }
+}
 @media (max-width: 780px) {
   #editor { width: 100vw; height: 100dvh; border: 0; border-radius: 0 }
+  #editor[open] { grid-template-rows: auto auto minmax(140px, 1fr) auto auto }
   #editor .map-head, #editor .map-actions, #editor .map-bar, #editor .map-help { gap: 4px; padding: 8px }
-  #editor .map-head small { order: 1; width: 100% }
   #editor .map-actions span { width: 100%; margin-bottom: 6px }
   #editor h2 { margin-right: auto; font-size: 17px }
   #editor button { padding: 7px; font-size: 12px; gap: 4px }
@@ -66,12 +71,14 @@
   #editor .map-zoom { top: 6px; right: 6px }
   #editor .map-actions [data-action="cancel"] { margin-left: auto }
 }
-@media (max-width: 480px) {
-  #editor .map-head small { order: 0; width: 66%; margin-right: 0; text-align: right }
-  #editor .map-head button { flex: auto }
+@media (max-width: 660px) {
+  #editor .map-head { display: grid; grid-template-columns: repeat(3, 1fr) }
+  #editor .map-summary { grid-column: 1 / -1 }
+  #editor .map-help output { min-height: 2lh }
 }
 @media (max-width: 374px) {
-  #editor .map-head button { flex: 1 0 45% }
+  #editor .map-head { grid-template-columns: repeat(2, 1fr) }
+  #editor .map-head small { font-size: 12px }
   #editor .map-bar button { padding-inline: 4px }
   #editor button svg { display: none }
 }

@@ -1,4 +1,4 @@
-import { crossingWidth, laneWidth, sidewalkWidth, streetPoint, type Road } from './map.js';
+import { crossingWidth, laneWidth, sidewalkWidth, streetPoint, type StreetPassages } from './network.js';
 import { clearSegment, turnMargin, type Waypoint } from './navigation.js';
 import type { Arena } from './arena.js';
 import type { Point } from './world.js';
@@ -7,19 +7,19 @@ interface Traversal { t: number; entry: Point; exit: Point }
 
 // Detect a complete traverse in street-local coordinates. A journey that
 // starts or ends on the stripes keeps its original approach to that point.
-function traversal(road: Road, a: Point, b: Point, offset: number): Traversal | undefined {
+function traversal({ road, offsets, openStart, openEnd }: StreetPassages, a: Point, b: Point, offset: number): Traversal | undefined {
   const along = road.axis, across = along === 'x' ? 'z' : 'x';
   const start = a[across] - road[across], end = b[across] - road[across];
   if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) return;
   const t = start / (start - end);
   const hit = a[along] + t * (b[along] - a[along]) - road[along];
-  let center = road.crossing;
   const half = crossingWidth / 2;
-  if (Math.abs(hit - center) > half) {
+  let center = offsets.find(at => Math.abs(hit - at) <= half);
+  if (center === undefined) {
     // Routes around the end of a road also share a pair of graph corners.
     // Give them the same passing space on open ground, if it fits.
     const beyond = Math.abs(hit) - road.length / 2;
-    if (beyond < 0 || beyond > half) return;
+    if (beyond < 0 || beyond > half || !(hit < 0 ? openStart : openEnd)) return;
     center = Math.sign(hit) * (road.length / 2 + half);
   }
   const right = Math.sign(end) * (along === 'x' ? -1 : 1);
@@ -33,7 +33,7 @@ function traversal(road: Road, a: Point, b: Point, offset: number): Traversal | 
 // preference per walker spreads both streams across the available width.
 // Each guide is optional. If an obstacle or the island edge cuts off any
 // approach, retain the original swept route, including its final destination.
-export function throughCrossings(arena: Arena, roads: Road[], from: Point, route: Point[], preference: number) {
+export function throughCrossings(arena: Arena, passages: StreetPassages[], from: Point, route: Point[], preference: number) {
   const margin = arena.radius * 2;
   const offset = margin + preference * (crossingWidth / 2 - 2 * margin);
   const clear = (a: Point, b: Point) => clearSegment(arena, a.x, a.z, b.x, b.z);
@@ -42,7 +42,7 @@ export function throughCrossings(arena: Arena, roads: Road[], from: Point, route
   for (let i = 0; i < route.length; i++) {
     const b = route[i];
     const legs: Traversal[] = [];
-    for (const road of roads) {
+    for (const road of passages) {
       const pass = traversal(road, a, b, offset);
       if (pass) legs.push(pass);
     }

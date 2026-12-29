@@ -1,15 +1,6 @@
-import type { Point, Rect } from './world.js';
-
-// Map files contain placements in metres. Both the browser and the server
-// derive all surfaces from these definitions, including after a rotation.
-export interface Road {
-  id: number;
-  x: number;
-  z: number;
-  axis: 'x' | 'z';
-  length: number;
-  crossing: number; // signed distance from the centre along the street
-}
+import type { Rect } from './world.js';
+import { crossingWidth, halfStreet, junctionsFor, overlaps, roadGeometry, streetPoint, strip, type Road } from './network.js';
+export { crossingWidth, halfStreet, laneWidth, roadGeometry, sidewalkWidth, streetPoint, type Road } from './network.js';
 
 export interface Lot {
   id: number;
@@ -24,10 +15,6 @@ export interface IslandMap { version: 1; roads: Road[]; lots: Lot[] }
 
 export const bounds: Rect = { minX: -500, minZ: -500, maxX: 500, maxZ: 500 };
 export const districtMargin = 40;
-export const laneWidth = 4;
-export const sidewalkWidth = 6;
-export const crossingWidth = 12;
-export const halfStreet = laneWidth + sidewalkWidth;
 
 export function starterMap(): IslandMap {
   const roads: Road[] = [{ id: 1, x: 0, z: 0, axis: 'x', length: 240, crossing: 0 }];
@@ -55,28 +42,28 @@ export function crossingTestMap(): IslandMap {
   return map;
 }
 
-export function streetPoint(road: Road, along: number, across: number): Point {
-  return road.axis === 'x' ? { x: road.x + along, z: road.z + across }
-    : { x: road.x + across, z: road.z + along };
-}
-
-function strip(road: Road, start: number, end: number, near: number, far: number): Rect {
-  const a = streetPoint(road, start, near), b = streetPoint(road, end, far);
-  return { minX: Math.min(a.x, b.x), minZ: Math.min(a.z, b.z),
-    maxX: Math.max(a.x, b.x), maxZ: Math.max(a.z, b.z) };
-}
-
-export function roadGeometry(road: Road) {
-  const l = road.length / 2, w = laneWidth;
-  const before = road.crossing - crossingWidth / 2, after = road.crossing + crossingWidth / 2;
-  return {
-    surface: strip(road, -l, l, -w, w),
-    footprint: strip(road, -l, l, -halfStreet, halfStreet),
-    sidewalks: [strip(road, -l, l, -halfStreet, -w), strip(road, -l, l, w, halfStreet)],
-    crossing: strip(road, before, after, -w, w),
-    stripes: Array.from({ length: 2 * w }, (_, i) => strip(road, before, after, i - w + .25, i - w + .75)),
-    barriers: [strip(road, -l, before, -w, w), strip(road, after, l, -w, w)],
-  };
+// Two blocks sharing a spine. The north street extends beyond the loop,
+// so one small layout exercises dead ends, corners, T and four-way joins.
+export function networkMap(): IslandMap {
+  const roads: Road[] = [
+    { id: 1, axis: 'x', x: 0, z: -60, length: 400, crossing: 0 },
+    { id: 2, axis: 'x', x: 0, z: 60, length: 240, crossing: 0 },
+    { id: 3, axis: 'z', x: -120, z: 0, length: 120, crossing: 0 },
+    { id: 4, axis: 'z', x: 0, z: 0, length: 300, crossing: 0 },
+    { id: 5, axis: 'z', x: 120, z: 0, length: 120, crossing: 0 },
+  ];
+  const lots: Lot[] = [];
+  function row(road: number, side: Lot['side'], offsets: number[]) {
+    for (const offset of offsets) lots.push({ id: lots.length + 1, road, side, offset, width: 40, depth: 38 });
+  }
+  const inner = [-82, -38, 38, 82];
+  row(1, -1, [-162, ...inner, 162]);
+  row(1, 1, inner);
+  row(2, -1, inner);
+  row(2, 1, inner);
+  row(3, -1, [-24, 24]);
+  row(5, 1, [-24, 24]);
+  return { version: 1, roads, lots };
 }
 
 export function lotGeometry(road: Road, lot: Lot) {
@@ -100,11 +87,6 @@ export function districtBounds(map: IslandMap): Rect {
     minX: Math.min(...boxes.map(b => b.minX)), minZ: Math.min(...boxes.map(b => b.minZ)),
     maxX: Math.max(...boxes.map(b => b.maxX)), maxZ: Math.max(...boxes.map(b => b.maxZ)),
   };
-}
-
-function overlaps(a: Rect, b: Rect, gap = 0) {
-  return a.minX < b.maxX + gap && b.minX < a.maxX + gap &&
-    a.minZ < b.maxZ + gap && b.minZ < a.maxZ + gap;
 }
 
 function inside(box: Rect, margin = 0) {
@@ -148,9 +130,13 @@ export function validateMap(input: unknown): IslandMap {
     const { footprint } = roadGeometry(road);
     // Leave room to walk around every end even on a boundary street.
     if (!inside(footprint, 4)) throw new Error('Keep streets and sidewalks 4 m inside the island edge.');
-    if (streets.some(box => overlaps(footprint, box, 12))) throw new Error('Leave 12 m between streets including sidewalks.');
     roads.push(road);
     streets.push(footprint);
+  }
+  roads.sort((a, b) => a.id - b.id);
+  for (const junction of junctionsFor(roads)) {
+    if (!inside(junction.footprint, 4)) throw new Error('Keep junctions 4 m inside the island edge.');
+    streets.push(junction.footprint);
   }
   for (const item of data.lots) {
     const l = record(item);
@@ -169,5 +155,5 @@ export function validateMap(input: unknown): IslandMap {
     lots.push(lot);
     parcels.push(footprint);
   }
-  return { version: 1, roads: roads.sort((a, b) => a.id - b.id), lots: lots.sort((a, b) => a.id - b.id) };
+  return { version: 1, roads, lots: lots.sort((a, b) => a.id - b.id) };
 }

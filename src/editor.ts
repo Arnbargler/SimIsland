@@ -1,20 +1,31 @@
 import {
-  bounds, crossingTestMap, crossingWidth, districtBounds, halfStreet, lotGeometry, roadGeometry, starterMap, validateMap,
+  bounds, crossingTestMap, crossingWidth, districtBounds, halfStreet, lotGeometry, networkMap, roadGeometry, starterMap, validateMap,
   type IslandMap, type Lot, type Road,
 } from './map.js';
+import { compileNetwork } from './network.js';
 import type { Point, Rect } from './world.js';
 
 const guides = {
   pan: 'Drag to pan. Choose a tool to change the map.',
-  street: 'Click a start and end point for a straight street (40–800 m).',
+  street: 'Click two points (40–800 m). Snap to a street or draw straight across it.',
   lot: 'Click beside a street to place a lot facing the sidewalk.',
-  crossing: 'Click on a street to move its crosswalk.',
+  crossing: 'Click to place the mid-block crossing. Junction crossings are fixed.',
   erase: 'Click a lot or street to remove it. Removing a street also removes its lots.',
 };
 type Tool = keyof typeof guides;
-type Preview = { map: IslandMap; label: string; area: Rect; erase?: boolean };
+type Network = ReturnType<typeof compileNetwork>;
+type Preview = {
+  map: IslandMap; label: string; area: Rect; erase?: boolean;
+  ends?: Point[]; crossingRoad?: number; warning?: string; network?: Network;
+};
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 const snap = (n: number) => 2 * Math.round(n / 2);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export function mapSummary(map: IslandMap, network = compileNetwork(map.roads)) {
+  return ['1 km²', plural(map.roads.length, 'street'), plural(network.junctions.length, 'junction'),
+    plural(map.lots.length, 'lot')].join(' · ');
+}
+
 function nextId(items: { id: number }[]) {
   let id = 1;
   while (items.some(item => item.id === id)) id++;
@@ -23,14 +34,48 @@ function nextId(items: { id: number }[]) {
 const contains = (r: Rect, p: Point) => p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ;
 const reason = (e: unknown) => e instanceof Error ? e.message : 'Invalid map.';
 
+// A join is measured against the actual centreline. At the tip of a
+// street, snap both coordinates so drawing a corner works in either order.
+function streetSnap(map: IslandMap, p: Point, direction?: Road['axis']) {
+  let best: { point: Point; road: Road; end: boolean } | undefined;
+  let distance = Infinity;
+  for (const road of map.roads) {
+    if (road.axis === direction) continue;
+    const along = road.axis, across = along === 'x' ? 'z' : 'x';
+    const d = Math.abs(p[across] - road[across]);
+    const offset = p[along] - road[along], half = road.length / 2;
+    if (d > halfStreet || d >= distance || Math.abs(offset) > half + halfStreet) continue;
+    distance = d;
+    const end = Math.abs(offset) >= half - halfStreet;
+    const point = { x: snap(p.x), z: snap(p.z) };
+    point[across] = road[across];
+    if (end) point[along] = road[along] + Math.sign(offset) * half;
+    best = { point, road, end };
+  }
+  return best;
+}
+
 function streetPreview(map: IslandMap, from: Point, to: Point): Preview {
-  const dx = snap(to.x) - from.x, dz = snap(to.z) - from.z;
-  const axis = Math.abs(dx) >= Math.abs(dz) ? 'x' : 'z';
-  const length = Math.abs(axis === 'x' ? dx : dz);
+  const axis = Math.abs(to.x - from.x) >= Math.abs(to.z - from.z) ? 'x' : 'z';
+  const across = axis === 'x' ? 'z' : 'x';
+  const a = streetSnap(map, from, axis);
+  const start = { x: snap(from.x), z: snap(from.z) };
+  if (a) start[axis] = a.point[axis];
+  if (a?.end) start[across] = a.point[across];
+  const b = streetSnap(map, { ...start, [axis]: to[axis] }, axis);
+  if (b?.end && !a?.end) start[across] = b.point[across];
+  // The centre must be integral even when an imported road is on an odd metre.
+  if (b && !a) start[axis] = b.point[axis] + snap(from[axis] - b.point[axis]);
+  const finish = { ...start };
+  finish[axis] = b ? b.point[axis] : start[axis] + snap(to[axis] - start[axis]);
+  const length = Math.abs(finish[axis] - start[axis]);
   const road: Road = { id: nextId(map.roads), axis, length, crossing: 0,
-    x: from.x + (axis === 'x' ? dx / 2 : 0), z: from.z + (axis === 'z' ? dz / 2 : 0) };
+    x: (start.x + finish.x) / 2, z: (start.z + finish.z) / 2 };
+  const snaps = [a, b].flatMap(hit => hit ? [hit.road.id] : []);
   return { map: { ...map, roads: [...map.roads, road] }, area: roadGeometry(road).footprint,
-    label: `Street · ${length} m · Click to finish` };
+    ends: [start, finish], label: `${length} m` + (snaps.length ? ' · Snapped to street ' + snaps.join(' and ') : ''),
+    warning: !Number.isInteger(road.x) || !Number.isInteger(road.z)
+      ? 'This join would put the centre between metres. Change an endpoint.' : undefined };
 }
 
 function lotPreview(map: IslandMap, p: Point, width: number, depth: number): Preview | undefined {
@@ -81,7 +126,7 @@ function pickPreview(map: IslandMap, p: Point, erase: boolean): Preview | undefi
       const end = Math.floor((road.length - crossingWidth) / 2 - 10);
       const crossing = clamp(Math.round(p[road.axis] - road[road.axis]), -end, end);
       const moved = { ...road, crossing };
-      return { area: roadGeometry(moved).crossing, label: `Street ${road.id} · Crosswalk offset ${crossing} m`,
+      return { area: roadGeometry(moved).crossing, crossingRoad: road.id, label: `Street ${road.id} · Mid-block offset ${crossing} m`,
         map: { ...map, roads: map.roads.map(r => r === road ? moved : r) } };
     }
   }
@@ -95,9 +140,11 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const icon = (path: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
   dialog.innerHTML = `
     <div class="map-head">
-      <h2 id="map-title">Map editor</h2><small id="map-count"></small>
+      <div class="map-summary"><h2 id="map-title">Map editor</h2><small id="map-count"></small></div>
+      <button data-action="clear">Clear map</button>
       <button data-action="starter">Starter map</button>
       <button data-action="crossing-test">Crossing test</button>
+      <button data-action="network">Street network</button>
       <button data-action="load">Load map</button>
       <input hidden type="file" accept=".json,application/json">
       <button data-action="save">Save map</button>
@@ -128,7 +175,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <output role="status"></output><span>Drag to pan · Scroll to zoom · Right-click or Esc to cancel</span>
     </div>
     <div class="map-actions">
-      <span>Local draft · Applying starts a new run for everyone.</span>
+      <span>Local draft · Apply restarts for everyone.</span>
       <button data-action="cancel">Cancel</button>
       <button data-action="apply">Apply &amp; restart</button>
     </div>`;
@@ -142,7 +189,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const depthField = dialog.querySelector<HTMLInputElement>('#lot-depth')!;
   const tools = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-tool]'));
   const undo: IslandMap[] = [], redo: IslandMap[] = [];
-  let draft: IslandMap;
+  let draft: IslandMap, network: Network;
   let tool: Tool = 'pan';
   let anchor: Point | undefined, hover: Point | undefined;
   let x = 0, z = 0, zoom = 1, scale = 1;
@@ -169,28 +216,48 @@ export function createEditor(apply: (map: IslandMap) => void) {
     draw();
   }
 
-  function preview(p: Point): Preview | undefined {
+  function proposalAt(p: Point): Preview | undefined {
     if (tool === 'street' && anchor) return streetPreview(draft, anchor, p);
     if (tool === 'lot' && widthField.validity.valid && depthField.validity.valid) {
       return lotPreview(draft, p, widthField.valueAsNumber, depthField.valueAsNumber);
     }
+    if (tool === 'crossing') {
+      const fixed = network.crossings.find(c => c.automatic && contains(c.area, p));
+      if (fixed) return { area: fixed.area, map: draft, label: '', warning: 'Junction crossing · Fixed to the street.' };
+    }
     if (tool === 'crossing' || tool === 'erase') return pickPreview(draft, p, tool === 'erase');
+  }
+
+  // Preview and commit must agree even when the user clicks without hovering.
+  function preview(p: Point) {
+    const change = proposalAt(p);
+    if (!change || change.warning || !change.map.roads.length) return change;
+    try {
+      change.map = validateMap(change.map);
+      const next = compileNetwork(change.map.roads);
+      change.network = next;
+      if (change.crossingRoad && !next.crossings.some(c => c.road === change.crossingRoad && !c.automatic)) {
+        change.warning = 'Leave 10 m between crossing edges. Junction crossings are fixed.';
+      }
+      if (change.ends) {
+        const added = next.junctions.length - network.junctions.length;
+        change.label += ' · ' + plural(added, 'new junction');
+      }
+    } catch (e) { change.warning = reason(e); }
+    return change;
   }
 
   function draw() {
     if (!dialog.open || !w() || !h()) return;
     const proposal = hover && preview(hover);
-    let warning = '';
-    if (proposal?.map.roads.length) {
-      try { validateMap(proposal.map); } catch (e) { warning = reason(e); }
-    }
-    const show = proposal && !proposal.erase && !warning ? proposal.map : draft;
+    const warning = proposal?.warning;
+    const show = proposal && !proposal.erase && !warning ? proposal : undefined;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, w(), h());
     ctx.save();
     ctx.translate(w() / 2 - x * zoom, h() / 2 - z * zoom);
     ctx.scale(zoom, zoom);
-    paint(ctx, show, zoom);
+    paint(ctx, show?.map ?? draft, show?.network ?? network, zoom);
     if (proposal) {
       const { minX, minZ, maxX, maxZ } = proposal.area;
       ctx.strokeStyle = warning || proposal.erase ? '#ff927c' : '#72ffcf';
@@ -199,12 +266,16 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.fillRect(minX, minZ, maxX - minX, maxZ - minZ);
       ctx.strokeRect(minX, minZ, maxX - minX, maxZ - minZ);
     }
-    const point = anchor ?? (hover && { x: snap(hover.x), z: snap(hover.z) });
-    if (tool === 'street' && point) {
-      ctx.fillStyle = '#ffe0ad';
-      ctx.beginPath();
-      ctx.arc(point.x, point.z, 5 / zoom, 0, Math.PI * 2);
-      ctx.fill();
+    const cursor = anchor ?? hover;
+    const snapTo = tool === 'street' && cursor ? streetSnap(draft, cursor) : undefined;
+    if (tool === 'street' && cursor) {
+      const point = snapTo?.point ?? { x: snap(cursor.x), z: snap(cursor.z) };
+      for (const p of proposal?.ends ?? [point]) {
+        ctx.fillStyle = '#ffe0ad';
+        ctx.beginPath();
+        ctx.arc(p.x, p.z, 5 / zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
     const metres = [1, 2, 5, 10, 20, 50, 100, 200, 500].filter(n => n * zoom < w() * .25).pop() ?? 1;
@@ -221,7 +292,9 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.textAlign = 'right';
       ctx.fillText(`X ${Math.round(hover.x)}   Z ${Math.round(hover.z)} m`, w() - 16, h() - 14);
     }
-    hint(warning || proposal?.label || (anchor ? 'Click an end point. Esc cancels this street.' : guides[tool]), !!warning);
+    const help = anchor ? 'Click an end point. Esc cancels this street.' :
+      snapTo ? `Snap to street ${snapTo.road.id}${snapTo.end ? ' end' : ''}` : guides[tool];
+    hint(warning || proposal?.label || help, !!warning);
   }
 
   function choose(value: Tool) {
@@ -236,10 +309,9 @@ export function createEditor(apply: (map: IslandMap) => void) {
 
   function update(map: IslandMap) {
     draft = map;
-    const { roads, lots } = draft;
-    dialog.querySelector('#map-count')!.textContent =
-      `1 km² · ${roads.length} street${roads.length === 1 ? '' : 's'} · ${lots.length} lot${lots.length === 1 ? '' : 's'}`;
-    action('apply').disabled = action('save').disabled = !roads.length;
+    network = compileNetwork(draft.roads);
+    dialog.querySelector('#map-count')!.textContent = mapSummary(map, network);
+    action('apply').disabled = action('save').disabled = !draft.roads.length;
     action('undo').disabled = !undo.length;
     action('redo').disabled = !redo.length;
     choose(tool);
@@ -262,8 +334,15 @@ export function createEditor(apply: (map: IslandMap) => void) {
     commit(validateMap(map));
     district();
   }
+  action('clear').onclick = () => {
+    loading++;
+    commit({ version: 1, roads: [], lots: [] });
+    choose('street');
+    district();
+  };
   action('starter').onclick = () => preset(starterMap());
   action('crossing-test').onclick = () => preset(crossingTestMap());
+  action('network').onclick = () => preset(networkMap());
   action('district').onclick = district;
   action('island').onclick = () => fit(bounds);
   action('out').onclick = () => changeZoom(1 / 1.5);
@@ -316,17 +395,16 @@ export function createEditor(apply: (map: IslandMap) => void) {
     if (dialog.inert || tool === 'pan') return;
     if (tool === 'street' && !anchor) {
       if (!contains(bounds, p)) return hint('Choose a point inside the island.', true);
-      anchor = { x: snap(p.x), z: snap(p.z) };
+      anchor = p;
       hover = undefined;
       return draw();
     }
     if (tool === 'lot' && (!widthField.reportValidity() || !depthField.reportValidity())) return;
     const proposal = preview(p);
     if (!proposal) return hint(guides[tool], true);
-    try {
-      commit(proposal.map.roads.length ? validateMap(proposal.map) : proposal.map);
-      if (!draft.roads.length) hint('Draw a street to start a new map, or undo to restore the previous street.');
-    } catch (e) { hint(reason(e), true); }
+    if (proposal.warning) return hint(proposal.warning, true);
+    commit(proposal.map);
+    if (!draft.roads.length) hint('Draw a street to start a new map, or undo to restore the previous street.');
   }
   function cancel() { choose(anchor ? tool : 'pan'); }
   dialog.addEventListener('cancel', event => {
@@ -403,7 +481,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
 }
 
 // Paint in world metres using the same footprints as collision and navigation.
-function paint(ctx: CanvasRenderingContext2D, map: IslandMap, zoom: number) {
+function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, zoom: number) {
   const box = (r: Rect, color: string, edge?: string) => {
     const w = r.maxX - r.minX, h = r.maxZ - r.minZ;
     ctx.fillStyle = color;
@@ -424,23 +502,14 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, zoom: number) {
     ctx.moveTo(i, -500); ctx.lineTo(i, 500);
     ctx.stroke();
   }
+  for (const path of network.sidewalks) box(path, '#70858d');
+  for (const surface of network.surfaces) box(surface, '#152531');
+  for (const kerb of network.kerbs) box(kerb, '#b0bfc2');
+  for (const dash of network.dashes) box(dash, '#edc177');
+  for (const crossing of network.crossings) {
+    for (const stripe of crossing.stripes) box(stripe, '#d7e5e5');
+  }
   for (const road of map.roads) {
-    const { footprint, surface, crossing, stripes } = roadGeometry(road);
-    box(footprint, '#70858d');
-    box(surface, '#152531');
-    ctx.save();
-    ctx.translate(road.x, road.z);
-    if (road.axis === 'z') ctx.rotate(Math.PI / 2);
-    ctx.strokeStyle = '#edc177';
-    ctx.lineWidth = Math.max(.25, 1 / zoom);
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(-road.length / 2, 0);
-    ctx.lineTo(road.length / 2, 0);
-    ctx.stroke();
-    ctx.restore();
-    box(crossing, '#152531');
-    for (const stripe of stripes) box(stripe, '#d7e5e5');
     for (const lot of map.lots.filter(l => l.road === road.id)) {
       const { footprint, pad, access } = lotGeometry(road, lot);
       box(footprint, '#214d4b', '#548984');

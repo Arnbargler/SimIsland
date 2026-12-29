@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clearSegment, generateArena, plan, speed } from '../src/arena.js';
 import { sweptContact } from '../src/crowd.js';
+import { starterMap } from '../src/map.js';
 import { defaultScenario, HZ } from '../src/protocol.js';
 import { Session, verifyIncident } from '../src/session.js';
 
@@ -127,7 +128,7 @@ test('seed 42 • passage • three redirects • 6145 ticks', t => {
 // Audit the starter district against the full list of obstacles, independent
 // of the short-step index. Count actual centre-line transits in both directions.
 test('seed 42 • island • two blocks • 7200 ticks', t => {
-  const arena = generateArena({ ...defaultScenario, layout: 'island', count: 1000, seed: 42 });
+  const arena = generateArena({ ...defaultScenario, map: starterMap() });
   const geometry = { bounds: arena.bounds, walls: arena.walls, radius: arena.radius };
   const run = new Session(arena), c = run.crowd;
   const x = c.x.slice(), z = c.z.slice();

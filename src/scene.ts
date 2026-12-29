@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { districtBounds, districtMargin, lotGeometry, roadGeometry, type IslandMap } from './map.js';
+import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './map.js';
+import { compileNetwork } from './network.js';
 import type { Point, Rect } from './world.js';
 
 export interface MapView {
@@ -14,10 +15,10 @@ export interface MapView {
 function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const tint = new THREE.Color();
-  function fill(rect: Rect, color: number, height = .005, front = height) {
+  function fill(rect: Rect, color: number) {
     const { minX: l, maxX: r, minZ: t, maxZ: b } = rect;
     const i = positions.length / 3;
-    positions.push(l, height, t, l, front, b, r, front, b, r, height, t);
+    positions.push(l, .005, t, l, .005, b, r, .005, b, r, .005, t);
     indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
     tint.setHex(color);
     for (let k = 0; k < 4; k++) colors.push(tint.r, tint.g, tint.b);
@@ -28,33 +29,13 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
   }
 
   const roads = new Map(map.roads.map(road => [road.id, road]));
-  for (const road of map.roads) {
-    const { surface, sidewalks, barriers, stripes } = roadGeometry(road);
-    // Work in along-street and across-street coordinates for either axis.
-    const horizontal = road.axis === 'x';
-    const start = (box: Rect) => horizontal ? box.minX : box.minZ;
-    const end = (box: Rect) => horizontal ? box.maxX : box.maxZ;
-    const near = (box: Rect) => horizontal ? box.minZ : box.minX;
-    const far = (box: Rect) => horizontal ? box.maxZ : box.maxX;
-    function stripe(a: number, b: number, c: number, d: number, color: number) {
-      fill(horizontal ? { minX: a, maxX: b, minZ: c, maxZ: d }
-        : { minX: c, maxX: d, minZ: a, maxZ: b }, color);
-    }
-    for (const path of sidewalks) {
-      fill(path, 0x70858d);
-      for (let u = start(path) + 4; u < end(path); u += 4) {
-        stripe(u - .06, u + .06, near(path), far(path), 0x566e77);
-      }
-    }
-    fill(surface, 0x152531);
-    const mid = (near(surface) + far(surface)) / 2;
-    for (const span of barriers) {
-      const a = start(span), b = end(span);
-      stripe(a, b, near(span), near(span) + .2, 0xb0bfc2);
-      stripe(a, b, far(span) - .2, far(span), 0xb0bfc2);
-      for (let u = a + 1; u + 3 <= b; u += 6) stripe(u, u + 3, mid - .13, mid + .13, 0xedc177);
-    }
-    for (const band of stripes) fill(band, 0xd7e5e5);
+  const network = compileNetwork(map.roads);
+  for (const path of network.sidewalks) fill(path, 0x70858d);
+  for (const surface of network.surfaces) fill(surface, 0x152531);
+  for (const kerb of network.kerbs) fill(kerb, 0xb0bfc2);
+  for (const dash of network.dashes) fill(dash, 0xedc177);
+  for (const crossing of network.crossings) {
+    for (const band of crossing.stripes) fill(band, 0xd7e5e5);
   }
 
   const atlas = document.createElement('canvas');
@@ -85,14 +66,12 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap) {
       else path.minX = pad.maxX;
     }
     fill(path, 0x70858d);
-    // Orthographic view from +Z. Only the front and top faces can be seen.
-    fill({ ...pad, minZ: pad.maxZ }, 0x192e36, .65, .005);
-    fill(pad, 0x7293a1, .65);
-    fill(inset(pad, .25), 0x456373, .65);
+    fill(pad, 0x7293a1);
+    fill(inset(pad, .25), 0x456373);
     const col = i % cols, row = Math.floor(i / cols);
     ink.fillText('LOT ' + String(lot.id).padStart(2, '0'), col * 192 + 96, row * 64 + 32, 178);
     const x = (pad.minX + pad.maxX) / 2, z = (pad.minZ + pad.maxZ) / 2;
-    const w = Math.min(8, (pad.maxX - pad.minX) * .43, pad.maxZ - pad.minZ), h = w / 2.7;
+    const w = Math.min(12, (pad.maxX - pad.minX) * .55, pad.maxZ - pad.minZ), h = w / 3;
     const l = col / cols, r = (col + 1) / cols, t = 1 - row / rows, b = 1 - (row + 1) / rows;
     labels.push(x - w, .66, z - h, x - w, .66, z + h, x + w, .66, z + h,
                 x - w, .66, z - h, x + w, .66, z + h, x + w, .66, z - h);
@@ -131,12 +110,10 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   host.replaceChildren(canvas);
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, width * 6);
-  const light = new THREE.DirectionalLight(0xfffaf3, 2.15);
-  light.position.set(-6, 12, 2);
-  scene.add(light, new THREE.HemisphereLight(0xe3f7ff, 0x7d9cb1, 1.75));
+  // A true plan view keeps both axes at the same scale. Y is used only
+  // to order flat layers. Project pointer positions straight onto X/Z.
+  camera.up.set(0, 0, -1);
 
-  // One static grid texture. A contrasting strip makes subpixel walls visible
-  // at full-map scale. The solid wall meshes use the exact physics bounds.
   const image = document.createElement('canvas');
   image.width = 2048;
   image.height = Math.round(2048 * depth / width);
@@ -165,11 +142,6 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     ctx.lineTo(x, z + Math.sign(cz - z) * 4);
     ctx.stroke();
   }
-  const base = new THREE.Mesh(new THREE.BoxGeometry(width, 1.4, depth),
-    new THREE.MeshLambertMaterial({ color: '#344d64' }));
-  base.position.set(cx, -.71, cz);
-  base.renderOrder = -3;
-  scene.add(base);
   const clearance = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: '#ff8a78', transparent: true, opacity: .55 }), walls.length);
   scene.add(clearance);
@@ -177,14 +149,10 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     const x = (wall.minX + wall.maxX) / 2, z = (wall.minZ + wall.maxZ) / 2;
     const w = wall.maxX - wall.minX, d = wall.maxZ - wall.minZ;
     clearance.setMatrixAt(i, new THREE.Matrix4().makeScale(w + 2 * r, 1, d + 2 * r).setPosition(x, .025, z));
-    // Road exclusion zones share the collision overlay, never the wall mesh.
     if (map) return;
-    ctx.fillStyle = '#a3b6c3';
-    ctx.fillRect(wall.minX - .25, wall.minZ, w + .5, d);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 1.1, d),
-      new THREE.MeshLambertMaterial({ color: '#ced9df' }));
-    mesh.position.set(x, .55, z);
-    scene.add(mesh);
+    // Give the thin divider in the passage test at least one texel.
+    ctx.fillStyle = '#ced9df';
+    ctx.fillRect(wall.minX - .05, wall.minZ, w + .1, d);
   });
   const texture = new THREE.CanvasTexture(image);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -207,9 +175,9 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   }
 
   const mat = new THREE.Matrix4();
-  const bodies = instances(new THREE.SphereGeometry(r, 12, 8),
-    new THREE.MeshLambertMaterial(), count);
-  const shadows = instances(new THREE.CircleGeometry(r * 1.18, 14).rotateX(-Math.PI / 2),
+  const bodies = instances(new THREE.CircleGeometry(r, 24).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial(), count);
+  const outlines = instances(new THREE.CircleGeometry(r * 1.16, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: '#12232f' }), count);
   const radii = instances(new THREE.RingGeometry(r * .84, r, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ depthTest: false, transparent: true }), count);
@@ -246,11 +214,9 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     color: amber, side: THREE.DoubleSide, depthTest: false, transparent: true,
   }));
   pennant.renderOrder = 5;
+  pennant.rotation.x = -Math.PI / 2;
   goal.add(pennant);
 
-  // Camera always faces along -Z from twice as high as it is far back.
-  // Its orthographic projection gives a direct ground-space pointer mapping.
-  const tilt = 2 / Math.sqrt(5);
   const district = map && districtBounds(map);
   const scale = document.createElement('div');
   if (map) {
@@ -263,12 +229,12 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   function updateCamera() {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
-    const full = Math.max(width / w, depth * tilt / h) * 1.06;
+    const full = Math.max(width / w, depth / h) * 1.06;
     if (district && fitDistrict) {
       x = (district.minX + district.maxX) / 2;
       z = (district.minZ + district.maxZ) / 2;
       const size = Math.max((district.maxX - district.minX + 2 * districtMargin) / w,
-        (district.maxZ - district.minZ + 2 * districtMargin) * tilt / h);
+        (district.maxZ - district.minZ + 2 * districtMargin) / h);
       zoom = Math.max(1, full / size);
     }
     px = full / zoom;
@@ -285,7 +251,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     camera.right = -camera.left;
     camera.top = h * px / 2;
     camera.bottom = -camera.top;
-    camera.position.set(x, width * 2, z + width);
+    camera.position.set(x, width * 2, z);
     camera.lookAt(x, 0, z);
     camera.updateProjectionMatrix();
   }
@@ -311,14 +277,14 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     const rect = canvas.getBoundingClientRect();
     return {
       x: x + (event.clientX - rect.left - rect.width / 2) * px,
-      z: z + (event.clientY - rect.top - rect.height / 2) * px / tilt,
+      z: z + (event.clientY - rect.top - rect.height / 2) * px,
     };
   }
   function pick(point: Point) {
     if (!last) return 0;
     let best = Math.max(r, px * 5) ** 2, id = 0;
     for (let i = 0; i < count; i++) {
-      const dx = point.x - last[2 * i], dz = (point.z - last[2 * i + 1] + r / 2) * tilt;
+      const dx = point.x - last[2 * i], dz = point.z - last[2 * i + 1];
       const distance = dx * dx + dz * dz;
       if (distance < best) { best = distance; id = i + 1; }
     }
@@ -354,7 +320,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     drag = true;
     fitDistrict = false;
     canvas.style.cursor = 'grabbing';
-    x = originX - dx * px; z = originZ - dy * px / tilt;
+    x = originX - dx * px; z = originZ - dy * px;
     updateCamera();
   });
   canvas.addEventListener('lostpointercapture', () => { pointer = -1; canvas.style.cursor = ''; });
@@ -414,13 +380,13 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
         const color = showCollision && blocked[i] ? coral : palette[i % palette.length];
         bodies.setMatrixAt(i, mat.makeTranslation(sx, r, sz));
         bodies.setColorAt(i, i === selected - 1 ? amber : color);
-        shadows.setMatrixAt(i, mat.makeTranslation(sx + r * .21, .022, sz - r * .1));
+        outlines.setMatrixAt(i, mat.makeTranslation(sx, .022, sz));
         if (showCollision) {
           radii.setMatrixAt(i, mat.makeTranslation(sx, .03, sz));
           radii.setColorAt(i, blocked[i] ? coral : pale);
         }
       }
-      bodies.instanceMatrix.needsUpdate = shadows.instanceMatrix.needsUpdate = true;
+      bodies.instanceMatrix.needsUpdate = outlines.instanceMatrix.needsUpdate = true;
       bodies.instanceColor!.needsUpdate = true;
       if (showCollision) radii.instanceMatrix.needsUpdate = radii.instanceColor!.needsUpdate = true;
       const sx = positions[2 * selected - 2], sz = positions[2 * selected - 1];

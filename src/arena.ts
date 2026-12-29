@@ -126,7 +126,7 @@ export function plan(arena: Arena, from: Point, to: Point, circulating = false, 
     if (direct && !circulating) return [to];
     const route = direct ? [to] : routeAcross(arena, arena.district.graph, from, to);
     if (!route) return null;
-    return throughCrossings(arena, arena.scenario.map!.roads, from, route, sample(arena.scenario.seed, entity, 0, 7));
+    return throughCrossings(arena, arena.district.passages, from, route, sample(arena.scenario.seed, entity, 0, 7));
   }
   const circuit = arena.scenario.layout === 'passage' && circulating && from.x * to.x < 0;
   if (!arena.walls.length || (!circuit && clearSegment(arena, from.x, from.z, to.x, to.z))) {
