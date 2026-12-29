@@ -82,11 +82,13 @@ The [lot compiler](src/lots.ts) takes independent width, depth, setback, side an
 
 For up to 384 visibility nodes, precompute shortest paths as before. Beyond that size, build local visibility links, connect separated groups with clear sight lines and run A* on demand. A sealed block must have a pedestrian exit before the shared run starts. The server reports the problem and leaves the draft editable.
 
-Drafts stay local to the browser. Applying a validated draft resets the run for everyone and discards the previous routes. Save a replay before applying. A rejected draft leaves the current world intact. Rebuild the network from the recorded placements during replay.
+An open editor keeps the draft and history in the page through disconnects and changes to the shared run. A page reload still discards unsaved edits. The browser sends a complete map with `applyMap`. The simulation validates it and restarts for everyone using the seed and population active when it processes the request. Only the submitting connection receives `mapApplied` in its initialization message. Other browsers keep their editors open. A rejected draft leaves the current world intact. Save a replay before applying to preserve the previous run.
+
+Run IDs still protect moves, selections, scenario resets and other controls that address a specific simulation. Applying a map is independent of that ID. A reconnect never submits a draft on its own.
 
 ### Traffic in plan view
 
-Stage 2.1.5 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
+Stage 2.1.6 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
 
 - **Turn geometry.** Use a circular rear axle path when the centred outer front corner fits. For longer overhangs, join a tight initial arc to a wider exit arc with matching headings. Select the path from vehicle dimensions before applying a lane offset. Check the actual oriented body and the steering limit at sampled poses. The [vehicle tests](test/vehicles.ts) also sweep both curved roads from stop line to stop line.
 - **Vehicle movement.** Give each vehicle a position, heading, footprint, speed, braking limits and turning radius. Test the whole footprint through a turn, including a bus's rear wheels and overhang. A route through a junction still needs physical clearance.
@@ -133,7 +135,7 @@ Track the number of Sims and cost per level. If the server falls behind, expose 
 
 ## Developer mode
 
-Build tools alongside the systems they inspect. In Stage 2.1.5, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
+Build tools alongside the systems they inspect. In Stage 2.1.6, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
 
 Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 

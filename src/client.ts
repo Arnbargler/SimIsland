@@ -1,5 +1,5 @@
 import { createEditor, mapSummary } from './editor.js';
-import { engineeringMap, type IslandMap } from './map.js';
+import { engineeringMap } from './map.js';
 import { createScene } from './scene.js';
 import { decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
@@ -32,15 +32,10 @@ let route: Point[] = [];
 let meter = new BrowserMeter();
 let islandMap = engineeringMap();
 let activeLayout = 'island';
-let seed = 42, population = 1000, draftRun = 0;
-let applying: IslandMap | undefined;
+let seed = 42, population = 1000;
 const editor = createEditor(map => {
-  if (!runId || draftRun !== runId) {
-    editor.error('The run changed. Save this draft, reopen the editor and load it to apply.');
-    return;
-  }
-  applying = map;
-  send('reset', { scenario: { version: 2, layout: 'island', map, seed, count: population } });
+  if (socket.readyState !== WebSocket.OPEN) return editor.setConnected(false);
+  socket.send(JSON.stringify({ type: 'applyMap', map }));
 });
 
 function hint(message: string, error = false) {
@@ -99,11 +94,7 @@ button('step').onclick = () => send('step');
 button('export').onclick = () => send('export');
 button('fit').onclick = () => scene?.reset();
 button('island').onclick = () => scene?.island();
-button('edit').onclick = () => {
-  draftRun = runId;
-  applying = undefined;
-  editor.open(islandMap);
-};
+button('edit').onclick = () => editor.open(islandMap);
 input('path').onchange = input('collision').onchange = overlays;
 button('settings').onclick = () => {
   layout.value = activeLayout;
@@ -208,14 +199,10 @@ function receive(message: ServerMessage) {
       seed = message.scenario.seed;
       population = count;
       if (map) islandMap = map;
-      if (editor.isOpen()) {
-        if (applying && JSON.stringify(applying) === JSON.stringify(map)) editor.close();
-        else {
-          draftRun = 0;
-          editor.error('The shared run changed. Save this draft before reopening the editor.');
-        }
-      }
-      applying = undefined;
+      // Reconnects and other clients' restarts refresh the live view only.
+      // Only the submitting browser gets this acknowledgement.
+      editor.setConnected(true);
+      if (message.mapApplied) editor.close();
       button('island').hidden = !map;
       show('fit', map ? 'District' : 'Fit view');
       const { minX, maxX, minZ, maxZ } = message.world.bounds;
@@ -270,7 +257,6 @@ function receive(message: ServerMessage) {
       break;
     case 'error':
       if (editor.isOpen()) editor.error(message.message);
-      applying = undefined;
       hint(message.message, true);
       break;
     case 'accepted':
@@ -300,9 +286,8 @@ function connect() {
     receive(message);
   };
   socket.onclose = () => {
-    runId = draftRun = 0;
-    applying = undefined;
-    if (editor.isOpen()) editor.error('Disconnected. Save your draft before reopening the editor.');
+    runId = 0;
+    editor.setConnected(false);
     current = previous = undefined;
     for (const id of ['settings', 'edit', 'step', 'pause', 'export', 'focus', 'longest']) button(id).disabled = true;
     document.body.classList.remove('live');

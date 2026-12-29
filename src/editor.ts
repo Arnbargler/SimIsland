@@ -205,7 +205,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <output role="status"></output><span>Drag to pan · Scroll to zoom · Right-click or Esc to cancel</span>
     </div>
     <div class="map-actions">
-      <span>Local draft · Apply restarts for everyone.</span>
+      <span role="status"></span>
       <button data-action="cancel">Cancel</button>
       <button data-action="apply">Apply &amp; restart</button>
     </div>`;
@@ -236,7 +236,13 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const radius = () => snapField.checked ? snapRadius(zoom) : 0;
   let frame: Rect | undefined;
   let x = 0, z = 0, zoom = 1, scale = 1;
-  let loading = 0;
+  let loading = 0, connected = false;
+  const status = dialog.querySelector<HTMLElement>('.map-actions span')!;
+  function updateApply() {
+    action('apply').disabled = !connected || !draft?.roads.length;
+    status.textContent = connected ? 'Local draft · Apply restarts for everyone.' :
+      'Reconnecting… You can keep editing and saving.';
+  }
   const w = () => canvas.clientWidth, h = () => canvas.clientHeight;
   function hint(text: string, error = false) {
     if (message.textContent !== text) message.textContent = text;
@@ -413,7 +419,8 @@ export function createEditor(apply: (map: IslandMap) => void) {
     draft = map;
     network = compileNetwork(draft.roads);
     dialog.querySelector('#map-count')!.textContent = mapSummary(map, network);
-    action('apply').disabled = action('save').disabled = !draft.roads.length;
+    action('save').disabled = !draft.roads.length;
+    updateApply();
     action('undo').disabled = !undo.length;
     action('redo').disabled = !redo.length;
     choose(tool);
@@ -602,6 +609,14 @@ export function createEditor(apply: (map: IslandMap) => void) {
       update(editableMap(validateMap(map)));
       resize();
       district();
+    },
+    setConnected(online: boolean) {
+      connected = online;
+      if (!online && dialog.inert) {
+        submitting(false);
+        hint('Connection lost during Apply. Check the live map or try Apply again once connected.', true);
+      }
+      updateApply();
     },
     close() { dialog.close(); },
     isOpen() { return dialog.open; },

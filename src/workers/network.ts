@@ -95,6 +95,10 @@ sim.on('message', ({ id, body, replaceable }: Delivery) => {
 function parse(text: string): Request | null {
   let value;
   try { value = JSON.parse(text); } catch { return null; }
+  if (value?.type === 'applyMap') {
+    try { return { type: 'applyMap', map: validateMap(value.map) }; }
+    catch { return null; }
+  }
   if (!Number.isSafeInteger(value?.runId)) return null;
   const { type, runId, entity, point, scenario } = value;
   switch (type) {
@@ -151,7 +155,7 @@ function connect(socket: WebSocket) {
       send(socket, JSON.stringify({ type: 'error', message: 'Invalid command or scenario.' }));
       return;
     }
-    if (command.type === 'export' || command.type === 'reset') budget -= 9;
+    if (command.type === 'export' || command.type === 'reset' || command.type === 'applyMap') budget -= 9;
     sim.postMessage({ ...command, id });
   });
 }

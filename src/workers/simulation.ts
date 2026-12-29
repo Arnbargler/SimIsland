@@ -41,10 +41,11 @@ function request<T>(port: MessagePort, job: unknown) {
   });
 }
 
-function init(id: number) {
+function init(id: number, mapApplied = false) {
   const { bounds, revision, walls, radius, scenario } = session.world;
   observers.set(id, 1);
-  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius, map: scenario.map }, paused });
+  send(id, { type: 'init', ...info, runId, scenario, world: { bounds, revision, walls, radius, map: scenario.map },
+    paused, ...(mapApplied && { mapApplied: true }) });
 }
 
 function focus(id: number, entity: number) {
@@ -67,7 +68,7 @@ function readings(commit = false) {
 
 // Build the candidate off the active session. A rejected draft leaves the
 // installed navigation world, pending commands, run ID and recording intact.
-async function reset(scenario: Scenario): Promise<string | undefined> {
+async function reset(scenario: Scenario, mapAuthor?: number): Promise<string | undefined> {
   const built = await request<{ world: Arena; generationMs: number } | { error: string }>(generation, scenario);
   if ('error' in built) return built.error;
   const { world, generationMs } = built;
@@ -81,7 +82,7 @@ async function reset(scenario: Scenario): Promise<string | undefined> {
   moves.length = 0;
   runId++;
   paused = false;
-  for (const id of observers.keys()) init(id);
+  for (const id of observers.keys()) init(id, id === mapAuthor);
   if (observers.size) {
     publish();
     send(null, { type: 'stats', stats: readings().latest });
@@ -131,6 +132,14 @@ async function control(event: NetworkEvent) {
   }
   if (event.type === 'disconnect') {
     observers.delete(id);
+    return;
+  }
+  // Apply in queue order using the active settings, even if another
+  // browser restarted the simulation while this draft was being edited.
+  if (event.type === 'applyMap') {
+    const { seed, count } = session.world.scenario;
+    const error = await reset({ version: 2, layout: 'island', seed, count, map: event.map }, id);
+    if (error) reject(id, error);
     return;
   }
   if (!('runId' in event) || event.runId !== runId) return reject(id, 'Run changed. Please try again.');
@@ -193,7 +202,7 @@ const startupError = await reset(scenario);
 if (startupError) throw new Error(startupError);
 net.on('message', (event: NetworkEvent) => {
   const size = events.length + moves.length;
-  if (size >= 64 && 'runId' in event && (event.type === 'move' || events.length >= 64)) {
+  if (size >= 64 && event.type !== 'connect' && event.type !== 'disconnect' && (event.type === 'move' || events.length >= 64)) {
     return reject(event.id, 'Command queue full. Try again shortly.');
   }
   events.push(event);

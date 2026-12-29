@@ -118,18 +118,22 @@ export interface Inspection {
   blockedBy: number | 'wall' | null;
 }
 
-export type Request = { runId: number } & (
+type RunControl = { runId: number } & (
   | { type: 'pause' | 'resume' | 'step' | 'export' }
   | { type: 'reset'; scenario: Scenario }
   | { type: 'select'; entity: number }
   | { type: 'move'; entity: number; point: Point }
 );
 
+// A complete local draft replaces the map. Only commands that operate
+// on a particular live run carry its ID.
+export type Request = RunControl | { type: 'applyMap'; map: IslandMap };
+
 export type NetworkEvent = { id: number } & (Request | { type: 'connect' | 'disconnect' });
 
 export type ServerMessage =
   | ({ type: 'init'; runId: number; world: { map?: IslandMap; revision: string; bounds: Rect; walls: Rect[]; radius: number };
-       scenario: Scenario; paused: boolean } & Build)
+       scenario: Scenario; paused: boolean; mapApplied?: true } & Build)
   | { type: 'state'; runId: number; paused: boolean; tick: number }
   | { type: 'stats'; stats: Stats }
   | { type: 'focus'; entity: number; goal: Point; route: Point[]; waitTicks: number; trips: number }

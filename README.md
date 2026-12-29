@@ -1,6 +1,6 @@
 # SimIsland
 
-**Stage 2.1.5 is ready for LAN testing.** Press **E → Roads** on Thinker. With **Snap** enabled, blue rings mark open ends and gold rings mark existing junctions. Add branches to either, including a diagonal between two occupied corners. Road ends also snap to the sides of circular curves. Place crosswalks manually.
+**Stage 2.1.6 is ready for LAN testing.** An open editor draft survives reconnects and changes to the shared run. Press **E → Roads** on Thinker. With **Snap** enabled, blue rings mark open ends and gold rings mark existing junctions. Add branches to either, including a diagonal between two occupied corners. Road ends also snap to the sides of circular curves. Place crosswalks manually.
 
 **Functional before pretty.** Colossus runs the 1 km² island with 1,000 pedestrians. The blue rectangles are solid building pads. Vehicles are 2D clearance previews. Moving traffic stays on hold while we review the editor. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,13 +24,19 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. **Save map** before refreshing an existing draft. Press **Ctrl+Shift+R** and check **Stage 2.1.5**. Press **E**, then choose **Clear map** or load the [diagonal example](examples/diagonal-blocks.json). The live run continues.
+1. **Save map** before refreshing an existing draft. Press **Ctrl+Shift+R** and check **Stage 2.1.6**. Press **E**, then choose **Clear map** or load the [diagonal example](examples/diagonal-blocks.json). The live run continues.
 2. Under **Roads**, draw a **Straight** with two clicks. Snap **90° right** to the open end. Move the pointer to size the bend, then click. Try **Angled**, **45°** and **90° left**.
 3. Select **Curve**. Click the start, a point the road should pass through, then the end. Watch the preview change as you move. Right-click or press **Esc** to go back one point.
 4. Connect two gold rings with **Angled**, or start a branch on the side of a curve. Check that the crosswalk count stays at zero. Choose **Crosswalk** and click a road to place stripes. Click the stripes to remove them. Try several on a single road. Give each enclosed block a walking route out.
 5. **Save map**, **Clear map**, **Load map**, then **Apply & restart**. Check the layout with **Collision** and inspect a walker with **Route**. Use **B** for performance and export a replay if anything looks wrong.
 
-Draft edits stay in this browser. Cancel leaves the live run alone. Refreshing reconnects to the current run. Restarting Colossus restores the Road lab preset with its existing crossings, so save custom maps on Thinker.
+### Editing across reconnects
+
+Keep the editor open if the server restarts or another browser changes the run. You can edit, save and undo while offline. **Apply & restart** becomes available again when Thinker reconnects. It installs the draft for everyone using the current population and seed. If the connection drops during Apply, the draft stays open so you can retry.
+
+**Save map** before refreshing the page, closing the editor or leaving the tab. The draft lives in this page. Cancel leaves the shared run alone. A fresh server starts with the Road lab preset.
+
+## Controls
 
 | Control | Effect |
 |---|---|

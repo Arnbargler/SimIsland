@@ -241,3 +241,48 @@ test('live network rejects a clipped junction, then applies a new arm and replay
   assert.deepEqual(recording.commands[0].point, point);
   assert.equal(verify(recording).tick, recording.stopTick);
 });
+
+test('a draft survives a queued restart and only its author gets the apply acknowledgement', {
+  timeout: 15_000,
+}, async t => {
+  const scenario = { version: 2 as const, layout: 'open' as const, seed: 42, count: 10 };
+  const app = await startServer({ host: '127.0.0.1', port: 0, navDelay: 0, scenario });
+  const author = connect(app.port, t.signal, true);
+  const peer = connect(app.port, t.signal);
+  t.after(async () => {
+    author.close();
+    peer.close();
+    await app.close();
+  });
+  const { runId } = await author.next('init');
+  assert.equal((await peer.next('init')).runId, runId);
+  const map = starterMap();
+  // Send both before reading either response. The draft contains no
+  // run ID, population or seed captured when the editor opened.
+  const settings = { ...scenario, seed: 128, count: 50 };
+  author.send({ type: 'reset', runId, scenario: settings });
+  author.send({ type: 'applyMap', map });
+  const restarted = await author.next('init');
+  assert.equal(restarted.mapApplied, undefined);
+  assert.deepEqual(await peer.next('init'), restarted);
+  const installed = await author.next('init');
+  const observed = await peer.next('init');
+  assert.equal(installed.mapApplied, true);
+  assert.equal(observed.mapApplied, undefined);
+  assert.equal(observed.runId, installed.runId);
+  assert.notEqual(installed.runId, restarted.runId);
+  assert.deepEqual(installed.scenario, { ...settings, layout: 'island', map });
+  assert.deepEqual(observed.scenario, installed.scenario);
+
+  // A bad draft must leave the shared world intact, and an identical
+  // map from a different client must acknowledge only that client.
+  peer.send({ type: 'applyMap', map: { ...map, roads: [] } });
+  assert.ok((await peer.next('error')).message);
+  peer.send({ type: 'export', runId: installed.runId });
+  const { recording } = await peer.next('recording');
+  assert.deepEqual(recording.scenario, installed.scenario);
+  assert.equal(verify(recording).tick, recording.stopTick);
+  peer.send({ type: 'applyMap', map });
+  assert.equal((await peer.next('init')).mapApplied, true);
+  assert.equal((await author.next('init')).mapApplied, undefined);
+});
