@@ -129,10 +129,10 @@ export class Crowd {
       this.dz[i] = vz;
       return 0;
     }
-    // Island kerbs, pads and bounds are axis-aligned. A route-relative
-    // sample can point slightly into a wall even when a slide along it is
-    // clear. On wall contact, score the exact projections onto both axes
-    // after the usual headings. They undergo the same full sweeps.
+    // Straight kerbs, pads and bounds are axis-aligned. Score both
+    // axis projections as well as the usual headings to catch a slide
+    // along a straight wall. Every candidate still sweeps the actual
+    // collision tiles, including rounded corners and sloped kerbs.
     const slide = reason === -1 && this.arena.district;
     const candidates = headings.length + (slide ? 2 : 0);
     let best = 0;

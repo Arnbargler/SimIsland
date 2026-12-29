@@ -7,6 +7,8 @@ These are the 55 choices behind the [architecture](ARCHITECTURE.md) and [build s
 **Keep the simulation in 2D until both pedestrian and vehicle traffic pass review.** This changes the order of development while preserving the interview choices below. The [revised plan](PLAN.md#build-sequence-and-acceptance-checks) supersedes the earlier proposal to tackle buildings immediately after the two-street test.
 
 - [Stage 2.1](STAGE-2.1.md) connects streets, sidewalks and crossings. Stages 2.2–2.6 cover vehicles, mixed traffic, right of way, parking and buses. Test real footprints, turns and braking in metres. Let genuine jams persist for inspection and replay. No watchdogs.
+- [Stage 2.1.1](STAGE-2.1.1.md) narrows decision 28 to two street types. Test two lanes now and add four lanes later. Both have a sidewalk on each side. Preserve lateral room for individual drivers. Keep lane position smooth and repeatable from the recording.
+- Each building design supplies its own lot dimensions. Test whether the lot fits beside the actual street and clear the full approach to the building. The generator and editor extend the walkway to the sidewalk and any driveway to the kerb. Allow buildings on curves.
 - Introduce interiors and doors in 2D at Stage 2.7. Keep signed elevation and explicit floor connections in the design for decisions 7, 8 and 34.
 - Review the mixed traffic stress test in Stage 2.8 before introducing 3D rendering at Stage 3.0. Keep the 2D engineering view permanently. Both renderers will share one simulation and replay system. The ground-level views and visual goals in decisions 6 and 41–46 remain longer-term work.
 
@@ -51,7 +53,7 @@ These are the 55 choices behind the [architecture](ARCHITECTURE.md) and [build s
 |---|---|---|
 | 26 | C | Every vehicle trip has a purpose and destination. Track the vehicle's owner, location, condition and history between trips. |
 | 27 | D | Drivers steer, accelerate, brake, avoid obstacles, reverse, park, overtake and change lanes. Personalities, errors, speeding and accidents matter. |
-| 28 | J, start A | Assemble streets from interchangeable lanes, sidewalks and medians. Build a plain two-lane residential street first. |
+| 28 | J, start A | Two lanes with sidewalks first. Four lanes with sidewalks later. Reuse the same geometry components across both profiles. |
 | 29 | D | Configure right of way, stops, yields, timed and demand-driven signals, pedestrian buttons, turning lanes and phases. Drivers can break the rules. |
 | 30 | D | Drivers search for parking and physically manoeuvre into spaces, including on the street. Allow illegal parking and enforcement. |
 | 31 | A–L eventually | Include walking, bicycles, motorcycles, private cars, public buses, taxis, delivery and commercial trucks, emergency vehicles, trains and streetcars, boats and ferries, helicopters and fixed-wing aircraft. |
