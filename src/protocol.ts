@@ -5,6 +5,9 @@ import type { Scenario } from './arena.js';
 export const HZ = 60;
 export const EVERY = 2;
 export const HISTORY = 300;
+// Diagnostic thresholds only. Steering never reads the stall clock.
+export const STALL_TICKS = 3 * HZ;
+export const PROGRESS_METRES = 0.5;
 // An omitted travel mode retains the free-roaming simulation used by older recordings.
 export const legacyScenario: Scenario = { version: 2, layout: 'island', seed: 42, count: 1000 };
 export const defaultScenario: Scenario = { ...legacyScenario, travel: 'lots' };
@@ -41,6 +44,32 @@ export interface Recording extends Capture {
 
 export interface Move extends Command { entity: number }
 
+export interface WalkSummary {
+  stalled: number;
+  longestStallTicks: number;
+  longestStallId: number;
+  longestStallLocation: string;
+  peakStallTicks: number;
+  peakStallId: number;
+  peakStallLocation: string;
+}
+
+// Cumulative location counters are exported once, outside the sample history.
+export interface CongestionLocation {
+  label: string;
+  centre?: Point;
+  stalls: number;
+  peakStallTicks: number;
+  peakStallId: number;
+  peakAtTick?: number;
+  peakPosition?: Point;
+  arrivals?: number;
+  departures?: number;
+  junctionEntries?: number;
+  crossings?: number;
+  unmarkedCrossings?: number;
+}
+
 export interface PedestrianStats {
   walking: number;
   visiting: number;
@@ -49,6 +78,7 @@ export interface PedestrianStats {
   unmarkedCrossings: number;
   offPavement: number;
   unreachableLots: number;
+  progress?: WalkSummary;
 }
 
 export interface Stats {
@@ -115,7 +145,9 @@ export interface Incident extends Capture {
   inspection: {
     selected: Inspection;
     longestWaits: Inspection[];
+    longestStalls?: Inspection[];
   };
+  congestion?: CongestionLocation[];
   performance: {
     server: { latest: Stats; samples: Stats[]; partial: Stats };
     client?: ClientReport;
@@ -125,6 +157,7 @@ export interface Incident extends Capture {
 export interface VisitStatus {
   destinationLot?: number;
   visitingTicks?: number;
+  stallTicks?: number;
 }
 
 export interface Inspection extends VisitStatus {

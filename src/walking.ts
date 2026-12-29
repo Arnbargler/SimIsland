@@ -37,6 +37,7 @@ export interface Walks {
   surface: WalkSurface;
   nodes: Point[];
   entrances: Entrance[];
+  junctions: Point[];
   origins: Origin[];
   destinations: Int32Array;
   unreachableLots: number;
@@ -80,7 +81,7 @@ function towards(links: number[][], goal: number, relaxed = false) {
   return next;
 }
 
-function contains(tile: Rect, x: number, z: number) {
+export function containsPadPoint(tile: Rect, x: number, z: number) {
   if (x < tile.minX || x > tile.maxX || z < tile.minZ || z > tile.maxZ) return false;
   if (tile.outline) for (const p of planes(tile)) if (x * p.x + z * p.z > p.d + 1e-8) return false;
   return true;
@@ -162,7 +163,7 @@ function populate(walks: Walks, sidewalk: WalkSurface, count: number, seed: numb
       const q = nodes[origin.node];
       if (inside(ground.asphalt, p.x, p.z) || inside(ground.preferred, p.x, p.z) ||
           !clearSegment(walks.physical, q.x, q.z, p.x, p.z)) return;
-    } else if (pad ? !contains(pad, p.x, p.z) : !clear(sidewalk, p, nodes[origin.node])) return;
+    } else if (pad ? !containsPadPoint(pad, p.x, p.z) : !clear(sidewalk, p, nodes[origin.node])) return;
     used.add(key);
     add(p, origin);
   }
@@ -285,7 +286,8 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
   if (unreachableLots === entrances.length) {
     throw new Error('No two lots share a walking route. Check building clearance around the entrances.');
   }
-  const walks: Walks = { physical, surface, nodes, entrances, origins: [], destinations: new Int32Array(count), unreachableLots };
+  const junctions = network.nodes.filter(n => n.kind !== 'continuation').map(({ x, z }) => ({ x, z }));
+  const walks: Walks = { physical, surface, nodes, entrances, junctions, origins: [], destinations: new Int32Array(count), unreachableLots };
   return { walks, ...populate(walks, sidewalk, count, seed, ground) };
 }
 
@@ -336,4 +338,42 @@ export function walkRoute(walks: Walks, from: Point, origin: Origin, destination
   }
   route.push(goal);
   return route;
+}
+
+// A clear sidestep can put the edge of a doorway in front of the next leg.
+// Turn around the jamb with room to pass instead of retracing that sidestep.
+// Each candidate has to clear the real walls on both legs. A rotated wall
+// uses its local corners, not the corners of its axis-aligned bounding box.
+export function rejoinWalk(area: Physical, from: Point, target: Point, previous: Point): Waypoint {
+  // Release the temporary guide within one body width once the next
+  // leg is clear. Two walkers need not occupy the same turning point.
+  const guide = (p: Point): Waypoint => ({ ...p, passRadius: area.radius * 2, detour: true });
+  const visible = (p: Point) => clearSegment(area, from.x, from.z, p.x, p.z) &&
+    clearSegment(area, p.x, p.z, target.x, target.z);
+  for (const space of [.45, .01]) {
+    let best = Infinity, via: Point | undefined;
+    const margin = area.radius + space;
+    for (const wall of area.walls) {
+      if (Math.max(from.x, target.x) < wall.minX - area.radius ||
+          Math.min(from.x, target.x) > wall.maxX + area.radius ||
+          Math.max(from.z, target.z) < wall.minZ - area.radius ||
+          Math.min(from.z, target.z) > wall.maxZ + area.radius) continue;
+      for (const p of corners(insetLot(wall, -margin))) {
+        const cost = distance(from, p) + distance(p, target);
+        if (cost >= best || !visible(p)) continue;
+        via = p;
+        best = cost;
+      }
+    }
+    if (via) return guide(via);
+  }
+  // For very tight geometry the previous clear leg is still available.
+  // Rejoin as far along it as possible from the newly accepted position.
+  let t = 1;
+  while (t > 1e-6) {
+    const p = mix(previous, target, t);
+    if (visible(p)) return guide(p);
+    t *= .5;
+  }
+  return previous;
 }

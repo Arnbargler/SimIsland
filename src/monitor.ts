@@ -76,9 +76,10 @@ export class Monitor {
 }
 
 export function visitStatus(crowd: Crowd, entity: number): VisitStatus {
-  const { visits } = crowd;
+  const { visits, progress } = crowd;
   if (!visits) return {};
-  return { destinationLot: visits.destination[entity - 1], visitingTicks: visits.remaining[entity - 1] };
+  return { destinationLot: visits.destination[entity - 1], visitingTicks: visits.remaining[entity - 1],
+    ...(progress && { stallTicks: progress.stallTicks[entity - 1] }) };
 }
 
 // A small, human-readable incident summary. Replay always reconstructs
@@ -93,9 +94,10 @@ export function inspect(crowd: Crowd, focus: number) {
       ...visitStatus(crowd, entity),
     };
   }
-  const longestWaits = Array.from(crowd.waitTicks.keys())
-    .filter(i => crowd.waitTicks[i] > 0)
-    .sort((a, b) => crowd.waitTicks[b] - crowd.waitTicks[a] || a - b)
+  const longest = (ticks: Uint32Array) => Array.from(ticks.keys())
+    .filter(i => ticks[i] > 0)
+    .sort((a, b) => ticks[b] - ticks[a] || a - b)
     .slice(0, 10).map(i => describe(i + 1));
-  return { selected: describe(focus), longestWaits };
+  return { selected: describe(focus), longestWaits: longest(crowd.waitTicks),
+    ...(crowd.progress && { longestStalls: longest(crowd.progress.stallTicks) }) };
 }

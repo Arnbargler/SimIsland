@@ -1,6 +1,6 @@
 # SimIsland technical architecture
 
-The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.7](STAGE-2.1.7.md) for pedestrian trips, [Stage 2.1.5](STAGE-2.1.5.md) for the road editor, [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
+The [55 decisions](DECISIONS.md) define the goals. The [plan](PLAN.md) sets the order and tests. See [Stage 2.1.8](STAGE-2.1.8.md) for pedestrian congestion, [Stage 2.1.7](STAGE-2.1.7.md) for pedestrian trips, [Stage 2.1.5](STAGE-2.1.5.md) for the road editor, [Stage 2.1.2](STAGE-2.1.2.md) for the road lab, [Stage 2.1](STAGE-2.1.md) for connected streets, [Stage 2.0.1](STAGE-2.0.1.md) for the crossing regression and [Stage 2.0](STAGE-2.0.md) for the first editor. The designs below also cover later stages.
 
 **One simulation owns the island.** A resident can decide to visit a bakery, the navigation worker can propose a route, and a client can draw a chair. Only the simulation can decide whether that resident actually reached the bakery, sat down and ate.
 
@@ -84,6 +84,10 @@ For `travel: "lots"`, [walking routes](src/walking.ts) use the drawn sidewalk ti
 
 The actual movement sweep checks other bodies, building walls and island limits. A row of slow neighbours can add a pair of temporary guides around its exposed end. They can extend beyond the preferred surfaces. They never replace the destination or waive collision checks. The same physical rules apply to new `travel: "free"` runs, where manual targets are allowed and the whole pad remains solid.
 
+For lot trips, a follower yields behind a walker moving in the same direction. A wall between two people suppresses their steering influence. A sidestep that hides the next guide can add a temporary turning point around a doorframe. Both new segments must clear the walls, and the original destination remains in the route. Checkpoints distinguish the clearance radius of each detour. Replay alone can request the previous lot movement revision.
+
+[Progress diagnostics](src/progress.ts) observe completed ticks. They track a half-metre improvement in both net displacement and distance remaining on the original route, independent of temporary guide changes. After three simulated seconds the delay appears in Stats. The peak and per-location totals survive resolution. These counters never feed back into the simulation. See [the replay fields](STAGE-2.1.8.md#replay-details).
+
 A visit starts on exact arrival inside the pad. The walker stays in the collision grid and outgoing poses for the full timer. A wire status of `-2` marks a visitor. The inspector records the lot ID and tick countdown separately from blockage. Checkpoints include destinations, timers, crossing progress, totals and the remaining route.
 
 For legacy free roaming, [navigation](src/navigation.ts) uses a grid for short steps and a bounding box tree for long sight lines. A final sweep against each expanded convex tile protects the unmarked asphalt and solid pads. The collision overlay clips to those same planes. Sparse sidewalk points keep route graph size independent of the number of tiles in a bend. A crossing uses its local direction to separate the two walking streams.
@@ -96,7 +100,7 @@ Run IDs still protect moves, selections, scenario resets and other controls that
 
 ### Traffic in plan view
 
-Stage 2.1.7 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
+Stage 2.1.8 runs walkers only. [Turns](src/turns.ts) derives directional lanes and tests static vehicle footprints on legal movements. A sampled sweep can expose a conflict before the first driving test. The lane provides a reference direction and usable width. Drivers will steer within that space and keep their own lateral preferences. The [traffic stages](PLAN.md#build-sequence-and-acceptance-checks) build on the same physical map and fixed steps.
 
 - **Turn geometry.** Use a circular rear axle path when the centred outer front corner fits. For longer overhangs, join a tight initial arc to a wider exit arc with matching headings. Select the path from vehicle dimensions before applying a lane offset. Check the actual oriented body and the steering limit at sampled poses. The [vehicle tests](test/vehicles.ts) also sweep both curved roads from stop line to stop line.
 - **Vehicle movement.** Give each vehicle a position, heading, footprint, speed, braking limits and turning radius. Test the whole footprint through a turn, including a bus's rear wheels and overhang. A route through a junction still needs physical clearance.
@@ -143,7 +147,7 @@ Track the number of Sims and cost per level. If the server falls behind, expose 
 
 ## Developer mode
 
-Build tools alongside the systems they inspect. In Stage 2.1.7, **B** toggles performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
+Build tools alongside the systems they inspect. In Stage 2.1.8, **B** toggles stall details and performance readings, **G** opens scenario settings and **E** opens the map editor. Use the route and collision overlays, pause, step, inspect a walker and export a replay.
 
 Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 

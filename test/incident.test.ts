@@ -5,7 +5,7 @@ import { twoLotMap } from '../src/map.js';
 import { inspect, Monitor } from '../src/monitor.js';
 import { encodePose, decodePose, VISITING } from '../src/poses.js';
 import { defaultScenario, legacyScenario, HISTORY, HZ, type Incident } from '../src/protocol.js';
-import { Session } from '../src/session.js';
+import { Session, verifyIncident } from '../src/session.js';
 import { verify } from '../src/replay.js';
 
 test('binary snapshots preserve stable indexing, signed blockers and long tick values', () => {
@@ -104,4 +104,20 @@ test('replay detects a changed direction even across consecutive updates and a r
   assert.throws(() => verify(copy), /diverged at checkpoint tick 60/);
   recording.checks.pop();
   assert.throws(() => verify(recording));
+});
+
+test('a Stage 2.1.7 recording replays under its own rules while the same live map uses new steering', () => {
+  const scenario = { ...defaultScenario, map: twoLotMap(), count: 70 };
+  const original = new Session(generateArena(scenario, true));
+  const live = new Session(generateArena(scenario));
+  assert.notEqual(original.world.revision, live.world.revision);
+  assert.equal(original.crowd.progress, undefined);
+  assert.ok(live.crowd.progress);
+  while (original.tick < 300) original.step();
+  // Recorded against 2de16272c2eb, including the initial routes and full input state.
+  const digest = 'cf171a1239b2fde4a3a8e31da4c6560564b5dfdf2d6605a5878656c8ff3a12b8';
+  assert.equal(original.checkpoint().digest, digest);
+  const recording = original.capture();
+  assert.equal(verifyIncident(recording).digest, digest);
+  assert.throws(() => verifyIncident({ ...recording, revision: live.world.revision }), /diverged/);
 });

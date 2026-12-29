@@ -1,7 +1,8 @@
 import type { Hash } from 'node:crypto';
 import type { Waypoint } from './navigation.js';
 import type { Point } from './world.js';
-import { chooseVisit, startCrossing, type Traverse, walkRoute } from './walking.js';
+import { chooseVisit, rejoinWalk, startCrossing, type Traverse, walkRoute } from './walking.js';
+import { WalkProgress } from './progress.js';
 import { inside } from './walkSurface.js';
 import { sample } from './sample.js';
 import { HZ, type PedestrianStats } from './protocol.js';
@@ -42,6 +43,8 @@ export class Crowd {
   readonly blockedBy: Int32Array;
   readonly waitTicks: Uint32Array;
   readonly trips: Uint32Array;
+  readonly progress?: WalkProgress;
+  private readonly lotSteering: boolean;
   private readonly paths: Waypoint[][];
   private readonly distance: Float64Array;
   private readonly best: Float64Array;
@@ -62,7 +65,9 @@ export class Crowd {
     this.x = Float64Array.from(arena.starts, p => p.x);
     this.z = Float64Array.from(arena.starts, p => p.z);
     this.paths = routes.slice();
+    this.lotSteering = !!arena.walks && !arena.legacyLotReplay;
     if (arena.walks) {
+      if (this.lotSteering) this.progress = new WalkProgress(arena);
       this.visits = { destination: arena.walks.destinations.slice(), remaining: new Uint32Array(n),
         crossing: Array(n).fill(null), crossings: 0, unmarkedCrossings: 0 };
     }
@@ -98,7 +103,8 @@ export class Crowd {
     for (let i = 0; i < this.x.length; i++) if (!inside(preferred, this.x[i], this.z[i])) offPavement++;
     for (const ticks of this.visits.remaining) if (ticks) visiting++;
     return { walking: this.x.length - visiting, visiting, offPavement, crossings: this.visits.crossings, unmarkedCrossings: this.visits.unmarkedCrossings,
-      arrivals: this.completed, unreachableLots: this.arena.walks!.unreachableLots };
+      arrivals: this.completed, unreachableLots: this.arena.walks!.unreachableLots,
+      ...(this.progress && { progress: this.progress.summary() }) };
   }
 
   private depart(i: number) {
@@ -311,6 +317,11 @@ export class Crowd {
         const sep = Math.sqrt(rx * rx + rz * rz);
         const ahead = -(rx * ux + rz * uz), side = rz * ux - rx * uz;
         const facing = ux * this.aimX[j] + uz * this.aimZ[j];
+        // Let the trailing walker yield. Pressure from a follower should
+        // never steer the leader into the jamb. Ignore neighbours separated
+        // by a wall for steering only. Body sweeps still apply to everyone.
+        if (this.lotSteering && ((ahead <= 0 && facing > .5) ||
+            !clearSegment(this.arena, x, z, this.x[j], this.z[j]))) continue;
         const pressure = Math.max(0, .8 - sep) * (ahead > 0 ? 5 : 3.5) / sep;
         pushX += rx * pressure;
         pushZ += rz * pressure;
@@ -457,6 +468,7 @@ export class Crowd {
           else if (!marked) entry.marked = false;
         } else if (entry) {
           if ((tx - entry.x) * entry.nx + (tz - entry.z) * entry.nz < 0) {
+            this.progress?.crossed(entry);
             if (entry.marked) this.visits.crossings++;
             else this.visits.unmarkedCrossings++;
           }
@@ -467,7 +479,8 @@ export class Crowd {
         // Repair only the accepted move. Keep the original route suffix
         // and goal, and never count the detour as a completed trip.
         if (this.arena.walls.length && !clearSegment(this.arena, tx, tz, path[0].x, path[0].z)) {
-          const via = this.visits ? { x, z } : rejoin(this.arena, { x: tx, z: tz }, path[0], { x, z });
+          const via = this.lotSteering ? rejoinWalk(this.arena, { x: tx, z: tz }, path[0], { x, z })
+            : this.visits ? { x, z } : rejoin(this.arena, { x: tx, z: tz }, path[0], { x, z });
           this.paths[i] = [via, ...path];
           this.best[i] = Infinity;
         }
@@ -488,6 +501,7 @@ export class Crowd {
       }
     }
     this.tick++;
+    this.progress?.step(this);
   }
 
   hashInto(hash: Hash) {
@@ -513,7 +527,10 @@ export class Crowd {
           }
           buffer[used++] = p.x;
           buffer[used++] = p.z;
-          buffer[used++] = p.detour ? -2 : p.passRadius ?? -1;
+          // Earlier recordings had one detour radius. Modern routes
+          // distinguish a turn around a wall from a group bypass.
+          const radius = p.passRadius ?? -1;
+          buffer[used++] = p.detour ? -2 - (this.lotSteering ? radius : 0) : radius;
         }
         if (used === buffer.length) {
           hash.update(buffer);

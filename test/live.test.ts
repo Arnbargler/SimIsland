@@ -319,6 +319,12 @@ test('live lot visits keep all 1,000 poses, inspect a destination and replay the
   assert.equal(stats.visiting, pose.blocked.filter(b => b === VISITING).length);
   assert.equal(stats.arrivals, latest.completed);
   assert.equal(stats.unreachableLots, 0);
+  assert.ok(stats.progress && Number.isInteger(stats.progress.stalled));
+  assert.equal(recording.congestion?.filter(p => p.arrivals !== undefined).length, scenario.map!.lots.length);
+  assert.equal(recording.congestion?.reduce((n, p) => n + (p.arrivals ?? 0), 0), stats.arrivals);
+  assert.ok(Array.isArray(recording.inspection.longestStalls));
+  assert.ok(Number.isInteger(selected.stallTicks));
+  assert.equal(recording.inspection.selected.stallTicks, selected.stallTicks);
   for (const n of [stats.offPavement, stats.crossings, stats.unmarkedCrossings]) {
     assert.ok(Number.isSafeInteger(n) && n >= 0);
   }
@@ -386,6 +392,8 @@ test('explicit free roam accepts an asphalt destination and replays the redirect
   driver.send({ type: 'export', runId });
   const { recording } = await driver.next('recording');
   assert.equal(recording.scenario.travel, 'free');
+  assert.equal(recording.congestion, undefined);
+  assert.equal(recording.inspection.selected.stallTicks, undefined);
   assert.deepEqual(recording.commands[0].point, point);
   assert.equal(verify(recording).tick, recording.stopTick);
   delete recording.scenario.travel;

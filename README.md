@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.1.7](STAGE-2.1.7.md) is ready for LAN testing.** The Road lab starts with 1,000 pedestrians travelling between 22 lots. Select a dot to see its route and destination. Watch it walk in, stay visible during its visit and head out again.
+**[Stage 2.1.8](STAGE-2.1.8.md) is ready for LAN testing.** Follow 1,000 visible pedestrians through the Road lab or load a map from an island replay. Click a delayed walker in Stats and watch how people share a doorway.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. You place crosswalks by hand. Walkers prefer them and the sidewalks, and can step onto grass or unmarked asphalt to pass. Vehicle clearance checks run in the test suite. Moving vehicles remain on hold while we test pedestrian traffic. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,11 +24,11 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. **Save map** before refreshing an existing draft. Press **Ctrl+Shift+R** and look for **Stage 2.1.7**.
+1. **Save map** before refreshing an existing draft. Press **Ctrl+Shift+R** and look for **Stage 2.1.8**. To rerun a layout, set the desired seed and population in **G**, then use **E → Load map** with a map or an island replay and choose **Apply & restart**.
 2. Click a walker or use **Locate**. The amber ring follows the selection. Follow the route through a doorway. Visitors turn lilac, and the selected dot stays amber with a **Visiting** countdown.
 3. For a quieter test, set the population to **24** in **G → Scenario**, start the run, then choose **E → Two lots → Apply & restart**. After the first visit every trip goes to the opposite side. Remove the crosswalk to see how routes change. Applying a map keeps the current population. Leaving it at 1,000 can overwhelm these two entrances.
 4. Draw your own roads and place lots. Add **Crosswalk** stripes where needed. Even with no stripes, walkers can still cross the road. Watch **Marked crossings**, **Unmarked crossings** and **Off preferred paths**. Zero or one lot uses free roaming.
-5. Use **B** for performance. If a queue looks interesting, select someone in it and choose **Export replay**. The recording includes the map, destinations for inspected walkers, trip and visit counters, completed crossings, waits and performance samples.
+5. Use **B** to see **Current stall** and **Peak stall**. Click either ID to locate the walker. **Export replay** includes [congestion by location](STAGE-2.1.8.md#replay-details), visits, crossings and performance samples.
 
 ### Editing across reconnects
 
@@ -45,7 +45,7 @@ Keep the editor open if the server restarts or another browser changes the run. 
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
 | **E** or **Map editor** | Draw roads, place crosswalks, fit lots or save and load maps. See the [road editor guide](STAGE-2.1.5.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
-| **B** or **Stats** | Toggle performance readings. Recording continues while hidden. |
+| **B** or **Stats** | Toggle stall details and performance readings. Recording continues while hidden. |
 | **G** or **Scenario** | Change layout, travel mode, seed and population from 1 to 1,000. **Start new run** resets the world and recording for everyone. |
 | **Pause** / **Resume**, **Step** | Freeze or advance the shared simulation. Space toggles pause and period steps once when paused. |
 
@@ -59,7 +59,7 @@ Copy the downloaded file to the SimIsland directory on Colossus. Use the actual 
 npm run replay -- simisland-island-42-tick-90000.json
 ```
 
-The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for crowd runs. A mismatch reports the first differing checkpoint and a nonzero exit code. Use the recorded commit and Node version. Steering and kerb changes affect the checkpoints. Use [Stage 2.1.1](https://github.com/Arnbargler/SimIsland/commit/212cc9d632495376a56d7721d15e50274e733351) for the wider sidewalks and 12 m bus. Use [Stage 2.1](https://github.com/Arnbargler/SimIsland/commit/81fcdca6da3d4533d6bdcc1f77c3cc1ed4113b4e) for its original network replays. The [Stage 2.0.1](https://github.com/Arnbargler/SimIsland/commit/a17e61f8efb52986c0f897734d133e9e53bc488b) two-street recording also matches Stage 2.1. Check original Stage 2.0 recordings on [Stage 2.0](https://github.com/Arnbargler/SimIsland/commit/191150b9a0ed61a57c40cba59f6af71cfa6f6fb0). Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
+The verifier reconstructs the run from tick zero. It works with the server stopped. Expect `MATCH`, a final digest, checkpoint and command counts, and recorded performance readings for crowd runs. A mismatch reports the first differing checkpoint and a nonzero exit code. Stage 2.1.8 also verifies Stage 2.1.7 lot recordings using the original steering. In general, use the recorded commit and Node version. Steering and kerb changes affect the checkpoints. Use [Stage 2.1.1](https://github.com/Arnbargler/SimIsland/commit/212cc9d632495376a56d7721d15e50274e733351) for the wider sidewalks and 12 m bus. Use [Stage 2.1](https://github.com/Arnbargler/SimIsland/commit/81fcdca6da3d4533d6bdcc1f77c3cc1ed4113b4e) for its original network replays. The [Stage 2.0.1](https://github.com/Arnbargler/SimIsland/commit/a17e61f8efb52986c0f897734d133e9e53bc488b) two-street recording also matches Stage 2.1. Check original Stage 2.0 recordings on [Stage 2.0](https://github.com/Arnbargler/SimIsland/commit/191150b9a0ed61a57c40cba59f6af71cfa6f6fb0). Verify the original three-click recording on [Stage 1.1](https://github.com/Arnbargler/SimIsland/commit/028e1cc461494d06a9eb60591095620b38088583) and the original Stage 1 runs on [57a900d14313](https://github.com/Arnbargler/SimIsland/commit/57a900d14313028093578dc3ec88ded1b0256931). The original Stage 0 format remains readable. Keep recordings out of Git.
 
 ## Repeatable checks on Colossus
 
@@ -67,7 +67,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 |---|---|
 | `npm test` | Map validation and rotation, clearance, swept collision, replay, metrics, multi-client controls and Stage 0 compatibility |
 | `npm run test:steering` | Starter district, open space, crowded passage and the three-click regression. Checks include clearance, arrivals, sustained traffic and replay. |
-| `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. |
+| `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. Stress two doors with 220 walkers and check ongoing throughput. |
 | `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
 | `npm run test:vehicles` | Sweep all five vehicles through 40 movements at every allowed offset, then check both bends in both directions. |
 | `npm run test:editor` | Replay the seven-piece loop for ten minutes, then a ten-road map with all six tools and four manual crosswalks for five minutes. Check every pedestrian step. |
@@ -83,6 +83,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.1.8 doorway passing, stall tracking and replay maps](STAGE-2.1.8.md)
 - [Stage 2.1.7 sidewalks, visible lot visits and congestion tests](STAGE-2.1.7.md)
 - [Stage 2.1.5 shared junctions, curve branches and the diagonal test](STAGE-2.1.5.md)
 - [Stage 2.1.4 road pieces, three-point curves and manual crosswalks](STAGE-2.1.4.md)

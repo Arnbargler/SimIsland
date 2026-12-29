@@ -4,7 +4,7 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**[Stage 2.1.7](STAGE-2.1.7.md) is ready for Thinker.** Follow a pedestrian from sidewalk to lot, through a visit and back out. Test manual crossings and queues on custom maps. Vehicle sweeps run automatically. Keep moving traffic on hold until we review pedestrian congestion.
+**[Stage 2.1.8](STAGE-2.1.8.md) is ready for Thinker.** Load the map from an island recording, follow a stalled walker and check the throughput at busy doors. Review the resulting replay before starting Stage 2.2 vehicle movement.
 
 **Stage 2.1 passed its LAN replay check.** The five-street recording reached tick 88,692 with 92,064 completed trips, two redirects and all 1,482 checkpoints matching. All 1,000 walkers finished a trip in the final five minutes. All 21 crossings carried traffic in both directions. Keep the [original network](STAGE-2.1.md) available in the editor.
 

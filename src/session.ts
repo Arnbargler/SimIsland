@@ -53,12 +53,14 @@ export class Session {
 
 export function verifyIncident(incident: ReturnType<Session['capture']>) {
   const { commands, checks, stopTick } = incident;
-  if (incident.hz !== HZ || !Array.isArray(commands) || !Array.isArray(checks) ||
+  if (typeof incident.revision !== 'string' || incident.hz !== HZ || !Array.isArray(commands) || !Array.isArray(checks) ||
       !Number.isSafeInteger(stopTick) || stopTick < 0 || checks.length < Math.floor(stopTick / HZ) + 1) {
     throw new Error('Invalid or incomplete crowd recording');
   }
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
-  const world = generateArena(incident.scenario);
+  // The movement revision is part of the checkpoint hash. Only playback
+  // can select the original lot steering, never a map or live reset.
+  const world = generateArena(incident.scenario, incident.revision.startsWith('v2-lots-'));
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   if (world.walks && commands.length) throw new Error('Unexpected manual destinations during lot visits');
   const run = new Session(world);

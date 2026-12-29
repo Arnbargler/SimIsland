@@ -64,7 +64,7 @@ function sites(arena: Arena, regions: Rect[], asphalt: Rect[], sample: Sample) {
   return pool.sort((a, b) => a.order - b.order).slice(0, 4000).map(({ x, z }) => ({ x, z }));
 }
 
-export function compileIsland(s: Scenario, sample: Sample): Arena {
+export function compileIsland(s: Scenario, sample: Sample, legacyLotReplay = false): Arena {
   let map = validateMap(s.map === undefined ? engineeringMap() : s.map);
 
   const visiting = s.travel === 'lots' && map.lots.length >= 2;
@@ -80,8 +80,8 @@ export function compileIsland(s: Scenario, sample: Sample): Arena {
     const { walks, starts, goals } = compileWalks(map, network, lots, s.count, s.seed, physical, ground);
     return {
       scenario: { version: 2, layout: 'island', seed: s.seed, count: s.count, map, travel: 'lots' },
-      revision: `v2-lots-${s.seed}-${s.count}-${id}`,
-      ...physical, ground, walks, starts, goals,
+      revision: `v2-${legacyLotReplay ? 'lots' : 'lots2'}-${s.seed}-${s.count}-${id}`,
+      ...physical, ground, walks, starts, goals, legacyLotReplay,
     };
   }
   // The visibility graph derives its own corners for axis-aligned pads.

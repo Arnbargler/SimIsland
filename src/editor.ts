@@ -155,7 +155,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <button data-action="crossing-test">Crossing test</button>
       <button data-action="starter">Starter map</button>
       <button data-action="clear">Clear map</button>
-      <button data-action="load">Load map</button>
+      <button data-action="load" title="Open a saved map or the map from an island replay">Load map</button>
       <input hidden type="file" accept=".json,application/json">
       <button data-action="save">Save map</button>
     </div>
@@ -468,13 +468,22 @@ export function createEditor(apply: (map: IslandMap) => void) {
     file.value = '';
     const token = ++loading;
     try {
-      if (selected.size > 1024 * 1024) throw new Error('Choose a map file no larger than 1 MiB.');
+      const limit = 1024 * 1024;
+      if (selected.size > 8 * limit) throw new Error('Choose a map up to 1 MiB or an island replay up to 8 MiB.');
       const text = await selected.text();
       if (token !== loading) return;
-      const map = validateMap(JSON.parse(text));
-      commit(editableMap(map));
+      const data = JSON.parse(text);
+      // Reuse only the geometry. Commands, performance data and simulation
+      // settings from a recording never reach the server via Apply.
+      const replay = data?.version === 2 && data.scenario?.layout === 'island';
+      const input = replay ? data.scenario.map : data;
+      if (selected.size > limit && (!replay || new Blob([JSON.stringify(input)]).size > limit)) {
+        throw new Error('Choose a map no larger than 1 MiB.');
+      }
+      commit(editableMap(validateMap(input)));
       district();
-      hint('Map loaded into the draft. Apply to run it on the server.');
+      hint(replay ? 'Replay map loaded. Apply starts a fresh run with the current seed and population.'
+        : 'Map loaded into the draft. Apply to run it on the server.');
     } catch (e) {
       if (token === loading) hint(e instanceof SyntaxError ? 'Invalid JSON. Choose a SimIsland map.' : reason(e), true);
     }

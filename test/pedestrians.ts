@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena } from '../src/arena.js';
 import { sections } from '../src/lots.js';
-import { editableMap, engineeringMap, lotGeometry } from '../src/map.js';
+import { editableMap, engineeringMap, lotGeometry, twoLotMap } from '../src/map.js';
 import { planes } from '../src/geometry.js';
 import { compileNetwork, crossingWidth, laneWidth, roadSections } from '../src/network.js';
 import { HZ } from '../src/protocol.js';
@@ -191,4 +191,34 @@ test('Road lab • 1,000 pedestrians • three minutes of lot trips and replay',
   assert.equal(replay.completed, arrivals);
   assert.equal(replay.digest, run.checkpoint().digest);
   t.diagnostic(`Replay MATCH at all ${replay.checkpoints} checkpoints`);
+});
+
+test('Two lots • opposing streams keep using both doors under load', t => {
+  const run = new Session(generateArena({ version: 2, layout: 'island', travel: 'lots',
+    seed: 42, count: 220, map: twoLotMap() }));
+  const c = run.crowd, progress = c.progress!;
+  const x = c.x.slice(), z = c.z.slice(), order = run.world.starts.map((_, i) => i);
+  let before = [0, 0];
+  for (let second = 1; second <= 150; second++) {
+    for (let tick = 0; tick < HZ; tick++) {
+      run.step();
+      checkPairs(run, x, z, order, 2 * (run.world.radius + 1.8 / HZ));
+      x.set(c.x);
+      z.set(c.z);
+    }
+    if (second === 120) before = progress.locations().filter(p => p.arrivals !== undefined).map(p => p.arrivals!);
+  }
+  const rows = progress.locations(), doors = rows.filter(p => p.arrivals !== undefined);
+  const stats = c.pedestrianStats()!;
+  assert.equal(doors.length, 2);
+  doors.forEach((door, i) => assert.ok(door.arrivals! > before[i], door.label + ' lost all throughput'));
+  assert.equal(doors.reduce((total, door) => total + door.arrivals!, 0), c.completed);
+  assert.equal(doors.reduce((total, door) => total + door.departures!, 0), c.completed - stats.visiting);
+  assert.equal(rows.reduce((sum, p) => sum + (p.crossings ?? 0), 0), stats.crossings);
+  assert.equal(rows.reduce((sum, p) => sum + (p.unmarkedCrossings ?? 0), 0), stats.unmarkedCrossings);
+  assert.equal(Math.max(...rows.map(p => p.peakStallTicks)), stats.progress!.peakStallTicks);
+  const replay = verifyIncident(JSON.parse(JSON.stringify(run.capture())));
+  assert.equal(replay.digest, run.checkpoint().digest);
+  t.diagnostic(`${c.completed} arrivals, ${doors.map(d => d.arrivals).join(' / ')} by lot, ` +
+    `peak stall ${(stats.progress!.peakStallTicks / HZ).toFixed(2)} s, ${replay.checkpoints} checkpoints matched`);
 });

@@ -3,7 +3,7 @@ import { engineeringMap } from './map.js';
 import { createScene } from './scene.js';
 import { decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
-import { HZ, type ServerMessage, type Stats } from './protocol.js';
+import { HZ, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats } from './protocol.js';
 import type { Point } from './world.js';
 
 const el = (id: string) => document.getElementById(id)!;
@@ -23,9 +23,9 @@ let prompt = '';
 
 let scene: ReturnType<typeof createScene> | undefined;
 let socket: WebSocket;
-let runId = 0, selected = 1, longest = 0, arrival = 0, hintTimer = 0;
+let runId = 0, selected = 1, arrival = 0, hintTimer = 0;
 let paused = false;
-let lotTrips = false, waiting = 0, visiting = 0;
+let lotTrips = false, waiting = 0, visiting = 0, stalled = 0;
 let current: ReturnType<typeof decodePose> | undefined;
 let previous: typeof current;
 let display: Float32Array = new Float32Array(0);
@@ -60,7 +60,7 @@ function select(entity: number, zoom = false) {
   if (selected !== entity) {
     selected = entity;
     route = [];
-    waiting = visiting = 0;
+    waiting = visiting = stalled = 0;
     el('goal').title = '';
     show('goal', '—');
     show('trips', '—');
@@ -83,7 +83,9 @@ function overlays() {
 
 function status() {
   el('status').classList.toggle('visiting', visiting > 0);
+  el('status').classList.toggle('stalled', stalled > 0);
   show('status', visiting ? 'Visiting ' + wait(visiting) :
+    stalled ? 'Stalled ' + wait(stalled) :
     paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) : lotTrips ? 'Walking' : 'Moving');
 }
 
@@ -102,7 +104,8 @@ el('find').onsubmit = event => {
   input('entity').blur();
   select(input('entity').valueAsNumber, true);
 };
-button('longest').onclick = () => select(longest, true);
+show('stall-label', `Stalled ≥${STALL_TICKS / HZ} s`);
+el('stall-label').title = `Less than ${PROGRESS_METRES} m of forward progress in ${STALL_TICKS / HZ} seconds. Visits excluded.`;
 button('pause').onclick = () => send(paused ? 'resume' : 'pause');
 button('step').onclick = () => send('step');
 button('export').onclick = () => send('export');
@@ -134,6 +137,7 @@ el('configure').onsubmit = event => {
 button('toggle').onclick = () => {
   const panel = el('performance');
   panel.hidden = !panel.hidden;
+  el('stall-stats').hidden = panel.hidden;
   button('toggle').setAttribute('aria-pressed', String(!panel.hidden));
 };
 window.addEventListener('keydown', e => {
@@ -148,6 +152,13 @@ window.addEventListener('keydown', e => {
   }
   if (e.key === '.') button('step').click();
 });
+
+function delay(id: string, entity: number, ticks: number) {
+  const link = button(id);
+  link.disabled = !entity;
+  link.onclick = entity ? () => select(entity, true) : null;
+  show(id, entity ? `#${entity} · ${wait(ticks)}` : '—');
+}
 
 function stats(s: Stats) {
   show('hz', s.hz.toFixed(1));
@@ -170,9 +181,17 @@ function stats(s: Stats) {
   }
   show('rss', Math.round(s.rssMiB) + ' MiB');
   show('clients', s.clients + (s.clients === 1 ? ' client' : ' clients'));
-  longest = s.longestWaitId;
-  show('longest', longest ? `#${longest} · ${wait(s.longestWaitTicks)}` : '—');
-  button('longest').disabled = !longest;
+  delay('longest', s.longestWaitId, s.longestWaitTicks);
+  const progress = p?.progress;
+  el('delays').classList.toggle('tracking', !!progress);
+  if (progress) {
+    show('stalled', fmt.format(progress.stalled));
+    el('stalled').classList.toggle('active', progress.stalled > 0);
+    show('current-place', progress.longestStallLocation);
+    show('peak-place', progress.peakStallLocation);
+    delay('current-stall', progress.longestStallId, progress.longestStallTicks);
+    delay('peak-stall', progress.peakStallId, progress.peakStallTicks);
+  }
   el('navigation').title = `Initial routes ${s.initialRoutesMs} ms · ${s.jobs} redirects · last wait ${s.lastWaitMs} ms`;
   el('network').title = `${s.clients} connected`;
   el('simulation').title = `Step p95 ${s.p95Ms} ms · peak lag ${s.maxLagMs} ms`;
@@ -243,7 +262,7 @@ function receive(message: ServerMessage) {
       meter = new BrowserMeter();
       current = previous = undefined;
       selected = 1;
-      waiting = visiting = longest = 0;
+      waiting = visiting = stalled = 0;
       route = [];
       display = new Float32Array(2 * count);
       input('entity').value = '1';
@@ -276,10 +295,11 @@ function receive(message: ServerMessage) {
       show('count', fmt.format(count) + (lotTrips ? ' walker' : ' shape') + (count === 1 ? '' : 's'));
       show('build', `${message.build} · Node ${message.runtime}`);
       for (const id of ['pause', 'export', 'settings', 'edit']) button(id).disabled = false;
-      button('longest').disabled = true;
+      el('delays').classList.remove('tracking');
+      for (const id of ['longest', 'current-stall', 'peak-stall']) delay(id, 0, 0);
       el('goal').title = '';
       for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
-        'blocked', 'longest', 'goal', 'trips', 'position', 'blocker']) show(id, '—');
+        'blocked', 'goal', 'trips', 'position', 'blocker']) show(id, '—');
       setPaused(message.paused);
       document.body.classList.add('live');
       hint(prompt);
@@ -297,6 +317,7 @@ function receive(message: ServerMessage) {
       route = message.route;
       waiting = message.waitTicks;
       visiting = message.visitingTicks ?? 0;
+      stalled = message.stallTicks ?? 0;
       const point = coords(message.goal.x, message.goal.z);
       show('goal', message.destinationLot ? 'Lot ' + String(message.destinationLot).padStart(2, '0') : point);
       el('goal').title = message.destinationLot ? point : '';
@@ -337,9 +358,10 @@ function connect() {
     runId = 0;
     editor.setConnected(false);
     current = previous = undefined;
-    for (const id of ['settings', 'edit', 'step', 'pause', 'export', 'focus', 'longest']) button(id).disabled = true;
+    for (const id of ['settings', 'edit', 'step', 'pause', 'export', 'focus', 'longest', 'current-stall', 'peak-stall']) button(id).disabled = true;
     document.body.classList.remove('live');
     show('connection', 'Offline');
+    el('status').classList.remove('visiting', 'stalled');
     show('status', 'Offline');
     hint('Connection lost. Retrying…', true);
     window.setTimeout(connect, 1500);

@@ -81,6 +81,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         console.log(`Pedestrians  ${p.walking} walking  ${p.visiting} visiting  ${p.offPavement} off pavement`);
         console.log(`Lots  ${p.arrivals} arrivals  ${p.unreachableLots} unreachable lots`);
         console.log(`Crossings  ${p.crossings} marked  ${p.unmarkedCrossings} unmarked`);
+        if (p.progress) {
+          const { stalled, peakStallId, peakStallTicks, peakStallLocation } = p.progress;
+          console.log(`Progress  ${stalled} stalled at export` + (peakStallId
+            ? `  peak ${(peakStallTicks / HZ).toFixed(2)} s for #${peakStallId} at ${peakStallLocation}` : '  no stalls recorded'));
+        }
       }
       const running = server.samples?.slice().reverse().find(s => !s.paused) ?? end;
       console.log(`Server at tick ${running.tick}  ${running.hz} Hz  p99 ${running.p99Ms} ms`);

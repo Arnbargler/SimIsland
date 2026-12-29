@@ -16,7 +16,7 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.1.7</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.1.8</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
     <button id="settings" disabled>Scenario <kbd>G</kbd></button>
@@ -62,7 +62,10 @@
           <span id="moving-label">Moving</span><output id="moving">—</output>
           <span class="visiting">Visiting</span><output id="visiting">—</output>
         </div>
-        <div class="row"><span>Blocked</span><output id="blocked">—</output></div>
+        <div id="delays" class="row">
+          <span title="Blocked on the current tick">Blocked</span><output id="blocked">—</output>
+          <span id="stall-label"></span><output id="stalled">—</output>
+        </div>
         <div class="row"><span id="arrivals-label">Shapes with arrivals</span><output id="arrivals">—</output></div>
         <div class="row"><span id="completed-label">All completed trips</span><output id="completed">—</output></div>
         <div id="pedestrian-stats" hidden>
@@ -71,7 +74,15 @@
           <div class="row" title="Completed road crossings away from a crosswalk"><span>Unmarked crossings</span><output id="unmarked">—</output></div>
         </div>
         <div id="unreachable-row" class="row" hidden><span>Unreachable lots</span><output id="unreachable">—</output></div>
-        <div class="row"><span>Longest current wait</span><button id="longest" disabled>—</button></div>
+        <div class="row" title="Longest uninterrupted wait on the current route segment. Select the walker to locate them."><span>Longest current wait</span><button id="longest" class="locate" disabled>—</button></div>
+        <div id="stall-stats">
+          <div class="row" title="Longest ongoing stall. Select the walker to locate them.">
+            <span>Current stall</span><span id="current-place"></span><button id="current-stall" class="locate" disabled>—</button>
+          </div>
+          <div class="row" title="Longest stall since this run began. Select the walker to see where they are now.">
+            <span>Peak stall</span><span id="peak-place"></span><button id="peak-stall" class="locate" disabled>—</button>
+          </div>
+        </div>
       </section>
       <section class="performance" id="performance">
         <div class="section-title"><h2>Performance</h2><span id="clients"></span></div>

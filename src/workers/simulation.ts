@@ -166,6 +166,7 @@ async function control(event: NetworkEvent) {
       const selected = observers.get(id) ?? 1;
       send(id, { type: 'recording', recording: {
         ...session.capture(), ...info, focus: selected,
+        ...(session.crowd.progress && { congestion: session.crowd.progress.locations() }),
         inspection: inspect(session.crowd, selected), performance: { server: readings() },
       } });
       return;

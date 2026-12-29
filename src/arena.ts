@@ -12,6 +12,7 @@ export interface Scenario { version: 2; layout: Layout; seed: number; count: num
 export interface Arena {
   district?: District;
   walks?: Walks;
+  legacyLotReplay?: boolean;
   ground?: Ground;
   index?: ReturnType<typeof indexWalls>;
   scenario: Scenario;
@@ -48,7 +49,7 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
     z: reflect(from.z + Math.sin(angle) * distance, 49) };
 }
 
-export function generateArena(s: Scenario): Arena {
+export function generateArena(s: Scenario, legacyLotReplay = false): Arena {
   if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage' && s.layout !== 'island') ||
       !Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff ||
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {
@@ -58,7 +59,7 @@ export function generateArena(s: Scenario): Arena {
     throw new Error('Lot travel requires an island.');
   }
   if (s.layout === 'island') {
-    const arena = compileIsland(s, sample);
+    const arena = compileIsland(s, sample, legacyLotReplay);
     if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
     return arena;
   }
