@@ -1,3 +1,4 @@
+import { addTurnarounds } from './turnaround.js';
 import * as THREE from 'three';
 import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './map.js';
 import { insetLot } from './lots.js';
@@ -120,7 +121,8 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   const canvas = renderer.domElement;
   canvas.style.touchAction = 'none';
-  canvas.setAttribute('aria-label', drivers ? (walkers
+  canvas.setAttribute('aria-label', drivers && move ?
+    'Select a driver and click a road or lot to redirect. Shift-click to target through traffic.' : drivers ? (walkers
     ? 'Select a vehicle or pedestrian to follow, scroll to zoom or drag to detach'
     : 'Select a vehicle to follow, scroll to zoom or drag to detach') : move ?
     'Select a shape, click open ground to redirect, scroll to zoom or drag to pan' :
@@ -184,6 +186,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   floor.renderOrder = -2;
   scene.add(floor);
   const network = map && compileNetwork(map.roads);
+  if (map && network && drivers && move) addTurnarounds(map, network);
   const atlas = map && network && drawDistrict(scene, map, network);
   const junctions = network?.nodes.filter(n => n.arms >= 3).sort((a, b) => b.arms - a.arms) ?? [];
   let nextJunction = 0;

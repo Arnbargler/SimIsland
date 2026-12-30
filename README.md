@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.4.2](#try-the-full-district) supports 500 lots and 500 vehicles.** Keep your current map or choose the new **500-lot district** in **Mixed traffic** or **Vehicles**. The initial mixed settings remain 24 vehicles and 1,000 walkers.
+**[Stage 2.4.3](STAGE-2.4.3.md) adds point-to-point driving.** Click a vehicle, then a road or lot. The driver can use connecting streets, turn around at a clear dead end and choose another trip on arrival. The old circuit tests and [500-lot district](#try-the-full-district) are still available.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,16 +24,23 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Save any open draft. Refresh with **Ctrl+Shift+R** and check for **Stage 2.4.2**. Choose **Mixed traffic → Start new run**. It keeps the current island and seed. For a saved layout, use **E → Load map** with a map or island replay and choose **Apply & restart**. Set the seed separately in **G**.
+1. Save any draft. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.4.3**. Choose **Mixed traffic → Course → Dead ends → Start new run**. Start with 24 vehicles and 1,000 walkers. This course enables **Point-to-point driving** automatically.
+2. Select a vehicle and click a road or lot. **Shift-click** to aim through traffic. Choose a point behind the driver and follow the turnaround. Watch the destination, distance remaining and trip count. A driver stops in the lane for two seconds before choosing the next trip. Parking comes in Stage 2.5.
+3. For your own map, choose **Current island** and tick **Point-to-point driving** in **Mixed traffic** or **Vehicles**. If needed, first load a saved map or replay with **E → Load map → Apply & restart** and set the seed separately in **G**. A rejected destination leaves the previous trip in place.
+4. Use **B** for stats and **Export replay** to save a run. See [destination tests and limits](STAGE-2.4.3.md).
+
+### Compare with circuit traffic
+
+1. Choose a course with a loop, such as **Road lab**, and clear **Point-to-point driving**. Select **Mixed traffic → Start new run**.
 2. With the default fleet, **ID 4** is the 6 m minibus and **ID 5** is the fire engine. The walkers have IDs **25–1024**. Press **J** to cycle through intersections or **V** to return to the vehicle. Click a vehicle or walker to follow it. Turn on **Collision** to compare vehicle corners and pedestrian bodies.
 3. Follow a driver at a busy crosswalk. Watch the **Waiting** count advance as walkers clear the road. **Inching** means the driver is moving at up to 3.6 km/h while people are still crossing. The driver can stop again if someone is in the way or resume normally if the crossing clears early. The optional **Stop at checkpoints for braking tests** setting is available in **Vehicles** only.
 4. Press **B** to toggle junction and performance stats. Click the blocker ID to follow a queue. Check **Yields**, **Resumes**, **Closest gap** and **Hits / overlaps**. Expand **More traffic stats** on short displays. **Export replay** captures the mixed run, recent interactions and server/browser performance. See [how to read a mixed replay](STAGE-2.3.md#replay-and-diagnostics).
 
 ### Try the full district
 
-1. Save any custom map you want to keep. In **Mixed traffic**, choose **Course → 500-lot district**, set **Vehicles** to **500** and leave **Walkers** at **1,000**. Choose **Both directions** and enable **Use connecting roads**. Start the run. Building the individual routes can take tens of seconds.
+1. Save any custom map you want to keep. In **Mixed traffic**, choose **Course → 500-lot district**, set **Vehicles** to **500** and leave **Walkers** at **1,000**. Tick **Point-to-point driving** for independent trips. For circuits, clear it, choose **Both directions** and enable **Use connecting roads**. Start the run. Building the individual routes can take tens of seconds.
 2. Press **J** to watch one of the 30 junctions. IDs **1–500** are vehicles and **501–1500** are walkers. Use **B** for server rate, late ticks and traffic stats. Export a replay for a closer look at waits and contacts.
-3. To keep your own layout, choose **Current island** instead. The editor accepts up to 500 lots that fit. Vehicles need enough clear lane space to start. A failed request leaves the current run intact. Reduce the fleet or add connecting roads and closed loops.
+3. To keep your own layout, choose **Current island** instead. The editor accepts up to 500 lots that fit. Vehicles need enough clear lane space to start. A failed request leaves the current run intact. Reduce the fleet or leave room for turnarounds. Circuits require closed loops.
 
 ### Pedestrian checks
 
@@ -54,7 +61,8 @@ Keep the editor open if the server restarts or another browser changes the run. 
 | Control | Effect |
 |---|---|
 | Click a shape or enter its ID and use **Locate** | Inspect its position, goal, trips, wait and blocker. Locate also zooms in. |
-| Click open ground or Shift-click through another shape | Redirect the selected ID in free roaming, open space or passage mode. Lot visits and mixed trips are autonomous. |
+| Click open ground or Shift-click through another shape | Redirect the selected ID in free roaming, open space or passage mode. Pedestrian lot visits are autonomous. |
+| Click a road or lot with a driver selected | Redirect a vehicle in point-to-point mode. Shift-click through traffic. While paused, press **Step** to process one request. |
 | Scroll, drag, double-click a shape | Zoom, pan or focus. |
 | **E** or **Map editor** | Draw roads, place crosswalks, fit lots or save and load maps. See the [road editor guide](STAGE-2.1.5.md). |
 | **Route** and **Collision** | Toggle the path and clearance overlays. Red marks impeded shapes. Amber marks the selection. |
@@ -86,6 +94,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. Stress two doors with 220 walkers and check ongoing throughput. |
 | `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
 | `npm run test:mixed` | Run 1,000 walkers and 24 vehicles on Road lab for three simulated minutes. Check body separation and replay. |
+| `MIXED_DESTINATIONS=1 MIXED_SECONDS=240 npm run test:soak` | Exercise independent trips with 24 vehicles and 1,000 walkers on [Dead ends](STAGE-2.4.3.md#repeatable-checks). |
 | `MIXED_VEHICLES=48 npm run test:soak` | Run an hour of mixed traffic. Check waits, stops, detour targets, contacts and progress. [Reuse a replay map](STAGE-2.4.1.md#repeat-the-tests). |
 | `BENCH_LAYOUT=capacity BENCH_CLIENTS=2 npm run benchmark` | Run 500 lots, 500 vehicles and 1,000 walkers with two local observers. Verify delivery, replay, reachable lots and reported contacts. |
 | `BENCH_LAYOUT=mixed npm run benchmark` | Check both populations with two and four local observers. |
@@ -104,6 +113,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.4.3 vehicle destinations, dead ends and redirect tests](STAGE-2.4.3.md)
 - [Stage 2.4.1 pedestrian detours, the Crosswalk 4 incident and hour-long tests](STAGE-2.4.1.md)
 - [Stage 2.4 route choices, intersection priority, blocked exits and stress tests](STAGE-2.4.md)
 - [Stage 2.3 mixed traffic, continuous driving and the seed-42 test](STAGE-2.3.md)

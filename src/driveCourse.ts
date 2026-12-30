@@ -5,6 +5,7 @@ import {
   stopDistance, streetPoint, type Road,
 } from './network.js';
 import { directedLanes, movements, sweep, vehicles, biasLimit } from './turns.js';
+import { turnaroundPath } from './turnaround.js';
 import { sample } from './sample.js';
 import type { Point, Rect } from './world.js';
 
@@ -22,18 +23,39 @@ export interface DriveSample extends Point {
 // per course, with full precision for both replay and swept-body checks.
 type Stations = { [K in keyof DriveSample]: Float64Array<ArrayBuffer> } & { length: number };
 
-function pack(points: DriveSample[]): Stations {
-  const length = points.length;
+function columns(length: number): Stations {
   const data = new Float64Array(7 * length);
   const column = (k: number) => data.subarray(k * length, (k + 1) * length);
   const x = column(0), z = column(1), distance = column(2), heading = column(3);
   const curvature = column(4), offset = column(5), clearance = column(6);
-  for (let i = 0; i < length; i++) {
+  return { x, z, distance, heading, curvature, offset, clearance, length };
+}
+
+function pack(points: DriveSample[]): Stations {
+  const result = columns(points.length);
+  const { x, z, distance, heading, curvature, offset, clearance } = result;
+  for (let i = 0; i < points.length; i++) {
     const p = points[i];
     x[i] = p.x; z[i] = p.z; distance[i] = p.distance; heading[i] = p.heading;
     curvature[i] = p.curvature; offset[i] = p.offset; clearance[i] = p.clearance;
   }
-  return { x, z, distance, heading, curvature, offset, clearance, length };
+  return result;
+}
+
+// Each adjacent pair shares exactly one tangent pose. The following
+// piece owns the curvature and swept clearance of the outgoing interval.
+export function concatenate(parts: DriveCourse[]) {
+  const out = columns(1 + parts.reduce((n, p) => n + p.samples.length - 1, 0));
+  let index = 0, at = 0;
+  for (const { samples, length } of parts) {
+    for (const key of ['x', 'z', 'heading', 'curvature', 'offset', 'clearance'] as const) {
+      out[key].set(samples[key], index);
+    }
+    for (let k = 0; k < samples.length; k++) out.distance[index + k] = at + samples.distance[k];
+    at += length;
+    index += samples.length - 1;
+  }
+  return out;
 }
 
 function segmentAt(stations: Float64Array, distance: number) {
@@ -59,13 +81,15 @@ export function coursePoints(s: Stations, start = 0, end = Infinity): DriveSampl
 }
 
 export interface DriveCourse {
+  open?: boolean;
   length: number;
   samples: Stations;
   stops: number[]; // Path stations. Only the braking test requires space to dwell.
   turns: { id: string; start: number; end: number }[];
   links?: { id: string; start: number; end: number }[];
   junctions?: {
-    id: string; start: number; end: number; from: string; to: string; turn: 'left' | 'right' | 'straight';
+    id: string; start: number; end: number; from: string; to: string; turn: 'left' | 'right' | 'straight' | 'turnaround';
+    key?: string;
     inset?: number; // Distance from the stop line to the start of the rounded kerb.
   }[];
 }
@@ -73,7 +97,7 @@ export interface DriveCourse {
 type Network = ReturnType<typeof compileNetwork>;
 type Vehicle = typeof vehicles[number];
 type Lane = ReturnType<typeof directedLanes>[number];
-interface Leg {
+export interface Leg {
   id: string;
   lane: Lane;
   road: Road;
@@ -91,7 +115,7 @@ function delta(a: number, b: number) {
   return Math.atan2(Math.sin(b - a), Math.cos(b - a));
 }
 
-function roadGraph(network: Network) {
+export function roadGraph(network: Network) {
   const lanes = directedLanes(network);
   const roads = new Map(network.passages.map(p => [p.road.id, p.road]));
   const exits = new Map<string, Leg[]>();
@@ -276,13 +300,11 @@ function roadPose(leg: Leg, at: number, offset = 0): Pose {
   return { ...p, heading: Math.atan2(centre.x - right.x, right.z - centre.z), offset };
 }
 
-export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number,
-    plannedStops = true, route?: DriveCircuit, network = compileNetwork(map.roads)): DriveCourse {
-  const vehicle = vehicles[profile];
-  const loop = route ?? circuit(roadGraph(network), direction);
-  const links: NonNullable<DriveCourse['links']> = [], junctions: NonNullable<DriveCourse['junctions']> = [];
+// The same steering, interpolation and swept-body checks compile both
+// continuous test circuits and reusable pieces of a destination route.
+function sampler(network: Network, vehicle: Vehicle, oppositeLanes: Rect[]) {
   const maxCurve = Math.tan(vehicle.lock * Math.PI / 180) / vehicle.wheelbase;
-  const samples: DriveSample[] = [], turns: DriveCourse['turns'] = [], stops: number[] = [];
+  const samples: DriveSample[] = [];
   let length = 0;
   // Reuse a local set of tiles while the axle stays in the same area.
   const radius = Math.hypot(vehicle.wheelbase + vehicle.front, vehicle.width / 2);
@@ -314,6 +336,121 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
     samples.push({ x: p.x, z: p.z, heading: p.heading, offset: p.offset, distance: length, curvature: 0, clearance: 0 });
   }
 
+  function finish(): DriveCourse {
+    return { open: true, samples: pack(samples), length, turns: [], stops: [] };
+  }
+  return { append, samples, finish, get length() { return length; } };
+}
+
+function followLane(leg: Leg, vehicle: Vehicle, start: number, end: number, preferred: number,
+                    phase: number, emit: (pose: Pose, u: number, run: number) => void) {
+  const { road, sign } = leg;
+  const run = sign * (end - start);
+  if (run < 1) throw new Error('Give vehicles more room between turns or choose Road lab.');
+
+  // A seeded side preference and small, slow adjustments per link.
+  // Centre before the turn, with less room to roam on curved roads.
+  const curved = road.bend || road.path && road.path.kind !== 'line';
+  const amplitude = biasLimit(vehicle) * (curved ? .12 : .63) * Math.min(1, (run / 45) ** 2);
+  function pose(u: number) {
+    const edge = Math.min(25, run / 2);
+    const ramp = Math.sin(Math.PI * Math.min(edge, u, run - u) / (2 * edge)) ** 2;
+    const shift = ramp ? amplitude * ramp * (.6 * preferred + .4 * Math.sin(phase + u / 14)) : 0;
+    return roadPose(leg, start + sign * u, shift);
+  }
+  const n = Math.ceil(run / .2);
+  for (let k = 0; k <= n; k++) {
+    const u = k === n ? run : run * k / n, p = pose(u);
+    if (k > 0 && k < n) {
+      const h = Math.min(.01, u, run - u);
+      const a = pose(u - h), b = pose(u + h);
+      p.heading = Math.atan2(b.z - a.z, b.x - a.x);
+    }
+    emit(p, u, run);
+  }
+}
+
+function connect(network: Network, vehicle: Vehicle, leg: Leg, next: Leg, trim: number,
+                 junction: Network['junctions'][number] | undefined, turn: boolean, right: boolean,
+                 path: ReturnType<typeof sampler>) {
+  const { sign, lane } = leg, end = leg.end - sign * trim;
+  const { append } = path, last = () => path.samples.at(-1)!;
+  if (junction) {
+    const movement = movements([lane, next.lane], junction)[0];
+    const path = sweep(network, movement, vehicle);
+    if (path.issues.length) throw new Error(vehicle.name + ' cannot make turn ' + junction.id);
+    for (const { p, heading } of path.samples) append({ ...p, heading: Math.atan2(heading.z, heading.x), offset: 0 });
+  } else if (turn) {
+    // Right turns round a short inside kerb. Left turns have to
+    // cross the intersection and straighten before their exit.
+    const corner = right ? cornerRadius : trim;
+    const steps = Math.ceil((trim - corner) / .2);
+    for (let k = 1; k <= steps; k++) {
+      append(roadPose(leg, end + sign * (trim - corner) * k / steps));
+    }
+    join(last(), roadPose(next, next.start + next.sign * corner), append);
+    for (let k = 1; k <= steps; k++) {
+      append(roadPose(next, next.start + next.sign * (corner + (trim - corner) * k / steps)));
+    }
+  } else if (trim) {
+    // Follow the authored lane through the join, including branches
+    // off a curved road whose lane tangent changes across the junction.
+    const steps = Math.ceil(trim / .2);
+    for (let k = 1; k <= steps; k++) append(roadPose(leg, end + sign * trim * k / steps));
+    for (let k = 1; k <= steps; k++) append(roadPose(next, next.start + next.sign * trim * k / steps));
+  }
+}
+
+// Every movement from the same approach starts at the same station.
+// A seam needs no trim. Forks share a stop line even when going straight.
+export function laneTrim(network: Network, node: string) {
+  if (network.junctions.some(j => j.id === node)) return stopDistance;
+  const join = network.pathJoins.find(j => j.id === node);
+  return join && join.reach ? Math.max(22, join.reach) : 0;
+}
+
+function opposing(leg: Leg, start: number, end: number) {
+  const { road, sign } = leg;
+  const side = road.axis === 'x' ? -sign : sign;
+  return roadSections(road, 0, side * laneWidth, Math.min(start, end), Math.max(start, end));
+}
+
+export function lanePiece(network: Network, leg: Leg, profile: number, seed: number, variant: number) {
+  const start = leg.start + leg.sign * laneTrim(network, leg.lane.from);
+  const end = leg.end - leg.sign * laneTrim(network, leg.lane.to);
+  const path = sampler(network, vehicles[profile], opposing(leg, start, end));
+  followLane(leg, vehicles[profile], start, end, 2 * sample(seed, variant, 0, 10) - 1,
+    sample(seed, variant, leg.road.id, 11) * 2 * Math.PI, path.append);
+  return path.finish();
+}
+
+export function turnPiece(network: Network, leg: Leg, next: Leg, profile: number, reverse: boolean) {
+  const id = leg.lane.to, trim = laneTrim(network, id);
+  const junction = network.junctions.find(j => j.id === id);
+  const change = angle(leg.lane.endHeading, next.lane.heading);
+  const turn = Math.abs(change) > .001;
+  const path = sampler(network, vehicles[profile], []);
+  path.append(roadPose(leg, leg.end - leg.sign * trim));
+  if (reverse) {
+    for (const p of turnaroundPath(leg.road, leg.sign)) path.append(p);
+  } else {
+    connect(network, vehicles[profile], leg, next, trim, junction, turn, change > 0, path);
+  }
+  path.append(roadPose(next, next.start + next.sign * trim));
+  const kind = reverse ? 'turnaround' : !turn ? 'straight' : change > 0 ? 'right' : 'left';
+  const movement: NonNullable<DriveCourse['junctions']>[number] = {
+    id, from: leg.id, to: next.id, start: 0, end: path.length, turn: kind,
+    key: [leg.id, next.id, profile].join(':'), inset: junction ? stopDistance - junctionReach : 0,
+  };
+  return { course: path.finish(), movement };
+}
+
+export function compileDriveCourse(map: IslandMap, profile: number, direction: 1 | -1, seed: number, id: number,
+    plannedStops = true, route?: DriveCircuit, network = compileNetwork(map.roads)): DriveCourse {
+  const vehicle = vehicles[profile];
+  const loop = route ?? circuit(roadGraph(network), direction);
+  const links: NonNullable<DriveCourse['links']> = [], junctions: NonNullable<DriveCourse['junctions']> = [];
+  const turns: DriveCourse['turns'] = [], stops: number[] = [];
   const joins = loop.map((leg, i) => {
     const next = loop[(i + 1) % loop.length], key = leg.lane.to;
     const junction = network.junctions.find(j => j.id === key);
@@ -335,6 +472,8 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
     const side = road.axis === 'x' ? -sign : sign;
     return roadSections(road, 0, side * laneWidth, Math.min(a, b), Math.max(a, b));
   });
+  const path = sampler(network, vehicle, oppositeLanes);
+  const { append, samples } = path;
   const preferred = 2 * sample(seed, id, 0, 10) - 1;
   for (let i = 0; i < loop.length; i++) {
     const leg = loop[i], next = loop[(i + 1) % loop.length];
@@ -342,33 +481,12 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
     const { junction, turn, trim } = joins[i];
     const pre = joins.at(i - 1)!.trim;
     const start = leg.start + pre * sign, end = leg.end - trim * sign;
-    const run = sign * (end - start);
-    if (run < 1) throw new Error('Give vehicles more room between turns or choose Road lab.');
-
-    // A seeded side preference and small, slow adjustments per link.
-    // Centre before the turn, with less room to roam on curved roads.
-    const curved = road.bend || road.path && road.path.kind !== 'line';
-    const amplitude = biasLimit(vehicle) * (curved ? .12 : .63) * Math.min(1, (run / 45) ** 2);
-    const phase = sample(seed, id, i, 11) * 2 * Math.PI;
-    function pose(u: number) {
-      const edge = Math.min(25, run / 2);
-      const ramp = Math.sin(Math.PI * Math.min(edge, u, run - u) / (2 * edge)) ** 2;
-      const shift = ramp ? amplitude * ramp * (.6 * preferred + .4 * Math.sin(phase + u / 14)) : 0;
-      return roadPose(leg, start + sign * u, shift);
-    }
     const stripes = network.passages.find(p => p.road.id === road.id)!.offsets;
     const before = Math.max(12, joins.at(i - 1)!.reach - pre + 8);
     const after = Math.max(12, joins[i].reach - trim + 8);
-    const n = Math.ceil(run / .2);
-    const entered = length;
+    const entered = path.length;
     let best = Infinity, stop = 0;
-    for (let k = 0; k <= n; k++) {
-      const u = k === n ? run : run * k / n, p = pose(u);
-      if (k > 0 && k < n) {
-        const h = Math.min(.01, u, run - u);
-        const a = pose(u - h), b = pose(u + h);
-        p.heading = Math.atan2(b.z - a.z, b.x - a.x);
-      }
+    followLane(leg, vehicle, start, end, preferred, sample(seed, id, i, 11) * 2 * Math.PI, (p, u, run) => {
       append(p);
       const score = Math.abs(u - run / 2);
       // Ordinary trips pass the middle of the link at road speed. Only
@@ -376,36 +494,14 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
       if (score < best && (!plannedStops || (u > before && run - u > after &&
           stripes.every(o => Math.abs(start + sign * u - o) > crossingWidth / 2 + 8)))) {
         best = score;
-        stop = length;
+        stop = path.length;
       }
-    }
+    });
     if (best < Infinity) stops.push(stop);
 
-    const from = length;
-    if (junction) {
-      const movement = movements([lane, next.lane], junction)[0];
-      const path = sweep(network, movement, vehicle);
-      if (path.issues.length) throw new Error(vehicle.name + ' cannot make turn ' + junction.id);
-      for (const { p, heading } of path.samples) append({ ...p, heading: Math.atan2(heading.z, heading.x), offset: 0 });
-    } else if (turn) {
-      // Right turns round a short inside kerb. Left turns have to
-      // cross the intersection and straighten before their exit.
-      const corner = joins[i].right ? cornerRadius : trim;
-      const steps = Math.ceil((trim - corner) / .2);
-      for (let k = 1; k <= steps; k++) {
-        append(roadPose(leg, end + sign * (trim - corner) * k / steps));
-      }
-      join(samples.at(-1)!, roadPose(next, next.start + next.sign * corner), append);
-      for (let k = 1; k <= steps; k++) {
-        append(roadPose(next, next.start + next.sign * (corner + (trim - corner) * k / steps)));
-      }
-    } else if (trim) {
-      // Follow the authored lane through the join, including branches
-      // off a curved road whose lane tangent changes across the junction.
-      const steps = Math.ceil(trim / .2);
-      for (let k = 1; k <= steps; k++) append(roadPose(leg, end + sign * trim * k / steps));
-      for (let k = 1; k <= steps; k++) append(roadPose(next, next.start + next.sign * trim * k / steps));
-    }
+    const from = path.length;
+    connect(network, vehicle, leg, next, trim, junction, turn, joins[i].right, path);
+    const { length } = path;
     if (turn) turns.push({ id: lane.to, start: from, end: length });
     if (route) {
       links.push({ id: leg.id, start: entered, end: from });
@@ -415,14 +511,18 @@ export function compileDriveCourse(map: IslandMap, profile: number, direction: 1
     }
   }
   append(samples[0]);
+  const { length } = path;
   Object.assign(samples.at(-1)!, samples[0], { distance: length });
   if (stops.length < 2) throw new Error('Add longer stretches clear of junctions and crosswalks or try Road lab.');
   return { samples: pack(samples), length, stops, turns, ...(route && { links, junctions }) };
 }
 
-export function sampleCourse({ samples: s, length }: DriveCourse, distance: number, cursor?: { index: number }): DriveSample {
-  distance %= length;
-  if (distance < 0) distance += length;
+export function sampleCourse({ samples: s, length, open }: DriveCourse, distance: number, cursor?: { index: number }): DriveSample {
+  if (open) distance = Math.min(length, Math.max(0, distance));
+  else {
+    distance %= length;
+    if (distance < 0) distance += length;
+  }
   // A driver's lookahead advances from the known segment. Random reads
   // and the first point after a lap wrap use a binary search.
   const stations = s.distance;

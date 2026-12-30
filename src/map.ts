@@ -241,6 +241,21 @@ export function editableMap(map: IslandMap): IslandMap {
   return { ...map, roads };
 }
 
+// Deliberately acyclic. A trip to another arm must be able to come back.
+export function deadEndMap(): IslandMap {
+  const roads: Road[] = [
+    { id: 1, axis: 'x', x: 0, z: 0, length: 600, crossing: 0, crossings: [-162, -19, 19, 162] },
+    { id: 2, axis: 'z', x: 0, z: 0, length: 480, crossing: 0, crossings: [-125, -19, 19, 125] },
+  ];
+  const lots: Lot[] = [];
+  for (const road of roads) for (const sign of [-1, 1]) for (const side of [-1, 1] as const) {
+    for (const at of road.id === 1 ? [68, 121, 202, 252] : [69, 165, 199]) {
+      lots.push({ id: lots.length + 1, road: road.id, side, offset: sign * at, width: 30, depth: 28 });
+    }
+  }
+  return { version: 1, roads, lots };
+}
+
 // A 5 × 4 grid of blocks. Leave 20 m at each end of a frontage for
 // junctions and place one marked crossing per block on each axis.
 export function district500(): IslandMap {

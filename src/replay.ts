@@ -79,6 +79,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (end.vehicles) {
         const v = end.vehicles;
         console.log(`Vehicles  ${v.maxSpeed.toFixed(1)} km/h peak  ${v.minClearance.toFixed(3)} m minimum clearance  ${v.safetyStops} safety stops`);
+        if (v.destinations) {
+          const { arrivals, redirects, excludedEnds } = v.destinations;
+          console.log(`Destinations  arrivals ${arrivals}  redirects ${redirects}  excluded road ends ${excludedEnds}`);
+        }
         if (v.junctions) {
           const j = v.junctions;
           console.log(`Junctions  ${j.passed} cleared  ${j.committed} committed  ${j.yielding} yielding  ${j.blockedExits} exits blocked`);
@@ -88,7 +92,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
       if (end.traffic) {
         const t = end.traffic;
-        console.log(`Mixed traffic  ${t.vehicleTrips} vehicle checkpoints  ${t.yields} yields  ${t.resumes} resumes`);
+        const vehicles = end.vehicles?.destinations ? `${t.vehiclesMoving} vehicles moving` : `${t.vehicleTrips} vehicle checkpoints`;
+        console.log(`Mixed traffic  ${vehicles}  ${t.yields} yields  ${t.resumes} resumes`);
         if (t.creeps !== undefined) console.log(`Busy crossings  ${t.creeps} slow starts after yielding`);
         console.log(`Clearance  ${t.closest?.toFixed(3) ?? '—'} m  ${t.impacts} impacts  ${t.overlaps} overlaps`);
       }

@@ -1,3 +1,4 @@
+import { addTurnarounds } from './turnaround.js';
 import { compileWalks, compileGround, pedestrianRadius } from './walking.js';
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
@@ -70,6 +71,7 @@ export function compileIsland(s: Scenario, sample: Sample, legacyLotReplay = fal
   const visiting = (s.travel === 'lots' || s.travel === 'mixed') && map.lots.length >= 2;
   if (s.travel) map = editableMap(map); // Freeze the stripes in historical presets.
   const network = compileNetwork(map.roads);
+  if (s.drive?.destinations) addTurnarounds(map, network);
   const { barriers, passages, surfaces, guides } = network;
   const lots = map.lots.map(l => lotGeometry(map.roads.find(r => r.id === l.road)!, l));
   const id = createHash('sha256').update(JSON.stringify(map)).digest('hex');

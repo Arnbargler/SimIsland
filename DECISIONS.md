@@ -6,14 +6,16 @@ These are the 55 choices behind the [architecture](ARCHITECTURE.md) and [build s
 
 **Keep the simulation in 2D until both pedestrian and vehicle traffic pass review.** This changes the order of development while preserving the interview choices below. The [revised plan](PLAN.md#build-sequence-and-acceptance-checks) supersedes the earlier proposal to tackle buildings immediately after the two-street test.
 
-- [Stage 2.1](STAGE-2.1.md) connects streets, sidewalks and crossings. Stages 2.2–2.6 cover vehicles, mixed traffic, right of way, parking and buses. Test real footprints, turns and braking in metres. Let genuine jams persist for inspection and replay. No watchdogs.
+- [Stage 2.1](STAGE-2.1.md) connects streets, sidewalks and crossings. Stages 2.2–2.6.1 cover vehicles, mixed traffic, right of way, independent trips, parking, occupants, buses and lane controls. Test real footprints, turns and braking in metres. Let genuine jams persist for inspection and replay. No watchdogs.
 - [Stage 2.1.1](STAGE-2.1.1.md) narrows decision 28 to two street types. Test two lanes now and add four lanes later. Both have a sidewalk on each side. Preserve lateral room for individual drivers. Keep lane position smooth and repeatable from the recording.
 - [Stage 2.1.2](STAGE-2.1.2.md) sets 3 m sidewalks on both street types and keeps the test lanes 4 m wide. Corner radius is independent of sidewalk width. The first bus is a nine-passenger minibus, 6 m long and 2.1 m wide with a 3.5 m wheelbase. Keep the full-size fire engine as a clearance test.
 - [Stage 2.1.3](STAGE-2.1.3.md) keeps the editor and road pieces ahead of moving vehicles. Snap proposals in the editor, show any adjustment and use the same physical validation for edited and loaded maps. A straight continuation carries both sidewalks and lanes across the joint without another intersection.
 - [Stage 2.1.4](STAGE-2.1.4.md) removes the road count cap. **Roads** offers visual pieces and curves drawn in start, apex, end order. The user decides where each crosswalk goes. New roads and intersections begin without stripes. Keep the existing markings when opening an older layout.
 - [Stage 2.1.5](STAGE-2.1.5.md) treats all roads meeting at the same point as one junction. Allow another branch wherever the pavement fits. Keep independent spacing checks for separate intersections. A branch may end on a circular arc.
 - Each building design supplies its own lot dimensions. Test whether the lot fits beside the actual street and clear the full approach to the building. The generator and editor extend the walkway to the sidewalk and any driveway to the kerb. Allow buildings on curves.
-- Introduce interiors and doors in 2D at Stage 2.7. Keep signed elevation and explicit floor connections in the design for decisions 7, 8 and 34.
+- [Stage 2.4.3](STAGE-2.4.3.md) separates choosing a destination from parking. Drivers reach the appropriate side of a road under their own power. Keep the old circuits as reproducible comparison cases. Stage 2.5 takes vehicles into driveways and spaces. Stage 2.5.1 connects people to persistent vehicles.
+- Prove the minibus passenger journey in Stage 2.6. Compare four-lane roads, merges and junction controls in Stage 2.6.1 before committing to detailed road assets.
+- Introduce modular footprints, interiors and doors in 2D at Stage 2.7. Verify signed elevation, basements, roofs, stairs and elevators at Stage 2.7.1 for decisions 7, 8 and 34.
 - Review the mixed traffic stress test in Stage 2.8 before introducing 3D rendering at Stage 3.0. Keep the 2D engineering view permanently. Both renderers will share one simulation and replay system. The ground-level views and visual goals in decisions 6 and 41–46 remain longer-term work.
 
 ## Island, players and time

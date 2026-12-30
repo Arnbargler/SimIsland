@@ -16,7 +16,7 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.4.2</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.4.3</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
     <button id="vehicles" disabled title="Set up a vehicle run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10l2-6h12l2 6M3 11l1-1h16l1 1v7H3zM1 9l3 1m16 0 3-1M5 18v2m14-2v2M6 14h2m8 0h2"/></svg>Vehicles</button>
@@ -67,6 +67,7 @@
         <div class="row"><span>Position</span><output id="position">—</output></div>
         <div class="row"><span class="target" id="goal-label">Destination</span><output id="goal">—</output></div>
         <div id="vehicle-details" hidden>
+          <div class="row" id="remaining-row" hidden><span>Distance left</span><output id="remaining">—</output></div>
           <div class="row" id="junction-row" hidden><span id="junction-id">Junction</span><output id="junction-state">—</output></div>
           <div class="row"><span>Heading</span><output id="heading">—</output></div>
           <div class="row"><span>Kerb clearance</span><output id="clearance">—</output></div>
@@ -92,7 +93,7 @@
         <div class="row" id="arrivals-row"><span id="arrivals-label">Shapes with arrivals</span><output id="arrivals">—</output></div>
         <div class="pair">
           <div class="row"><span id="completed-label">All completed trips</span><output id="completed">—</output></div>
-          <div class="row" id="vehicle-trips-row" title="Checkpoints passed by all vehicles" hidden><span>Checkpoints</span><output id="vehicle-trips">—</output></div>
+          <div class="row" id="vehicle-trips-row" hidden><span id="vehicle-trips-label">Checkpoints</span><output id="vehicle-trips">—</output></div>
         </div>
         <div id="junction-stats" hidden>
           <div class="trip-status">
@@ -123,6 +124,10 @@
         <button id="expand-stats" aria-expanded="false" aria-controls="traffic-extra">More traffic stats</button>
         <div id="traffic-extra">
           <div id="vehicle-stats" hidden>
+            <div class="trip-status" id="destination-stats" hidden>
+              <div class="row" title="New destinations accepted from all observers"><span>Redirects</span><output id="redirects">—</output></div>
+              <div class="row" title="Road ends unavailable for turning around"><span>Excluded ends</span><output id="excluded-ends">—</output></div>
+            </div>
             <div class="pair">
               <div class="row"><span>Top speed</span><output id="max-speed">—</output></div>
               <div class="row"><span id="clearance-label">Minimum clearance</span><output id="min-clearance">—</output></div>
@@ -192,6 +197,7 @@
             <option value="current">Current island</option>
             <option value="lab">Road lab</option>
             <option value="four-way">Four-way test</option>
+            <option value="dead-ends">Dead ends</option>
             <option value="network">Road network</option>
             <option value="district-500">500-lot district</option>
           </select>
@@ -199,7 +205,9 @@
         <label>Vehicle type
           <select id="profile"><option value="-1">Mixed fleet</option></select>
         </label>
-        <label>Direction
+        <label class="drive-option"><input id="destinations" type="checkbox" aria-describedby="course-help">Point-to-point driving</label>
+        <label class="drive-option" id="network-routes-field"><input id="network-routes" type="checkbox" checked aria-describedby="course-help">Use connecting roads</label>
+        <label id="direction-field">Direction
           <select id="direction">
             <option value="0">Both directions</option>
             <option value="1">Clockwise</option>
@@ -207,9 +215,8 @@
           </select>
         </label>
         <label>Cruise speed · km/h<input id="cruise" type="number" min="10" max="60" required></label>
-        <label class="drive-option"><input id="network-routes" type="checkbox" checked aria-describedby="course-help">Use connecting roads</label>
         <label class="drive-option" id="test-stops-field" hidden title="Stop for two seconds at each test destination to measure braking"><input id="test-stops" type="checkbox" disabled>Stop at checkpoints for braking tests</label>
-        <p id="course-help"></p>
+        <p id="course-help" aria-live="polite"></p>
       </fieldset>
       <div class="settings-pair" id="run-settings">
         <label><span id="population-label">Population · 1 to 1,000</span><input id="population" type="number" min="1" max="1000" required></label>

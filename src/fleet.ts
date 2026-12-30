@@ -1,12 +1,13 @@
 import type { Hash } from 'node:crypto';
 import { ahead, footprint, type TripPlan } from './drive.js';
+import { nextJourney, redirectJourney } from './destinations.js';
 import { Junctions } from './junctions.js';
 import { sampleCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
 import { bounds } from './map.js';
 import { HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
 import { vehicleBody, vehicles } from './turns.js';
-import type { Rect } from './world.js';
+import type { Point, Rect } from './world.js';
 
 export interface FleetTraffic {
   // Input is a zero-based driver index. Blockers use shared, one-based IDs.
@@ -70,10 +71,11 @@ function limits(plan: TripPlan) {
   const { samples } = plan.course;
   const n = samples.length - 1;
   const caps = new Float64Array(n).fill(plan.cruise ** 2);
-  for (let k = 2 * n - 1; k >= 0; k--) {
+  for (let k = (plan.course.open ? n : 2 * n) - 1; k >= 0; k--) {
     const i = k % n, next = (i + 1) % n;
     const distance = samples.distance[i + 1] - samples.distance[i];
     const curve = plan.lateral / Math.abs(samples.curvature[i]);
+    if (plan.course.open && i === n - 1) { caps[i] = Math.min(caps[i], curve); continue; }
     caps[next] = Math.min(caps[next], curve);
     caps[i] = Math.min(caps[i], curve, caps[next] + 2 * plan.deceleration * distance);
   }
@@ -150,6 +152,7 @@ export class Fleet {
   private minClearance: number;
   private maxSpeed = 0;
   private safetyStops = 0;
+  private redirects = 0;
   private readonly junctions?: Junctions;
   private readonly grid: TrafficGrid;
 
@@ -167,6 +170,38 @@ export class Fleet {
     this.minClearance = Math.min(...this.drivers.map(d => d.pose.clearance));
   }
 
+  // A stopped queue adds an estimated delay expressed in metres of travel.
+  // Sample it only when choosing a trip. Never abandon an active destination.
+  private queues() {
+    const queues = new Map<string, number>();
+    for (const [i, d] of this.drivers.entries()) {
+      if (!this.blockedBy[i]) continue;
+      const lane = d.plan.course.links!.find(l => d.pose.distance >= l.start && d.pose.distance <= l.end);
+      if (lane) queues.set(lane.id, (queues.get(lane.id) ?? 0) + 2 * d.plan.cruise);
+    }
+    return queues;
+  }
+
+  private install(i: number, trip: ReturnType<typeof nextJourney>) {
+    const d = this.drivers[i];
+    // Only the route and its local station change. Preserve velocity,
+    // odometer, brake history, blockers and the current physical pose.
+    d.plan = { ...d.plan, ...trip };
+    d.pose = { ...d.pose, distance: trip.start };
+    d.segment = trip.course.samples.distance.findIndex(at => at > trip.start) - 1;
+    d.caps = limits(d.plan);
+    d.dwell = 0;
+    this.junctions!.changed(i);
+  }
+
+  redirect(entity: number, point: Point) {
+    const d = this.drivers[entity - 1];
+    if (!d?.plan.journey) throw new Error('Select a vehicle in point-to-point mode.');
+    const trip = redirectJourney(d.plan, d.pose.distance, stopping(d.speed, d.plan.deceleration), point, this.queues());
+    this.install(entity - 1, trip);
+    this.redirects++;
+  }
+
   private propose(d: Driver, i: number, traffic?: FleetTraffic) {
     if (d.dwell) return motion(d, 0, 0);
     const { plan, pose, speed, caps } = d;
@@ -177,7 +212,8 @@ export class Fleet {
       : Math.min(plan.cruise, speed + plan.acceleration * dt);
     // Preview the speed limit at the end of the proposed step.
     let j = d.segment;
-    const next = (pose.distance + .5 * (free + speed) * dt) % course.length;
+    const preview = pose.distance + .5 * (free + speed) * dt;
+    const next = course.open ? Math.min(preview, course.stops[0]) : preview % course.length;
     while (course.samples.distance[j + 1] <= next || course.samples.distance[j] > next) j = (j + 1) % caps.length;
     const fraction = (next - course.samples.distance[j]) / (course.samples.distance[j + 1] - course.samples.distance[j]);
     const bend = Math.sqrt(caps[j] * (1 - fraction) + caps[(j + 1) % caps.length] * fraction);
@@ -192,7 +228,8 @@ export class Fleet {
     // before loading their route data. Retain ID order for equal limits.
     for (const k of this.grid.near(pose.x, pose.z, 80)) {
       const dx = pose.x - this.x[k], dz = pose.z - this.z[k];
-      if (i === k || Math.abs(dx) > 80 || Math.abs(dz) > 80 || Math.hypot(dx, dz) > 80) continue;
+      if (i === k || Math.abs(dx) > 80 || Math.abs(dz) > 80) continue;
+      if (plan.journey ? dx * dx + dz * dz > 80 ** 2 : Math.hypot(dx, dz) > 80) continue;
       const leader = this.drivers[k];
       if (!this.junctions && plan.direction !== leader.plan.direction) continue;
       const gap = this.junctions ? this.junctions.distance(i, k) - vehicles[plan.profile].wheelbase
@@ -280,6 +317,7 @@ export class Fleet {
     }
     this.tick++;
     this.moving = 0;
+    const departing: number[] = [];
     for (const [i, d] of this.drivers.entries()) {
       const p = proposals[i];
       const trafficStop = !d.plan.stops && d.speed > 0 && p.speed === 0;
@@ -306,13 +344,20 @@ export class Fleet {
         d.lastStop = { speed: d.brakeSpeed * 3.6, distance: d.odometer - d.brakeAt };
       }
       if (d.dwell) {
-        if (--d.dwell === 0) d.destination = (d.destination + 1) % d.plan.course.stops.length;
+        if (--d.dwell === 0) {
+          if (d.plan.journey) departing.push(i);
+          else d.destination = (d.destination + 1) % d.plan.course.stops.length;
+        }
       } else if (p.arrived) {
         if (d.plan.stops) d.dwell = 2 * HZ;
         else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         this.trips[i]++;
         this.completed++;
       }
+    }
+    if (departing.length) {
+      const queues = this.queues();
+      for (const i of departing) this.install(i, nextJourney(this.drivers[i].plan, i + 1, this.trips[i], queues));
     }
   }
 
@@ -336,20 +381,26 @@ export class Fleet {
   status(entity: number): VehicleStatus {
     const i = entity - 1, d = this.drivers[i];
     const { profile, direction, deceleration } = d.plan;
-    return { junction: this.junctions?.status(i), profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
+    const journey = d.plan.journey;
+    return { ...(journey && { destination: { label: journey.target.label, manual: journey.manual } }),
+      junction: this.junctions?.status(i), profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
       steering: Math.atan(d.pose.curvature * vehicles[profile].wheelbase) * degrees, offset: d.pose.offset,
       clearance: d.pose.clearance, braking: !!this.braking[i], stoppingDistance: stopping(d.speed, deceleration),
       remaining: remaining(d), dwellTicks: d.dwell, lastStop: d.lastStop };
   }
 
   stats(): VehicleStats {
+    const graph = this.drivers[0].plan.journey?.graph;
     return { ...(this.junctions && { junctions: this.junctions.stats() }),
+      ...(graph && { destinations: { arrivals: this.completed, redirects: this.redirects, excludedEnds: graph.excludedEnds } }),
       braking: this.braking.reduce((sum, n) => sum + n, 0), stopped: this.drivers.filter(d => d.dwell).length,
       minClearance: this.minClearance, maxSpeed: this.maxSpeed * 3.6, sweptChecks: this.tick * this.drivers.length,
       safetyStops: this.safetyStops };
   }
 
   hashInto(hash: Hash) {
+    if (this.drivers[0].plan.journey) hash.update(JSON.stringify(this.drivers.map(({ plan }) =>
+      [plan.journey!.target, plan.journey!.manual, plan.journey!.variant, plan.course.links!.map(l => l.id)])));
     if (this.junctions) hash.update(JSON.stringify(this.junctions.decisions()));
     hash.update(JSON.stringify([this.tick, this.completed, this.stats(), this.drivers.map((d, i) => [
       d.pose, d.segment, d.speed, d.destination, d.dwell, d.odometer, d.brakeAt, d.brakeSpeed, d.lastStop,

@@ -83,6 +83,7 @@ export interface PedestrianStats {
 }
 
 export interface VehicleStats {
+  destinations?: { arrivals: number; redirects: number; excludedEnds: number };
   junctions?: { passed: number; yielding: number; blockedExits: number; committed: number };
   braking: number;
   stopped: number; // At a destination, distinct from a blocked vehicle.
@@ -93,7 +94,8 @@ export interface VehicleStats {
 }
 
 export interface VehicleStatus {
-  junction?: { id: string; turn: 'straight' | 'left' | 'right';
+  destination?: { label: string; manual: boolean };
+  junction?: { id: string; turn: 'straight' | 'left' | 'right' | 'turnaround';
     state: 'approaching' | 'yielding' | 'exit blocked' | 'committed'; blocker?: number };
   crossing?: { passed: number; target: number; creeping: boolean };
   profile: number;

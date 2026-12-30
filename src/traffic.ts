@@ -2,7 +2,7 @@ import type { Hash } from 'node:crypto';
 import type { Arena } from './arena.js';
 import { Crowd, type RoadTraffic } from './crowd.js';
 import { ahead, type DriveCrossing } from './drive.js';
-import { sampleCourse, type DriveSample } from './driveCourse.js';
+import { sampleCourse, type DriveCourse, type DriveSample } from './driveCourse.js';
 import { Fleet, minimumStop, TrafficGrid, type FleetTraffic } from './fleet.js';
 import { clearTiles, type Waypoint } from './navigation.js';
 import { HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
@@ -103,6 +103,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   // A single driver's lookahead. Only a copied approach can outlive it.
   private readonly preview: { box: Box; at: number; time: number }[] = [];
   private readonly approaches: Approach[][];
+  private readonly corridors = new WeakMap<DriveCourse, Rect & { end: number }>();
   private readonly brakingFor: Int32Array;
   private readonly stops?: (CrossingStop | undefined)[];
   private readonly retreats: (Retreat | undefined)[];
@@ -189,7 +190,10 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   private crossingLimit(i: number, stopping: number) {
     const { plan, pose, speed, odometer } = this.fleet.drivers[i];
     if (!plan.crossings) return;
-    const stop = this.stops?.[i];
+    let stop = this.stops?.[i];
+    // Redirects keep an unchanged crossing object. A new route can also
+    // leave an approach before the old crossing or end short of it.
+    if (stop && plan.journey && !plan.crossings.includes(stop.crossing)) stop = this.stops![i] = undefined;
     if (stop) {
       stop.observe(this.crowd);
       if (!stop.occupant || odometer >= stop.exitAt) this.stops![i] = undefined;
@@ -306,18 +310,53 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     }
   }
 
+  // Reuse a conservative bound for successive previews on a forward-only
+  // trip. A new course automatically invalidates it. Each interval includes
+  // the axle translation, interpolation bow and the far corner's rotation.
+  private nearCourse(i: number, reach: number) {
+    const { plan, pose, segment } = this.fleet.drivers[i];
+    const { course, profile } = plan;
+    let region = this.corridors.get(course);
+    if (!region || region.end < pose.distance + reach) {
+      const s = course.samples, v = vehicles[profile], nose = v.wheelbase + v.front;
+      const radius = Math.hypot(nose, v.width / 2), end = pose.distance + reach + 5;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let k = segment; k + 1 < s.length && s.distance[k] <= end; k++) {
+        const dx = Math.cos(s.heading[k]), dz = Math.sin(s.heading[k]);
+        const step = s.distance[k + 1] - s.distance[k];
+        const pad = this.radius + .36 + step * (1 + (radius + step) * Math.abs(s.curvature[k]));
+        const halfX = v.width / 2 * Math.abs(dz) + pad, halfZ = v.width / 2 * Math.abs(dx) + pad;
+        minX = Math.min(minX, s.x[k] - halfX + Math.min(-v.rear * dx, nose * dx));
+        maxX = Math.max(maxX, s.x[k] + halfX + Math.max(-v.rear * dx, nose * dx));
+        minZ = Math.min(minZ, s.z[k] - halfZ + Math.min(-v.rear * dz, nose * dz));
+        maxZ = Math.max(maxZ, s.z[k] + halfZ + Math.max(-v.rear * dz, nose * dz));
+      }
+      region = { minX, minZ, maxX, maxZ, end };
+      this.corridors.set(course, region);
+    }
+    const c = this.crowd;
+    for (const j of this.nearby[i]) {
+      const x = c.x[j], z = c.z[j], velocity = c.displacement(j);
+      const tx = x + 2 * HZ * velocity.x, tz = z + 2 * HZ * velocity.z;
+      if (Math.max(x, tx) >= region.minX && Math.min(x, tx) <= region.maxX &&
+          Math.max(z, tz) >= region.minZ && Math.min(z, tz) <= region.maxZ) return true;
+    }
+    return false;
+  }
+
   private anticipate(i: number) {
     const d = this.fleet.drivers[i], { pose, plan, speed } = d;
     const c = this.crowd, near = this.nearby[i];
     near.length = 0;
     const stopping = speed ** 2 / (2 * plan.deceleration);
-    const reach = Math.max(stopping + 4 + speed * .45, 12);
+    const previewDistance = Math.max(stopping + 4 + speed * .45, 12);
+    const reach = plan.journey ? Math.min(previewDistance, plan.course.stops[0] - pose.distance) : previewDistance;
     const range = (reach + 13) ** 2;
     for (const j of this.grid.near(pose.x, pose.z, reach + 13)) {
       if ((c.x[j] - pose.x) ** 2 + (c.z[j] - pose.z) ** 2 < range) near.push(j);
     }
     this.limits[i] = this.crossingLimit(i, stopping);
-    if (!near.length) return;
+    if (!near.length || (plan.journey && !this.nearCourse(i, reach))) return;
     // Also look along the actual turning envelope, including jaywalkers.
     const interval = .4;
     const preview = this.preview;

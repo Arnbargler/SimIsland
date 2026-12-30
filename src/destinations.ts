@@ -1,0 +1,320 @@
+import type { TripPlan } from './drive.js';
+import { driveCrossings, footprint, startingSpace, type DriveCrossing } from './roadSpace.js';
+import { concatenate, lanePiece, roadGraph, sampleCourse, turnPiece, type DriveCourse } from './driveCourse.js';
+import { overlaps } from './geometry.js';
+import { bounds, lotGeometry, type IslandMap } from './map.js';
+import { roadStation, streetPoint, type compileNetwork } from './network.js';
+import { sample } from './sample.js';
+import { addTurnarounds } from './turnaround.js';
+import { vehicles } from './turns.js';
+import { containsPadPoint } from './walking.js';
+import type { Point, Rect } from './world.js';
+
+type Network = ReturnType<typeof compileNetwork>;
+type Movement = NonNullable<DriveCourse['junctions']>[number];
+interface Piece { course: DriveCourse; crossings: DriveCrossing[] }
+interface Lane {
+  id: string;
+  road: number;
+  sign: number;
+  paths: Piece[];
+  exits: Map<string, Piece & { movement: Movement }>;
+  group: number;
+}
+interface Target { lane: string; station: number; label: string }
+interface Graph {
+  lanes: Map<string, Lane>;
+  seed: number;
+  profile: number;
+  excludedEnds: number;
+  roads: IslandMap['roads'];
+  lots: { footprint: Rect; road: number; at: number; sign: number; label: string }[];
+  targets: Target[][];
+}
+export interface Journey {
+  graph: Graph;
+  variant: number;
+  target: Target;
+  manual: boolean;
+}
+
+// Partition by mutual reachability. An apparently legal turn into a road
+// from which this vehicle cannot return must not strand the driver there.
+function components(lanes: Map<string, Lane>) {
+  const incoming = new Map<string, string[]>(), seen = new Set<string>(), order: string[] = [];
+  for (const id of lanes.keys()) incoming.set(id, []);
+  for (const lane of lanes.values()) for (const id of lane.exits.keys()) incoming.get(id)!.push(lane.id);
+  function visit(id: string) {
+    if (seen.has(id)) return;
+    seen.add(id);
+    for (const next of lanes.get(id)!.exits.keys()) visit(next);
+    order.push(id);
+  }
+  for (const id of lanes.keys()) visit(id);
+  let group = 0;
+  for (const root of order.reverse()) {
+    if (lanes.get(root)!.group) continue;
+    const todo = [root];
+    group++;
+    while (todo.length) {
+      const id = todo.pop()!, lane = lanes.get(id)!;
+      if (lane.group) continue;
+      lane.group = group;
+      todo.push(...incoming.get(id)!);
+    }
+  }
+  for (const lane of lanes.values()) {
+    for (const id of lane.exits.keys()) if (lanes.get(id)!.group !== lane.group) lane.exits.delete(id);
+  }
+}
+
+// Stop alongside the frontage. Keep the whole body out of connectors
+// and painted crossings. Parking and access to the lot are later steps.
+function targetOn(lane: Lane, variant: number, profile: number, label: string, point?: Point): Target | undefined {
+  const { course, crossings } = lane.paths[variant], v = vehicles[profile];
+  const s = course.samples;
+  let best = Infinity, station = -1;
+  for (let i = 0; i < s.length; i++) {
+    const at = s.distance[i];
+    if (at < v.rear + 2 || course.length - at < v.wheelbase + v.front + 2) continue;
+    const d = point ? (s.x[i] - point.x) ** 2 + (s.z[i] - point.z) ** 2 : (at - course.length / 2) ** 2;
+    if (d >= best || crossings.some(c => at >= c.entry - 1 && at <= c.exit + 1)) continue;
+    best = d;
+    station = at;
+  }
+  if (station >= 0 && (!point || best <= 36 ** 2)) return { lane: lane.id, station, label };
+}
+
+function frontage(graph: Graph, variant: number, roadId: number, at: number, sign: number, label: string) {
+  const road = graph.roads.find(r => r.id === roadId)!;
+  const point = streetPoint(road, at, (road.axis === 'x' ? sign : -sign) * 2);
+  let nearest: Target | undefined, best = Infinity;
+  for (const lane of graph.lanes.values()) {
+    if (lane.road !== roadId || lane.sign !== sign) continue;
+    const target = targetOn(lane, variant, graph.profile, label, point);
+    if (!target) continue;
+    const p = sampleCourse(lane.paths[variant].course, target.station);
+    const d = Math.hypot(p.x - point.x, p.z - point.z);
+    if (d < best) { best = d; nearest = target; }
+  }
+  return nearest;
+}
+
+function clicked(graph: Graph, variant: number, p: Point) {
+  if (!Number.isFinite(p?.x) || !Number.isFinite(p.z) ||
+      p.x < bounds.minX || p.x > bounds.maxX || p.z < bounds.minZ || p.z > bounds.maxZ) return;
+  const lot = graph.lots.find(l => containsPadPoint(l.footprint, p.x, p.z));
+  if (lot) return frontage(graph, variant, lot.road, lot.at, lot.sign, lot.label);
+  let best = 12, result: Target | undefined;
+  for (const road of graph.roads) {
+    const at = roadStation(road, p), c = streetPoint(road, at, 0);
+    const distance = Math.hypot(c.x - p.x, c.z - p.z);
+    if (distance >= best) continue;
+    best = distance;
+    const right = streetPoint(road, at, road.axis === 'x' ? 1 : -1);
+    const dot = (p.x - c.x) * (right.x - c.x) + (p.z - c.z) * (right.z - c.z);
+    result = frontage(graph, variant, road.id, at, dot < 0 ? -1 : 1, 'Road ' + road.id);
+  }
+  return result;
+}
+
+function buildGraph(map: IslandMap, network: Network, profile: number, seed: number, ends: Set<string>, variants: number) {
+  const { exits, reverse } = roadGraph(network);
+  const lanes = new Map<string, Lane>();
+  function piece(course: DriveCourse): Piece {
+    return { course, crossings: course.length ? driveCrossings({ course, profile }, network.crossings) : [] };
+  }
+  // A short link or a sharp connector can exclude one model while leaving
+  // perfectly usable paths for the others. Never waive the sweep check.
+  let failure: Error | undefined;
+  for (const leg of reverse.keys()) {
+    const paths: Piece[] = [];
+    for (let v = 0; v < variants; v++) {
+      try { paths.push(piece(lanePiece(network, leg, profile, seed, v + 1))); }
+      catch (error) { if (!(error instanceof Error)) throw error; failure = error; }
+    }
+    if (!paths.length) continue;
+    while (paths.length < variants) paths.push(paths[0]);
+    lanes.set(leg.id, { id: leg.id, road: leg.road.id, sign: leg.sign, group: 0, paths, exits: new Map() });
+  }
+  for (const leg of reverse.keys()) {
+    const lane = lanes.get(leg.id);
+    if (!lane) continue;
+    for (const next of exits.get(leg.lane.to)!) {
+      const back = reverse.get(leg) === next;
+      if (!lanes.has(next.id) || (back && !ends.has(leg.lane.to))) continue;
+      try {
+        const { course, movement } = turnPiece(network, leg, next, profile, back);
+        lane.exits.set(next.id, { ...piece(course), movement });
+      } catch (error) { if (!(error instanceof Error)) throw error; failure = error; }
+    }
+  }
+  components(lanes);
+  const graph: Graph = {
+    profile, seed, lanes, roads: map.roads, targets: [],
+    excludedEnds: network.passages.reduce((n, p) => n + Number(p.openStart) + Number(p.openEnd), 0) - ends.size,
+    lots: map.lots.map(lot => {
+      const road = map.roads.find(r => r.id === lot.road)!;
+      return { footprint: lotGeometry(road, lot).footprint, road: lot.road, at: lot.offset,
+        sign: road.axis === 'x' ? lot.side : -lot.side, label: 'Lot ' + lot.id };
+    }),
+  };
+  for (let variant = 0; variant < variants; variant++) {
+    const targets: Target[] = [];
+    for (const lot of graph.lots) {
+      const goal = frontage(graph, variant, lot.road, lot.at, lot.sign, lot.label);
+      if (goal && lanes.get(goal.lane)!.exits.size) targets.push(goal);
+    }
+    for (const lane of lanes.values()) {
+      if (!lane.exits.size) continue;
+      const goal = targetOn(lane, variant, profile, 'Road ' + lane.road);
+      if (goal) targets.push(goal);
+    }
+    if (!targets.length) throw failure ?? new Error('No safe return route. Leave room for turnarounds or connect the roads.');
+    graph.targets.push(targets);
+  }
+  return graph;
+}
+
+// Dijkstra on directed lanes. The first edge pays only for the remaining
+// approach, the last only to the actual goal. A destination behind us on
+// the current lane requires a legal circuit back to that lane.
+function shortest(graph: Graph, variant: number, from: string, after: number, goal: Target,
+                  queues: Map<string, number>) {
+  const origin = graph.lanes.get(from)!;
+  if (origin.group !== graph.lanes.get(goal.lane)!.group) throw new Error('No return route to that destination.');
+  if (from === goal.lane && goal.station >= after) return [from];
+  const frontier = new Set<string>(), cost = new Map<string, number>(), prev = new Map<string, string>();
+  function relax(lane: Lane, start: number) {
+    for (const [id, turn] of lane.exits) {
+      const next = graph.lanes.get(id)!;
+      const length = id === goal.lane ? goal.station : next.paths[variant].course.length;
+      const value = start + turn.course.length + length + (queues.get(id) ?? 0);
+      if (value >= (cost.get(id) ?? Infinity)) continue;
+      cost.set(id, value);
+      prev.set(id, lane.id);
+      frontier.add(id);
+    }
+  }
+  relax(origin, origin.paths[variant].course.length - after);
+  while (frontier.size) {
+    let best = Infinity, id = '';
+    for (const key of frontier) if (cost.get(key)! < best) { best = cost.get(key)!; id = key; }
+    if (id === goal.lane) {
+      const path = [id];
+      do { id = prev.get(id)!; path.push(id); } while (id !== from);
+      return path.reverse();
+    }
+    frontier.delete(id);
+    if (id !== from) relax(graph.lanes.get(id)!, best);
+  }
+  throw new Error('No safe route to that destination. Current trip retained.');
+}
+
+function assemble(graph: Graph, variant: number, ids: string[], target: Target, manual: boolean, prior?: TripPlan) {
+  const links: NonNullable<DriveCourse['links']> = [], junctions: Movement[] = [];
+  const parts: DriveCourse[] = [], crossings: DriveCrossing[] = [];
+  let length = 0;
+  function add(piece: Piece) {
+    if (!piece.course.length) return;
+    for (const c of piece.crossings) {
+      const entry = length + c.entry, exit = length + c.exit;
+      const tail = c.entry === 0 && crossings.find(t => t.area === c.area && t.exit === length);
+      if (tail) tail.exit = exit;
+      else crossings.push({ ...c, entry, exit });
+    }
+    parts.push(piece.course);
+    length += piece.course.length;
+  }
+  for (const [i, id] of ids.entries()) {
+    const lane = graph.lanes.get(id)!;
+    const start = length;
+    add(lane.paths[variant]);
+    links.push({ id, start, end: length });
+    if (i + 1 === ids.length) break;
+    const turn = lane.exits.get(ids[i + 1])!;
+    const old = prior?.course.junctions?.[i];
+    const movement = old && old.key === turn.movement.key && old.start === length ? old :
+      { ...turn.movement, start: length, end: length + turn.course.length };
+    junctions.push(movement);
+    add(turn);
+  }
+  const stopAt = links.at(-1)!.start + target.station;
+  // The last lane continues past the destination. Its later crossings
+  // cannot claim priority over walkers or hold this driver at the goal.
+  for (let i = crossings.length - 1; i >= 0; i--) if (crossings[i].entry > stopAt) crossings.splice(i, 1);
+  // Keep an active crossing stop tied to its exact physical crossing if
+  // the driver redirects while yielding or creeping through the stripes.
+  if (prior?.crossings) for (const [i, c] of crossings.entries()) {
+    const old = prior.crossings.find(t => t.area === c.area && t.entry === c.entry && t.exit === c.exit);
+    if (old) crossings[i] = old;
+  }
+  const course: DriveCourse = { open: true, samples: concatenate(parts), length, links, junctions,
+    turns: junctions.filter(m => m.turn !== 'straight'), stops: [stopAt] };
+  return { course, crossings, journey: { graph, variant, target, manual } };
+}
+
+function automatic(graph: Graph, variant: number, from: string, at: number, id: number, trip: number,
+                   queues: Map<string, number>) {
+  const targets = graph.targets[variant], origin = graph.lanes.get(from)!;
+  const first = Math.floor(sample(graph.seed, id, trip, 21) * targets.length);
+  for (let i = 0; i < targets.length; i++) {
+    const target = targets[(first + i) % targets.length];
+    if (graph.lanes.get(target.lane)!.group !== origin.group || target.lane === from) continue;
+    return assemble(graph, variant, shortest(graph, variant, from, at, target, queues), target, false);
+  }
+  // A short spur might have only one legal stopping area in its component.
+  const same = targets.find(t => t.lane === from)!;
+  return assemble(graph, variant, shortest(graph, variant, from, at + 1, same, queues), same, false);
+}
+
+export function nextJourney(plan: TripPlan, id: number, trip: number, queues: Map<string, number>) {
+  const { graph, variant, target } = plan.journey!;
+  return { ...automatic(graph, variant, target.lane, target.station, id, trip, queues), start: target.station };
+}
+
+// Preserve the exact approach under the wheels and any movement that is
+// already committed or too close to change under service braking.
+export function redirectJourney(plan: TripPlan, at: number, braking: number, point: Point, queues: Map<string, number>) {
+  const { graph, variant } = plan.journey!;
+  const target = clicked(graph, variant, point);
+  if (!target) throw new Error('Choose a road lane or a lot with a clear stopping point.');
+  const links = plan.course.links!, v = vehicles[plan.profile];
+  let i = 0;
+  while (i + 1 < links.length && links[i].end <= at + braking + v.wheelbase + v.front + 2) i++;
+  const prefix = links.slice(0, i).map(l => l.id);
+  const rest = shortest(graph, variant, links[i].id, at - links[i].start + braking + 1, target, queues);
+  return { ...assemble(graph, variant, [...prefix, ...rest], target, true, plan), start: at };
+}
+
+export function buildJourneys(map: IslandMap, network: Network, seed: number, count: number, profile: number) {
+  const ends = addTurnarounds(map, network);
+  const graphs = new Map<number, Graph>();
+  const space = startingSpace(), starts: Rect[] = [];
+  const result = [];
+  for (let i = 0; i < count; i++) {
+    const model = profile === -1 ? i % vehicles.length : profile;
+    if (!graphs.has(model)) graphs.set(model, buildGraph(map, network, model, seed, ends, count > 1 ? 2 : 1));
+    const graph = graphs.get(model)!;
+    const variant = i % graph.targets.length;
+    const candidates = [...graph.lanes.values()].filter(lane => lane.exits.size &&
+      graph.targets[variant].some(t => graph.lanes.get(t.lane)!.group === lane.group));
+    const first = Math.floor(sample(seed, i + 1, 0, 20) * candidates.length);
+    let placed = false;
+    for (let k = 0; k < candidates.length; k++) {
+      const lane = candidates[(first + k) % candidates.length], path = lane.paths[variant];
+      const links = [{ id: lane.id, start: 0, end: path.course.length }];
+      const start = space({ ...path.course, links }, model, path.crossings);
+      if (start === undefined) continue;
+      const body = footprint(sampleCourse(path.course, start), model);
+      if (starts.some(other => overlaps(body, other, .2))) continue;
+      const route = automatic(graph, variant, lane.id, start, i + 1, 0, new Map());
+      starts.push(body);
+      result.push({ model, start, ...route });
+      placed = true;
+      break;
+    }
+    if (!placed) throw new Error(`Only ${i} of ${count} vehicles found clear starting space on return routes. Try fewer vehicles.`);
+  }
+  return result;
+}

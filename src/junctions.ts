@@ -1,5 +1,6 @@
-import { ahead, type TripPlan } from './drive.js';
-import type { DriveCourse } from './driveCourse.js';
+import { overlaps } from './geometry.js';
+import { ahead, footprint, type TripPlan } from './drive.js';
+import { coursePoints, type DriveCourse } from './driveCourse.js';
 import type { FleetTraffic } from './fleet.js';
 import type { VehicleStatus } from './protocol.js';
 import { vehicles } from './turns.js';
@@ -21,7 +22,7 @@ interface Approach {
   state: Status['state'];
   blocker?: number;
 }
-const rank = { straight: 0, right: 1, left: 2 };
+const rank = { straight: 0, right: 1, left: 2, turnaround: 3 };
 
 // Project a leader onto the follower's route by shared lane, not by
 // winding direction or percentage of a lap. At a merge or fork the
@@ -29,7 +30,7 @@ const rank = { straight: 0, right: 1, left: 2 };
 function locate(d: Driver) {
   const p = d.pose.distance, { links, junctions } = d.plan.course;
   const k = junctions!.findIndex(j => j.end > p);
-  const i = k < 0 ? 0 : k, turn = junctions![i];
+  const i = k < 0 ? (d.plan.course.open ? links!.length - 1 : 0) : k, turn = junctions![i];
   const link = links![i];
   if (p <= link.end) return { link, fraction: (p - link.start) / (link.end - link.start), offset: 0 };
   if (p - turn.start < turn.end - p) return { link, fraction: 1, offset: p - turn.start };
@@ -39,6 +40,7 @@ function locate(d: Driver) {
 export class Junctions {
   private readonly lanes: Map<string, Link>[];
   private readonly occupants = new Map<string, number[]>();
+  private readonly conflicts = new Map<string, boolean>();
   private positions: ReturnType<typeof locate>[] = [];
   private readonly active: (Approach | undefined)[];
   private readonly leaveAt: number[];
@@ -51,11 +53,49 @@ export class Junctions {
     this.leaveAt = Array(drivers.length).fill(0);
   }
 
+  changed(i: number) {
+    const links = this.drivers[i].plan.course.links!;
+    this.lanes[i] = new Map(links.map(l => [l.id, l]));
+    for (const { id } of links) if (!this.occupants.has(id)) this.occupants.set(id, []);
+    const approach = this.active[i];
+    if (approach && !this.drivers[i].plan.course.junctions!.includes(approach.movement)) this.active[i] = undefined;
+  }
+
+  // The destination graph can introduce a new pair of movements mid-run.
+  // Test their actual centred sweeps once per connector and model pair.
+  private incompatible(a: Approach, b: Approach) {
+    const x = a.movement, y = b.movement;
+    if (x.id !== y.id) return false;
+    if (x.turn === 'turnaround') return true;
+    if (x.from === y.from && x.to === y.to) return false;
+    if (x.from === y.from || x.to === y.to) return true;
+    const key = x.key! < y.key! ? x.key + '|' + y.key : y.key + '|' + x.key;
+    if (!this.conflicts.has(key)) {
+      const bodies = (a: Approach) => {
+        const { course, profile } = this.drivers[a.i].plan;
+        return coursePoints(course.samples, a.movement.start, a.movement.end).map(p => footprint(p, profile));
+      };
+      const first = bodies(a), second = bodies(b);
+      this.conflicts.set(key, first.some(p => second.some(q => overlaps(p, q, .35))));
+    }
+    return this.conflicts.get(key);
+  }
+
   distance(i: number, other: number) {
     const d = this.drivers[i], p = this.positions[other], lane = this.lanes[i].get(p.link.id);
     if (!lane) return Infinity;
-    const station = lane.start + (lane.end - lane.start) * p.fraction + p.offset;
     const course = d.plan.course;
+    if (course.open) {
+      // The same directed lane can appear twice when returning to a
+      // destination behind the start. Compare only upcoming occurrences.
+      for (const link of course.links!) {
+        if (link.id !== p.link.id) continue;
+        const gap = link.start + (link.end - link.start) * p.fraction + p.offset - d.pose.distance;
+        if (gap >= 0) return gap;
+      }
+      return Infinity;
+    }
+    const station = lane.start + (lane.end - lane.start) * p.fraction + p.offset;
     return ahead(course, d.pose.distance, (station + course.length) % course.length);
   }
 
@@ -115,11 +155,13 @@ export class Junctions {
       rank[a.movement.turn] - rank[b.movement.turn] || a.i - b.i);
     for (const a of candidates) {
       const d = this.drivers[a.i];
-      const conflict = d.plan.conflicts.find(c => c.here === a.movement && granted.has(c.other) &&
-        this.active[c.other]?.movement === c.there);
-      if (conflict) {
+      const other = d.plan.journey
+        ? [...granted].find(i => this.incompatible(a, this.active[i]!))
+        : d.plan.conflicts.find(c => c.here === a.movement && granted.has(c.other) &&
+          this.active[c.other]?.movement === c.there)?.other;
+      if (other !== undefined) {
         a.state = 'yielding';
-        a.blocker = conflict.other + 1;
+        a.blocker = other + 1;
       } else granted.add(a.i);
     }
   }

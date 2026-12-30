@@ -6,6 +6,10 @@ import { type Arena, generateArena, legacyRevisions, plan, validGoal } from './a
 import { HZ, type Checkpoint, type Move } from './protocol.js';
 import type { Waypoint } from './navigation.js';
 
+// A failed route request leaves the original trip and command log intact.
+// Only the live worker may turn a rejection into an uncommanded step.
+export class RedirectError extends Error {}
+
 // This log only sees logical ticks. Inspector focus, performance samples and
 // wall-clock pause duration are metadata and never participate in simulation.
 export class Session {
@@ -26,14 +30,28 @@ export class Session {
 
   get tick() { return this.actors.tick; }
 
-  step(input?: { command: Move; route: Waypoint[] }) {
-    if (input && this.world.fleet) throw new Error('Vehicle and mixed trips are autonomous.');
+  step(input?: { command: Move; route?: Waypoint[] }) {
     if (input) {
       const { command: c, route } = input;
       if (c.tick !== this.tick + 1 || c.seq !== this.commands.length + 1) {
         throw new Error('Out-of-order movement command');
       }
-      this.crowd.step({ entity: c.entity, point: c.point, route });
+      if (this.actors instanceof Crowd) {
+        if (!route) throw new Error('Missing pedestrian route');
+        this.actors.step({ entity: c.entity, point: c.point, route });
+      } else {
+        if (!this.world.scenario.drive?.destinations) throw new Error('Vehicle and mixed trips are autonomous.');
+        const fleet = this.actors instanceof Traffic ? this.actors.fleet : this.actors;
+        if (!Number.isInteger(c.entity) || c.entity < 1 || c.entity > fleet.x.length ||
+            !Number.isFinite(c.point?.x) || !Number.isFinite(c.point?.z)) {
+          throw new RedirectError(`Invalid vehicle destination at tick ${c.tick}`);
+        }
+        try { fleet.redirect(c.entity, c.point); }
+        catch (error) {
+          throw new RedirectError(error instanceof Error ? error.message : 'Destination unreachable.');
+        }
+        this.actors.step();
+      }
       this.commands.push(c);
       this.inputDigest = createHash('sha256').update(this.inputDigest)
         .update(JSON.stringify([c.seq, c.tick, c.entity, c.point.x, c.point.z])).digest('hex');
@@ -70,8 +88,10 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   const legacy = legacyRevisions.find(mode => incident.revision.startsWith('v2-' + mode + '-'));
   const world = generateArena(incident.scenario, legacy);
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
-  if (world.fleet && commands.length) throw new Error('Unexpected manual destinations during vehicle trips');
-  if (world.walks && commands.length) throw new Error('Unexpected manual destinations during lot visits');
+  if (world.fleet && !world.scenario.drive?.destinations && commands.length) {
+    throw new Error('Unexpected manual destinations during vehicle trips');
+  }
+  if (!world.fleet && world.walks && commands.length) throw new Error('Unexpected manual destinations during lot visits');
   const run = new Session(world);
   let next = 0;
   function compare(actual: Checkpoint) {
@@ -83,14 +103,16 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   compare(run.checks[0]);
   while (run.tick < stopTick) {
     const c = commands[run.commands.length];
-    if (c && c.tick === run.tick + 1) {
+    if (!c || c.tick !== run.tick + 1) run.step();
+    else if (world.fleet) run.step({ command: c });
+    else {
       const i = c.entity - 1;
       if (!Number.isInteger(c.entity) || i < 0 || i >= world.scenario.count ||
           !c.point || !validGoal(world, c.point)) throw new Error(`Invalid move at tick ${c.tick}`);
       const route = plan(world, { x: run.crowd.x[i], z: run.crowd.z[i] }, c.point, false, c.entity);
       if (!route) throw new Error(`Route failed at tick ${c.tick}`);
       run.step({ command: c, route });
-    } else run.step();
+    }
     if (run.checks.length > next) compare(run.checks[next]);
   }
   const end = run.checkpoint();

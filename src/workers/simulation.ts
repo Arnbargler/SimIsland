@@ -1,7 +1,7 @@
 import { parentPort, workerData, type MessagePort } from 'node:worker_threads';
 import { Traffic } from '../traffic.js';
 import { Fleet } from '../fleet.js';
-import { Session } from '../session.js';
+import { RedirectError, Session } from '../session.js';
 import { inspect, Monitor, visitStatus } from '../monitor.js';
 import { validGoal, type Arena, type Scenario } from '../arena.js';
 import type { Waypoint } from '../navigation.js';
@@ -100,24 +100,35 @@ async function reset(scenario: Scenario, mapAuthor?: number): Promise<string | u
 async function advance() {
   const start = performance.now();
   const event = moves.shift();
-  let input: { command: Move; route: Waypoint[] } | undefined;
+  let input: { command: Move; route?: Waypoint[] } | undefined;
   if (event) {
     const { point, entity } = event;
-    const { crowd, world, commands } = session;
-    const command = { tick: crowd.tick + 1, seq: commands.length + 1, entity, point };
-    const from = { x: crowd.x[entity - 1], z: crowd.z[entity - 1] };
-    const result = await request<Omit<Move, 'point'> & { revision: string; route: Waypoint[] | null }>(
-      nav, { revision: world.revision, command, from });
-    monitor.route(performance.now() - start);
-    if (result.revision !== world.revision || result.seq !== command.seq ||
-        result.tick !== command.tick || result.entity !== entity) {
-      throw new Error('Unexpected navigation result');
+    const { actors, world, commands } = session;
+    const command = { tick: session.tick + 1, seq: commands.length + 1, entity, point };
+    // A driver needs its current directed lane and committed movement.
+    // Resolve those in the fleet on the same tick as in replay.
+    if (world.fleet) input = { command };
+    else {
+      const from = { x: actors.x[entity - 1], z: actors.z[entity - 1] };
+      const result = await request<Omit<Move, 'point'> & { revision: string; route: Waypoint[] | null }>(
+        nav, { revision: world.revision, command, from });
+      monitor.route(performance.now() - start);
+      if (result.revision !== world.revision || result.seq !== command.seq ||
+          result.tick !== command.tick || result.entity !== entity) {
+        throw new Error('Unexpected navigation result');
+      }
+      if (result.route) input = { command, route: result.route };
+      else reject(event.id, 'Destination unreachable. Existing route retained.');
     }
-    if (result.route) input = { command, route: result.route };
-    else reject(event.id, 'Destination unreachable. Existing route retained.');
   }
 
-  session.step(input);
+  try { session.step(input); }
+  catch (error) {
+    if (!event || !(error instanceof RedirectError)) throw error;
+    reject(event.id, error.message);
+    input = undefined;
+    session.step();
+  }
   if (event && input) {
     const { tick, seq, entity } = input.command;
     send(event.id, { type: 'accepted', tick, seq, entity });
@@ -162,7 +173,14 @@ async function control(event: NetworkEvent) {
       observers.set(id, event.entity);
       return focus(id, event.entity);
     case 'move':
-      if (session.world.fleet) return reject(id, 'Drivers follow the circuit. Select an actor to inspect it.');
+      if (session.world.fleet) {
+        if (!session.world.scenario.drive?.destinations) {
+          return reject(id, 'Drivers follow the circuit. Select an actor to inspect it.');
+        }
+        if (event.entity > session.world.fleet.length) return reject(id, 'Choose a vehicle to redirect.');
+        moves.push(event);
+        return;
+      }
       if (session.world.walks) {
         return reject(id, 'Pedestrians choose their own lots. Switch to free roam to redirect a dot.');
       }

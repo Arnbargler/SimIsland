@@ -73,6 +73,7 @@ h2 { font-size: 18px }
 output { color: var(--text); font-size: 13px }
 .entity::before, .target::before { height: 9px; width: 9px; vertical-align: 0 }
 .target::before { width: 6px; height: 6px; border: 2px solid var(--gold); background: transparent }
+#goal { text-align: right; margin-left: 8px; overflow-wrap: anywhere }
 [hidden] { display: none !important }
 #pause, #restart { background: var(--mint); color: #0c302a; border-color: transparent }
 #pause { min-width: 84px }
@@ -241,8 +242,10 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
 #groups { display: flex; gap: 5px; margin-bottom: 8px }
 #groups button { flex: 1; white-space: nowrap; font-size: 12px; padding: 6px }
 #groups button + button { flex: 1.2 }
-.drive-option { grid-column: 1 / -1; display: flex; align-items: center; cursor: pointer }
+.drive-option { display: flex; align-items: center; cursor: pointer }
+#test-stops-field { grid-column: 1 / -1 }
 .drive-option input { width: 15px; margin: 0 2px 0 0 }
+.drive-option:has(:disabled), .drive-option input:disabled { cursor: default }
 #junction-row { gap: 8px }
 #junction-id { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #junction-state { white-space: nowrap }
@@ -267,11 +270,11 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .mixed .metrics b { font-size: 17px }
 }
 @media (min-width: 761px) and (max-height: 1000px) {
-  .mixed .row, .mixed output, .mixed .locate { font-size: 12px }
-  .mixed .row { padding-block: .5px }
-  .mixed aside section { padding: 6px 14px }
-  .mixed .section-title, .mixed #groups, .mixed #find { margin-bottom: 4px }
-  .mixed #instruments { padding-block: 3px; margin-block: 4px }
+  :is(.mixed, .destinations) :is(.row, output, .locate) { font-size: 12px }
+  :is(.mixed, .destinations) .row { padding-block: .5px }
+  :is(.mixed, .destinations) aside section { padding: 6px 14px }
+  :is(.mixed, .destinations) :is(.section-title, #groups, #find) { margin-bottom: 4px }
+  :is(.mixed, .destinations) #instruments { padding-block: 3px; margin-block: 4px }
 }
 @media (min-width: 761px) and (max-height: 790px) {
   .mixed aside section { padding-block: 4px }

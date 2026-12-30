@@ -1,16 +1,20 @@
 import { createHash } from 'node:crypto';
 import type { Arena, Scenario } from './arena.js';
-import { compileDriveCourse, coursePoints, driveCircuits, sampleCourse, type DriveCircuit, type DriveCourse, type DriveSample } from './driveCourse.js';
+import { compileDriveCourse, coursePoints, driveCircuits, sampleCourse, type DriveCircuit, type DriveCourse } from './driveCourse.js';
+import { buildJourneys, type Journey } from './destinations.js';
 import { overlaps } from './geometry.js';
 import { bounds, editableMap, engineeringMap, validateMap } from './map.js';
 import { compileNetwork } from './network.js';
 import { MAX_VEHICLES } from './protocol.js';
-import { vehicleBody, vehicles } from './turns.js';
-import type { Ground } from './walking.js';
+import { vehicles } from './turns.js';
+import { driveCrossings, footprint, startingSpace, type DriveCrossing } from './roadSpace.js';
+
+export { driveCrossings, footprint, type DriveCrossing } from './roadSpace.js';
 
 export interface DriveOptions {
   profile: number; // -1 cycles through the catalogue.
   speed: number; // km/h
+  destinations?: boolean; // Independent lane-to-lane trips. Omitted by circuit replays.
   network?: boolean; // Use perimeter and block routes with junction priority.
   stops?: boolean; // Opt in to the brake test with scheduled two-second dwells.
   direction: 1 | -1 | 0; // Clockwise, counterclockwise, alternating.
@@ -18,10 +22,9 @@ export interface DriveOptions {
 
 type Turn = DriveCourse['turns'][number];
 interface Conflict { other: number; here: Turn; there: Turn }
-type Crossing = Ground['crossings'][number];
-export interface DriveCrossing extends Crossing { entry: number; exit: number }
 
 export interface TripPlan {
+  journey?: Journey;
   profile: number;
   direction: 1 | -1;
   course: DriveCourse;
@@ -43,49 +46,7 @@ const dynamics = [
 ];
 
 export function ahead(course: DriveCourse, from: number, to: number) {
-  return to >= from ? to - from : course.length - from + to;
-}
-
-export function footprint(p: Pick<DriveSample, 'x' | 'z' | 'heading'>, profile: number) {
-  return vehicleBody(p, { x: Math.cos(p.heading), z: Math.sin(p.heading) }, vehicles[profile]);
-}
-
-// Find the rear axle stations where the first corner enters and the last
-// corner leaves each marked crossing. Do this once in generation. A bend
-// can put the outside front corner across the line before the bumper centre.
-export function driveCrossings({ course, profile }: Pick<TripPlan, 'course' | 'profile'>, crossings: Crossing[]) {
-  const { samples } = course, v = vehicles[profile];
-  const reach = Math.hypot(v.wheelbase + v.front, v.width / 2);
-  const result: DriveCrossing[] = [];
-  for (const { area, tiles } of crossings) {
-    const touches = (x: number, z: number, heading: number) => {
-      if (x < area.minX - reach || x > area.maxX + reach ||
-          z < area.minZ - reach || z > area.maxZ + reach) return false;
-      const box = footprint({ x, z, heading }, profile);
-      return tiles.some(tile => overlaps(box, tile));
-    };
-    let inside = touches(samples.x[0], samples.z[0], samples.heading[0]);
-    const entries: number[] = [], exits: number[] = [];
-    for (let k = 1; k < samples.length; k++) {
-      if (touches(samples.x[k], samples.z[k], samples.heading[k]) === inside) continue;
-      let lo = samples.distance[k - 1], hi = samples.distance[k];
-      while (hi - lo > 1e-5) {
-        const mid = (lo + hi) / 2;
-        const p = sampleCourse(course, mid);
-        if (touches(p.x, p.z, p.heading) === inside) lo = mid;
-        else hi = mid;
-      }
-      if (inside) exits.push(hi);
-      else entries.push(lo);
-      inside = !inside;
-    }
-    // A crossing may straddle the start of the circuit.
-    for (const entry of entries) {
-      const exit = exits.find(d => d > entry) ?? exits[0];
-      result.push({ entry, exit, area, tiles });
-    }
-  }
-  return result;
+  return to >= from ? to - from : course.open ? Infinity : course.length - from + to;
 }
 
 // A wide turn can share pavement with the other direction even though
@@ -119,50 +80,6 @@ function sharedTurns(plans: TripPlan[]) {
       }
     }
   }
-}
-
-
-// Allocate the widest remaining gap on the selected route. The same directed
-// link can belong to multiple circuits, including ones with opposite winding.
-// Keep the whole vehicle outside connectors when starting a new run.
-function startingSpace() {
-  const slots = new Map<string, { station: number; front: number; rear: number }[]>();
-  return (course: DriveCourse, model: number, crossings: DriveCrossing[]) => {
-    const v = vehicles[model];
-    const front = v.wheelbase + v.front;
-    let best = -Infinity, start = 0, station = 0, lane = '';
-    for (const link of course.links!) {
-      const length = link.end - link.start;
-      const used = slots.get(link.id) ?? [];
-      // Exclude painted areas, including markings across the lap seam.
-      const blocked = used.map(pos => ({
-        start: pos.station * length - pos.rear - front - 2.5,
-        end: pos.station * length + pos.front + v.rear + 2.5,
-      }));
-      for (const c of crossings) {
-        const start = c.entry - link.start - 1, end = c.exit - link.start + 1;
-        if (c.exit < c.entry) blocked.push({ start: -Infinity, end }, { start, end: Infinity });
-        else if (end >= 0 && start <= length) blocked.push({ start, end });
-      }
-      const last = length - v.wheelbase - v.front - 1;
-      blocked.sort((a, b) => a.start - b.start);
-      blocked.push({ start: last, end: Infinity });
-      let low = v.rear + 1;
-      for (const obstacle of blocked) {
-        const high = Math.min(last, obstacle.start);
-        if (high >= low && high - low > best) {
-          best = high - low;
-          start = link.start + (low + high) / 2;
-          station = (low + high) / (2 * length);
-          lane = link.id;
-        }
-        low = Math.max(low, obstacle.end);
-      }
-    }
-    if (!lane) return;
-    slots.set(lane, [...slots.get(lane) ?? [], { station, front, rear: v.rear }]);
-    return start;
-  };
 }
 
 // Compare only movements at the same junction. Cache identical centred
@@ -202,8 +119,13 @@ function junctionConflicts(plans: TripPlan[]) {
 export function compileDrive(s: Scenario, legacyStops = false): Arena {
   if (s.layout !== 'island' || s.count > MAX_VEHICLES) throw new Error(`Choose an island and 1–${MAX_VEHICLES} vehicles.`);
   if (s.drive?.network !== undefined && typeof s.drive.network !== 'boolean') throw new Error('Invalid route setting.');
+  const destinations = s.drive?.destinations;
+  if (destinations !== undefined && typeof destinations !== 'boolean') throw new Error('Invalid destination setting.');
+  if (destinations && (legacyStops || s.drive?.network === false || s.drive?.direction !== 0 || s.drive?.stops)) {
+    throw new Error('Point-to-point driving needs both directions, connecting roads and no brake test.');
+  }
   // Older recordings omitted the setting and used a single perimeter loop.
-  const network = s.drive?.network ?? (s.count > 12);
+  const network = s.drive?.network ?? (!!destinations || s.count > 12);
   const { profile, direction, speed } = s.drive ?? { profile: -1, direction: 0, speed: 40 };
   if (s.drive?.stops !== undefined && typeof s.drive.stops !== 'boolean') {
     throw new Error('Expected a boolean test-stop setting.');
@@ -214,14 +136,27 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
   const stops = legacyStops || s.drive?.stops === true;
-  const drive = { profile, direction, speed, ...(!legacyStops && { stops }),
+  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }),
     ...((network || s.drive?.network !== undefined) && { network }) };
   const { count, seed } = s;
   const scenario: Scenario = { version: 2, layout: 'island', count, seed, travel: 'vehicles', drive, map };
-  const revision = (legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
+  const revision = (destinations ? 'v2-destinations-' : legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
   const fleet: TripPlan[] = [];
   const space = startingSpace();
   const roads = compileNetwork(map.roads);
+  if (destinations) {
+    const journeys = buildJourneys(map, roads, seed, count, profile);
+    const starts = [], goals = [];
+    for (const { model, course, start, journey, crossings } of journeys) {
+      const [acceleration, deceleration, lateral] = dynamics[model];
+      fleet.push({ profile: model, direction: 1, course, start, journey, destination: 0, stops: true,
+        crossings, conflicts: [], cruise: speed / 3.6, acceleration, deceleration, lateral });
+      const a = sampleCourse(course, start), b = sampleCourse(course, course.stops[0]);
+      starts.push({ x: a.x, z: a.z });
+      goals.push({ x: b.x, z: b.z });
+    }
+    return { scenario, revision, fleet, bounds: { ...bounds }, walls: [], radius: 0, starts, goals };
+  }
   const stripes = network ? roads.crossings : [];
   const circuits = new Map<number, DriveCircuit[]>();
   function route(model: number, sign: 1 | -1, i: number, slot: number) {
