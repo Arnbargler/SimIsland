@@ -185,8 +185,6 @@ export class Junctions {
   // All contenders see one snapshot. First honour committed vehicles,
   // then arrival at braking range. Simultaneous approaches prefer through
   // traffic, then right turns, then left turns and finally the stable ID.
-  committed(node:string){return this.active.some(a=>a?.state==='committed'&&a.movement.id===node);}
-
   private hold(a:Approach,id:number,kind:'stop'|'yield'|'signal',reason:string){
     a.held=true;a.state='yielding';
     this.controls!.junctionWait(a.i,{id,kind,reason});

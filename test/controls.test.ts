@@ -74,12 +74,12 @@ test('controls attach to real approaches and crossings; edits, save/load, replac
   assert.equal(pruneControls({...map,roads}).controls!.length,3);
 });
 
-test('lights pair opposite arms, hold all-red until clear and service pedestrian calls',()=>{
+test('lights pair opposite arms, use fixed phase timing and service pedestrian calls',()=>{
   const map=validateMap(controlLabMap()), c=new TrafficControls(map);
   const site=resolveControls(map)[3].crossing!;
   const head=()=>c.stats().heads.find(h=>h.key==='ped:4')!;
   const cars=()=>c.stats().heads.filter(h=>h.key!=='ped:4');
-  const run=(t:number,busy=false,occupied=false)=>c.advance(t*HZ,[],()=>busy,()=>occupied);
+  const run=(t:number,occupied=false)=>c.advance(t*HZ,[],()=>occupied);
   assert.equal(cars().filter(h=>h.color==='green').length,2);
   const green=cars().filter(h=>h.color==='green').map(h=>h.key);
   const point={x:site.centre.x,z:site.centre.z+8.1};
@@ -92,12 +92,12 @@ test('lights pair opposite arms, hold all-red until clear and service pedestrian
   assert.equal(c.waitForWalk(1,point,0,-1,.35),false);
   run(18);assert.equal(cars().filter(h=>h.color==='amber').length,2);
   run(21);assert.ok(cars().every(h=>h.color==='red'));
-  run(23,true);assert.ok(cars().every(h=>h.color==='red'));
-  run(24);assert.equal(cars().filter(h=>h.color==='green').length,2);
+  run(23-1/HZ);assert.ok(cars().every(h=>h.color==='red'));
+  run(23);assert.equal(cars().filter(h=>h.color==='green').length,2);
   assert.ok(cars().filter(h=>h.color==='green').every(h=>!green.includes(h.key)));
-  run(30,false,true);assert.equal(head().color,'wait');
-  run(31,false,true);assert.equal(head().vehicleColor,'red');
-  run(32,false,false);assert.equal(head().vehicleColor,'green');
+  run(30,true);assert.equal(head().color,'wait');
+  run(31,true);assert.equal(head().vehicleColor,'red');
+  run(32,false);assert.equal(head().vehicleColor,'green');
   assert.equal(c.stats().walkPhases,1);
 });
 
@@ -193,4 +193,29 @@ test('a right turn still waits for a stopped vehicle in the shared space, then p
   for(let tick=0;tick<600;tick++)f.step();
   assert.ok(f.drivers[1].pose.distance>right.movement.start);
   assert.equal(f.stats().safetyStops,0);
+});
+
+// A real committed vehicle is held inside the connector. Signals must
+// advance at their fixed tick boundaries; no driver state is changed.
+test('a stalled committed vehicle cannot extend junction all-red',()=>{
+  const {map,straight}=greenFork(4,0);
+  const v=vehicles[0],nose=v.wheelbase+v.front;
+  const f=new Fleet([{...straight.plan,start:straight.movement.start-nose}],map);
+  for(let i=0;i<120;i++)f.step();
+  assert.equal(f.status(1).junction?.state,'committed');
+  assert.ok(f.drivers[0].pose.distance>straight.movement.start);
+  const heads=()=>f.controls!.stats().heads.filter(h=>h.key!=='ped:4');
+  const initial=heads().filter(h=>h.color==='green').map(h=>h.key);
+  const stopped={obstacle:()=>({gap:0,entity:2}),sweep:()=>0};
+  const through=(tick:number)=>{while(f.tick<=tick)f.step(stopped);};
+  through(18*HZ);assert.equal(heads().filter(h=>h.color==='amber').length,2);
+  through(21*HZ);assert.ok(heads().every(h=>h.color==='red'));
+  through(23*HZ-1);assert.ok(heads().every(h=>h.color==='red'));
+  through(23*HZ);assert.equal(heads().filter(h=>h.color==='green').length,2);
+  assert.ok(heads().filter(h=>h.color==='green').every(h=>!initial.includes(h.key)));
+  assert.equal(f.status(1).junction?.state,'committed');
+  assert.equal(f.drivers[0].speed,0);
+  through(46*HZ);assert.deepEqual(heads().filter(h=>h.color==='green').map(h=>h.key),initial);
+  assert.equal(f.status(1).junction?.state,'committed');
+  assert.equal(f.controls!.stats().signalPhases,2);
 });

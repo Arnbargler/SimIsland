@@ -13,7 +13,7 @@ interface Driver {
 }
 type Stage='green'|'amber'|'red';
 interface Light {
-  id:number; node:string; groups:ControlApproach[][]; group:number; stage:Stage; since:number;
+  id:number; groups:ControlApproach[][]; group:number; stage:Stage; since:number;
 }
 interface Gate {
   id:number; site:CrossingSite; stage:Stage|'walk'|'clear'; since:number;
@@ -57,7 +57,7 @@ export class TrafficControls {
     for(const {control,approaches,crossing} of resolveControls(map)){
       if(control.kind==='signal'){
         const groups=phaseGroups(approaches);
-        const light:Light={id:control.id,node:approaches[0].node.id,groups,group:0,stage:'green',since:0};
+        const light:Light={id:control.id,groups,group:0,stage:'green',since:0};
         this.lights.push(light);
         for(const [group,arms] of groups.entries())for(const a of arms)this.rules.set(a.key,{id:control.id,kind:'signal',light,group});
       }else if(control.kind==='pedestrian'&&crossing){
@@ -97,14 +97,16 @@ export class TrafficControls {
 
   // Called once from the fleet's tick, before any proposed motion. The
   // light clock is simulation time, not wall time or browser FPS.
-  advance(tick:number,drivers:Driver[],committed:(node:string)=>boolean,
+  advance(tick:number,drivers:Driver[],
           occupied?:(site:CrossingSite)=>boolean){
     this.junctionWaiters.clear();this.waiters.clear();this.holds.clear();
     for(const light of this.lights){
       const elapsed=tick-light.since;
       if(light.stage==='green'&&elapsed>=18*HZ){light.stage='amber';light.since=tick;}
       else if(light.stage==='amber'&&elapsed>=3*HZ){light.stage='red';light.since=tick;}
-      else if(light.stage==='red'&&elapsed>=2*HZ&&!committed(light.node)){
+      // Junction signals run on their clock even when a driver is stranded.
+      // The junction movement and physical collision checks remain separate.
+      else if(light.stage==='red'&&elapsed>=2*HZ){
         light.group=(light.group+1)%light.groups.length;light.stage='green';light.since=tick;this.switches++;
       }
     }

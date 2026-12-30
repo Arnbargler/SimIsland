@@ -347,7 +347,7 @@ export class Fleet {
     this.parking?.prepare();
     this.busBays?.prepare();
     if(this.multilane) this.considerPassing();
-    this.controls?.advance(this.tick,this.drivers,node=>this.junctions?.committed(node)??false,
+    this.controls?.advance(this.tick,this.drivers,
       traffic?.crossingOccupied?.bind(traffic));
     this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
