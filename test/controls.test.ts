@@ -12,6 +12,11 @@ import { vehicles } from '../src/turns.js';
 import { controlLabMap, controlProposal, resolveControls, pruneControls } from '../src/controls.js';
 import { TrafficControls } from '../src/signals.js';
 import { HZ } from '../src/protocol.js';
+import { Fleet } from '../src/fleet.js';
+import type { TripPlan } from '../src/drive.js';
+import type { DriveCourse } from '../src/driveCourse.js';
+import { footprint } from '../src/drive.js';
+import { overlaps } from '../src/geometry.js';
 test('all five vehicle models sweep legal mixed-width junctions, right and left turns, width transitions and turnarounds',()=>{
   const map=validateMap(controlLabMap()),net=compileNetwork(map.roads),ends=addTurnarounds(map,net);
   const {reverse,exits}=roadGraph(net,map);
@@ -111,4 +116,81 @@ test('mixed-width controls lab: actual stops and signal calls, traffic progress 
   assert.equal(traffic.impacts,0);
   assert.equal(traffic.overlaps,0);
   assert.equal(verifyIncident(run.capture()).tick,10800);
+});
+
+// A physical row of vehicles on the same inbound lane. Use actual journey
+// connectors, not synthetic paths or forced poses during the simulation.
+type ForkRoute={plan:TripPlan; movement:NonNullable<DriveCourse['junctions']>[number]};
+function greenFork(lanes:2|4,profile:number){
+  const map=controlLabMap();
+  map.roads[0].lanes=lanes;
+  const controls=new TrafficControls(map);
+  const routes=generateArena({version:2,layout:'island',seed:42,count:120,travel:'vehicles',map,
+    drive:{profile,speed:45,direction:0,destinations:true}}).fleet!;
+  const pairs=new Map<string,{straight?:ForkRoute;right?:ForkRoute}>();
+  for(const plan of routes)for(const movement of plan.course.junctions!){
+    const r=controls.rule(movement);
+    if(r?.kind!=='signal'||controls.color(r)!=='green'||!['straight','right'].includes(movement.turn))continue;
+    const pair=pairs.get(movement.from)??{};
+    pair[movement.turn as 'straight'|'right']={plan,movement};pairs.set(movement.from,pair);
+  }
+  const pair=[...pairs.values()].find(p=>p.straight&&p.right);
+  assert.ok(pair?.straight&&pair.right,'expected through and right connectors on a common green approach');
+  return {map,straight:pair.straight,right:pair.right};
+}
+
+test('green right turn follows two straight cars before either clears the junction',()=>{
+  for(const lanes of [2,4] as const){
+    const {map,straight,right}=greenFork(lanes,0);
+    const nose=vehicles[0].wheelbase+vehicles[0].front;
+    const plans=[straight,straight,right].map(({plan,movement},i)=>({...plan,start:movement.start-nose-i*9}));
+    const f=new Fleet(plans,map);
+    let early=false,started=false;
+    for(let tick=0;tick<900;tick++){
+      f.step();
+      const turn=f.drivers[2];
+      if(turn.speed>.1)started=true;
+      if(started&&turn.pose.distance<=right.movement.start)assert.ok(turn.speed>0,'right turn should remain rolling after departure');
+      if(turn.pose.distance>right.movement.start && f.stats().junctions!.passed===0)early=true;
+      for(let i=0;i<3;i++)for(let j=0;j<i;j++)
+        assert.ok(!overlaps(footprint(f.drivers[i].pose,0),footprint(f.drivers[j].pose,0)));
+    }
+    assert.ok(early,`${lanes} lanes: right turn waited for through cars to clear`);
+    assert.equal(f.stats().junctions!.passed,3);
+    assert.equal(f.stats().safetyStops,0);
+    // Longer bodies and slower acceleration get realistic starting gaps.
+    for(const profile of [1,2,3,4]){
+      const {map,straight,right}=greenFork(lanes,profile);
+      const v=vehicles[profile],nose=v.wheelbase+v.front;
+      const fleet=new Fleet([straight,straight,right].map(({plan,movement},i)=>({
+        ...plan,start:movement.start-nose-i*(nose+v.rear+5),
+      })),map);
+      let shared=false;
+      for(let tick=0;tick<1080;tick++){
+        fleet.step();
+        if(fleet.status(3).junction?.state==='committed'&&fleet.stats().junctions!.passed<2)shared=true;
+        for(let i=0;i<3;i++)for(let j=0;j<i;j++)
+          assert.ok(!overlaps(footprint(fleet.drivers[i].pose,profile),footprint(fleet.drivers[j].pose,profile)));
+      }
+      assert.ok(shared,`${lanes} lanes: ${v.name} did not share the fork`);
+      assert.equal(fleet.stats().junctions!.passed,3);
+      assert.equal(fleet.stats().safetyStops,0);
+    }
+  }
+});
+
+test('a right turn still waits for a stopped vehicle in the shared space, then proceeds safely',()=>{
+  const {map,straight,right}=greenFork(4,0);
+  const nose=vehicles[0].wheelbase+vehicles[0].front;
+  const f=new Fleet([{...straight.plan,start:straight.movement.start-nose},
+    {...right.plan,start:right.movement.start-nose-9}],map);
+  for(let tick=0;tick<100;tick++)f.step();
+  // The leader has entered its connector but not cleared the shared fork.
+  assert.equal(f.status(1).junction?.state,'committed');
+  for(let tick=0;tick<600;tick++)f.step({obstacle:i=>i===0?{gap:0,entity:3}:undefined,sweep:()=>0});
+  assert.ok(f.drivers[1].pose.distance<right.movement.start);
+  assert.ok(f.drivers[1].speed<.05);
+  for(let tick=0;tick<600;tick++)f.step();
+  assert.ok(f.drivers[1].pose.distance>right.movement.start);
+  assert.equal(f.stats().safetyStops,0);
 });

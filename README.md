@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.6.2](STAGE-2.6.2.md) adds traffic signs and signals.** Place stop and yield signs, junction traffic lights and pedestrian-actuated signals in the editor. Mixed two- and four-lane junctions and tapered transitions share the existing swept-body driving checks. All travel modes are now selected in Scenario.
+**[Stage 2.6.2.1](STAGE-2.6.2.md) refines traffic signs and signals.** Place stop and yield signs, junction traffic lights and pedestrian-actuated signals in the editor. Mixed two- and four-lane junctions and tapered transitions share the existing swept-body driving checks. All travel modes are now selected in Scenario.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,9 +24,9 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.6.2**. Choose **G → Travel → Mixed traffic → Course → Controls lab**. Try 160 walkers, 45 vehicles, seed 42, 45 km/h and Mixed fleet. Point-to-point driving is enabled automatically.
+1. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.6.2.1**. Choose **G → Travel → Mixed traffic → Course → Controls lab**. Try 160 walkers, 45 vehicles, seed 42, 45 km/h and Mixed fleet. Point-to-point driving is enabled automatically.
 2. Press **J** to watch junctions; zoom into the signal heads and stop lines. In **B** observe stops, phase changes, pedestrian requests/WALK phases, control holds, and traffic clearance. Select a stopped vehicle to see why it is waiting.
-3. Press **E → Signs & signals** to author your own controls: click the highlighted inbound approach for a stop/yield sign, a junction centre for traffic lights, or an existing marked crossing for a pedestrian-actuated signal. Select the same control and click again to remove it. Save and apply the map; choose **G → Current island** to test it with vehicles.
+3. Press **E → Signs & signals** and select the control icon to author your own controls: click the highlighted inbound approach for a stop/yield sign, a junction centre for traffic lights, or an existing marked crossing for a pedestrian-actuated signal. Select the same control and click again to remove it. Save and apply the map; choose **G → Current island** to test it with vehicles.
 4. Export a replay. The map, control decisions, vehicle statistics and performance are recorded. Try the **Four-lane lab** and **Bus lab** under Scenario to revisit passing, parking and public transport. See the [Stage 2.6.2 guide](STAGE-2.6.2.md).
 
 ### Compare with circuit traffic

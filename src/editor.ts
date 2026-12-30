@@ -150,6 +150,12 @@ function pieceButton(key: Piece, name: string, d: string, tip: string) {
     </svg>${name}</button>`;
 }
 
+// Draw the same symbols in the palette and on the actual map.
+function controlButton(kind:ControlKind,name:string,tip:string){
+  return `<button data-control="${kind}" title="${tip}" aria-pressed="${kind==='stop'}">
+    <canvas width="96" height="64" aria-hidden="true"></canvas>${name}</button>`;
+}
+
 // The draft has no link to live poses. Only Apply submits a complete candidate.
 export function createEditor(apply: (map: IslandMap) => void) {
   const dialog = document.createElement('dialog');
@@ -205,10 +211,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
         <span id="street-step"></span>
       </div>
       <div id="control-size" hidden>
-        <label>Control <select id="control-kind">
-          <option value="stop">Stop sign</option><option value="yield">Yield sign</option>
-          <option value="signal">Traffic lights</option><option value="pedestrian">Pedestrian button &amp; signal</option>
-        </select></label>
+        <div class="control-shape" role="group" aria-label="Traffic controls">
+          ${controlButton('stop','Stop sign','Place a stop sign on an inbound approach')}
+          ${controlButton('yield','Yield sign','Place a yield sign on an inbound approach')}
+          ${controlButton('signal','Traffic lights','Control all arms of a junction')}
+          ${controlButton('pedestrian','Pedestrian signal','Place a pedestrian-actuated signal at an existing marked crosswalk')}
+        </div>
         <span id="control-guide"></span>
       </div>
       <div id="lot-size" hidden>
@@ -240,7 +248,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <button data-action="apply">Apply &amp; restart</button>
     </div>`;
   document.body.append(dialog);
-  const canvas = dialog.querySelector('canvas')!;
+  const canvas = dialog.querySelector<HTMLCanvasElement>('.map-canvas canvas')!;
   const ctx = canvas.getContext('2d')!;
   const message = dialog.querySelector<HTMLOutputElement>('.map-help output')!;
   const action = (name: string) => dialog.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
@@ -253,7 +261,14 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const depthField = dialog.querySelector<HTMLInputElement>('#lot-depth')!;
   const setbackField = dialog.querySelector<HTMLInputElement>('#lot-setback')!;
   const drivewayField = dialog.querySelector<HTMLInputElement>('#lot-driveway')!;
-  const controlField=dialog.querySelector<HTMLSelectElement>('#control-kind')!;
+  const controlButtons=Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-control]'));
+  let controlKind:ControlKind='stop';
+  for(const button of controlButtons){
+    const kind=button.dataset.control as ControlKind;
+    const ctx=button.querySelector('canvas')!.getContext('2d')!;
+    ctx.translate(48,32);ctx.scale(29,29);
+    paintControl(ctx,kind,kind==='pedestrian'?'walk':kind==='signal'?'green':undefined,kind==='pedestrian'?'red':undefined);
+  }
   const parkingField = dialog.querySelector<HTMLSelectElement>('#lot-parking')!;
   const parkingChoice = () => (parkingField.value || undefined) as Lot['parking'];
   const lotFields = [widthField, depthField, setbackField];
@@ -311,7 +326,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       return lotPreview(draft, p, widthField.valueAsNumber, depthField.valueAsNumber,
         setbackField.valueAsNumber, drivewayField.checked, parkingChoice());
     }
-    if(tool==='controls')return controlProposal(draft,network,controlField.value as ControlKind,p);
+    if(tool==='controls')return controlProposal(draft,network,controlKind,p);
     if (tool === 'bus-stop') {
       let best=Infinity, result:Preview|undefined;
       for(const road of draft.roads){
@@ -419,7 +434,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.stroke();
     }
     const target = tool === 'roads' && !anchor && hover ? streetTarget(network, hover, radius()) : undefined;
-    if(tool==='controls'&&(controlField.value==='stop'||controlField.value==='yield')){
+    if(tool==='controls'&&(controlKind==='stop'||controlKind==='yield')){
       const dot=Math.max(.65,3/zoom);
       ctx.fillStyle='#69ded5';
       for(const a of controlApproaches(network)){
@@ -496,11 +511,16 @@ export function createEditor(apply: (map: IslandMap) => void) {
   dialog.querySelector<HTMLSelectElement>('#road-lanes')!.onchange=()=>{resetStreet();draw();};
   parkingField.onchange = draw;
   const controlGuide=()=>{
-    dialog.querySelector('#control-guide')!.textContent=controlField.value==='signal'?'Click a junction centre. Controls all inbound arms.':
-      controlField.value==='pedestrian'?'Click existing crosswalk stripes. Sims request WALK.':'Click the inbound arm near the turquoise marker.';
+    dialog.querySelector('#control-guide')!.textContent=controlKind==='signal'?'Click a junction centre. Controls all inbound arms.':
+      controlKind==='pedestrian'?'Click existing crosswalk stripes. Sims request WALK.':'Click the inbound arm near the turquoise marker.';
     draw();
   };
-  controlField.onchange=controlGuide;
+  for(const button of controlButtons)button.onclick=()=>{
+    controlKind=button.dataset.control as ControlKind;
+    for(const item of controlButtons)item.setAttribute('aria-pressed',String(item===button));
+    hover=undefined;
+    controlGuide();
+  };
 
   function choose(value: Tool) {
     if(tool!==value)routeStops=[];

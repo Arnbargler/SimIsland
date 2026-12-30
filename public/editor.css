@@ -55,7 +55,7 @@
   background: #0b151f;
   border-block: 1px solid #31404f;
 }
-#editor canvas { position: absolute; inset: 0; touch-action: none }
+#editor .map-canvas canvas { position: absolute; inset: 0; touch-action: none }
 #editor .map-zoom {
   position: absolute;
   top: 12px;
@@ -179,3 +179,22 @@
 
 #control-size:not([hidden]) { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
 #control-guide { color:#a9c4cc; font-size:12px }
+
+/* Traffic-control cards match the road piece palette. */
+#editor .control-shape { display:grid; grid-template-columns:repeat(4,minmax(100px,1fr)); gap:5px }
+#editor #control-size button {
+  border:1px solid #354854; color:#b8ceda; background:#1b2935;
+  font-size:12px; flex-direction:column; padding:5px 9px 7px; gap:3px;
+}
+#editor #control-size canvas { display:block; width:53px; height:32px; max-width:100%; pointer-events:none }
+#editor #control-size button:hover { background:#233a48 }
+#editor #control-size button[aria-pressed=true] { color:var(--mint); background:#163a36; border-color:var(--mint) }
+@media (max-width:900px) {
+  #editor .control-shape { grid-template-columns:repeat(4,minmax(66px,1fr)); gap:4px }
+  #editor #control-size button { padding:3px 5px; font-size:11px; gap:2px }
+  #editor #control-size canvas { width:39px; height:24px }
+}
+@media (max-width:780px) {
+  #editor .control-shape { width:100%; grid-template-columns:repeat(4,minmax(0,1fr)) }
+  #editor #control-size button { padding:3px 0; white-space:normal; text-align:center }
+}

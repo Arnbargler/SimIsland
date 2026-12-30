@@ -46,6 +46,11 @@ export class Junctions {
   private readonly lanes: Map<string, Link>[];
   private readonly occupants = new Map<string, number[]>();
   private readonly conflicts = new Map<string, boolean>();
+  // Shared incoming forks use a moving conflict boundary, not a
+  // whole-intersection reservation. Cache the boundary by connector/model.
+  private readonly forks=new Map<string,{at:number;limit:number}[]>();
+  private readonly followingFork=new Map<number,{leader:number;here:Movement;there:Movement}[]>();
+  private readonly forkLimits=new Map<number,{gap:number;entity:number}>();
   private positions: ReturnType<typeof locate>[] = [];
   private readonly active: (Approach | undefined)[];
   private readonly leaveAt: number[];
@@ -81,7 +86,22 @@ export class Junctions {
     if (x.id !== y.id) return false;
     if (x.turn === 'turnaround') return true;
     if (x.from === y.from && x.to === y.to) return false;
-    if (x.from === y.from || x.to === y.to) return true;
+    if (x.to === y.to) return true;
+    // The straight leader is already inside the shared approach.
+    // A right turn behind it may follow the separating paths, subject to
+    // their rolling swept-body boundary, rather than waiting for the exit.
+    if (x.turn==='right' && y.turn==='straight' && b.state==='committed' &&
+        x.from.split('/')[0]===y.from.split('/')[0] &&
+        !x.id.startsWith('weave-') && x.key && y.key &&
+        this.drivers[b.i].pose.distance>=y.start) {
+      const gap=this.forkGap(a.i,b.i,x,y);
+      const relations=this.followingFork.get(a.i)??[];
+      if(!relations.some(r=>r.leader===b.i))relations.push({leader:b.i,here:x,there:y});
+      this.followingFork.set(a.i,relations);
+      this.limitFork(a.i,b.i,gap);
+      return false;
+    }
+    if (x.from === y.from) return true;
     const key = x.key! < y.key! ? x.key + '|' + y.key : y.key + '|' + x.key;
     if (!this.conflicts.has(key)) {
       const bodies = (a: Approach) => {
@@ -92,6 +112,41 @@ export class Junctions {
       this.conflicts.set(key, first.some(p => second.some(q => overlaps(p, q, .35))));
     }
     return this.conflicts.get(key);
+  }
+
+  // For each leader station, find the earliest follower axle position
+  // whose swept body could meet any of the leader's remaining path.
+  // The earliest conflict moves forward monotonically as the leader goes.
+  // Use the previous sample and a conservative margin, so a stopped
+  // leader is safe too. This complements ordinary same-lane headway.
+  private forkGap(i:number,j:number,x:Movement,y:Movement){
+    const key=x.key+'>'+y.key, follower=this.drivers[i],leader=this.drivers[j];
+    let limits=this.forks.get(key);
+    if(!limits){
+      const v=vehicles[follower.plan.profile];
+      const points=coursePoints(follower.plan.course.samples,Math.max(0,x.start-v.wheelbase-v.front-3),x.end)
+        .map(p=>({at:p.distance-x.start,body:footprint(p,follower.plan.profile)}));
+      const other=coursePoints(leader.plan.course.samples,y.start,y.end);
+      limits=[];
+      let earliest=Infinity;
+      for(let k=other.length-1;k>=0;k--){
+        const body=footprint(other[k],leader.plan.profile);
+        const hit=points.find(p=>p.at<earliest&&overlaps(p.body,body,.65));
+        if(hit)earliest=Math.min(earliest,hit.at);
+        limits.push({at:other[k].distance-y.start,limit:earliest-.5});
+      }
+      limits.reverse();this.forks.set(key,limits);
+    }
+    const progress=leader.pose.distance-y.start;
+    // Do not extrapolate beyond the connector: a conflicting final
+    // sample remains binding until the normal tail-clear release.
+    let lo=0,hi=limits.length;
+    while(lo+1<hi){const mid=(lo+hi)>>1;if(limits[mid].at<=progress)lo=mid;else hi=mid;}
+    return Math.max(0,x.start+(limits[lo]?.limit??Infinity)-follower.pose.distance);
+  }
+
+  private limitFork(i:number,j:number,gap:number){
+    if(gap<(this.forkLimits.get(i)?.gap??Infinity))this.forkLimits.set(i,{gap,entity:j+1});
   }
 
   distance(i: number, other: number) {
@@ -141,11 +196,13 @@ export class Junctions {
     this.positions = this.drivers.map(locate);
     for (const list of this.occupants.values()) list.length = 0;
     for (let i = 0; i < this.positions.length; i++) this.occupants.get(this.positions[i].link.id)!.push(i);
+    this.forkLimits.clear();
     const granted = new Set<number>(), candidates: Approach[] = [], prospects: Approach[]=[];
     for (const [i, d] of this.drivers.entries()) {
       const old = this.active[i];
       if (old?.state === 'committed') { granted.add(i); continue; }
       this.active[i] = undefined;
+      this.followingFork.delete(i);
       const { course, profile, deceleration } = d.plan;
       const v = vehicles[profile], nose = v.front + v.wheelbase;
       const stopping = d.speed ** 2 / (2 * deceleration);
@@ -218,11 +275,22 @@ export class Junctions {
         a.blocker = other + 1;
       } else granted.add(a.i);
     }
+    for(const [i,relations] of this.followingFork){
+      const live=relations.filter(r=>this.active[i]?.movement===r.here &&
+        this.active[r.leader]?.movement===r.there && this.active[r.leader]?.state==='committed');
+      if(live.length)this.followingFork.set(i,live);else this.followingFork.delete(i);
+      for(const r of live)this.limitFork(i,r.leader,this.forkGap(i,r.leader,r.here,r.there));
+    }
   }
 
   limit(i: number) {
     const a = this.active[i];
-    if (a?.blocker||a?.held) return { gap: a.gap < 1e-6 ? 0 : a.gap, entity: a.blocker ?? CONTROL_WAIT };
+    const fork=this.forkLimits.get(i);
+    if (a?.blocker||a?.held) {
+      const entry={gap:a.gap<1e-6?0:a.gap,entity:a.blocker??CONTROL_WAIT};
+      return fork&&fork.gap<entry.gap?fork:entry;
+    }
+    return fork;
   }
 
   // Claim only after an accepted step takes the vehicle beyond its last
@@ -264,6 +332,7 @@ export class Junctions {
 
   decisions() {
     const active=this.active.map((a, i) => a && [a.movement.id, a.state, a.arrived, a.blocker, this.leaveAt[i]]);
-    return this.controls?[active,this.stopDwell.map(s=>s&&[s.movement.key,s.since,s.done])]:active;
+    const base=this.controls?[active,this.stopDwell.map(s=>s&&[s.movement.key,s.since,s.done])]:active;
+    return this.followingFork.size?[base,[...this.followingFork].map(([i,rs])=>[i,rs.map(r=>[r.leader,r.here.key,r.there.key])])]:base;
   }
 }
