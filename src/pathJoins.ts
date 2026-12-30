@@ -1,5 +1,5 @@
 import { overlaps, polygon } from './geometry.js';
-import { halfStreet, laneWidth, pavementPoint, roadSections, roadStation, streetPoint, type Road } from './network.js';
+import { roadAsphalt, roadHalf, pavementPoint, roadSections, roadStation, streetPoint, type Road } from './network.js';
 import type { Point, Rect } from './world.js';
 
 type Leg = { road: Road; at: number; sign: number; angle: number };
@@ -65,7 +65,10 @@ export function pathJunction(p: Point, stations: Map<Road, number>): PathJoin {
     legs.length === 3 ? 'T' : legs.length === 4 ? 'four-way' : 'multi-way';
   // The two outer sidewalks must separate before either approach ends.
   // A shallow fork works when its arms are long enough for that setback.
-  const reach = continuous ? 0 : Math.max(6, halfStreet / Math.tan(gap / 2) + 3);
+  const wide = roads.some(r => r.lanes === 4);
+  const transition = continuous && roadAsphalt(roads[0]) !== roadAsphalt(roads[1]);
+  const reach = continuous ? (transition ? 28 : 0) :
+    Math.max(wide ? 24 : 6, Math.max(...roads.map(roadHalf)) / Math.tan(gap / 2) + 3);
   for (const l of legs) {
     if (l.road.length / 2 - l.sign * l.at < reach + 2) {
       throw new Error(`Widen the angle or give road ${l.road.id} at least ${Math.ceil(reach + 2)} m beyond this junction.`);
@@ -76,7 +79,7 @@ export function pathJunction(p: Point, stations: Map<Road, number>): PathJoin {
   if (roads.some(r => !line(r))) {
     const outside = (r: Road) => legs.filter(l => l.road === r).flatMap(l => {
       const from = l.at + l.sign * reach, to = l.sign * r.length / 2;
-      return roadSections(r, -halfStreet, halfStreet, Math.min(from, to), Math.max(from, to));
+      return roadSections(r, -roadHalf(r), roadHalf(r), Math.min(from, to), Math.max(from, to));
     });
     const ribbons = roads.map(outside);
     for (let i = 0; i < roads.length; i++) for (let k = 0; k < i; k++) {
@@ -100,6 +103,22 @@ export function pavePathJoin(j: PathJoin, surfaces: Rect[], barriers: Rect[], si
   function edge(l: Leg, across: number) {
     return pavementPoint(l.road, l.at + l.sign * reach, (l.road.axis === 'x' ? 1 : -1) * l.sign * across);
   }
+  // A straight width transition is a tapered road ribbon, not a
+  // junction with sidewalks protruding into the through lanes.
+  if (j.kind === 'continuation') {
+    const [a,b] = legs;
+    const wa=roadAsphalt(a.road), wb=roadAsphalt(b.road);
+    const core=polygon([edge(a,-wa),edge(a,wa),edge(b,-wb),edge(b,wb)]);
+    surfaces.push(core); barriers.push(core); cornerTiles.push(core);
+    for (const sign of [-1,1]) {
+      const strip=polygon([edge(a,sign*wa),edge(a,sign*roadHalf(a.road)),
+        edge(b,-sign*roadHalf(b.road)),edge(b,-sign*wb)]);
+      sidewalks.push(strip);cornerTiles.push(strip);
+      kerbs.push(polygon([edge(a,sign*wa),edge(a,sign*(wa-.16)),edge(b,-sign*(wb-.16)),edge(b,-sign*wb)]));
+      guides.push(edge(a,sign*(wa+1.5)),edge(b,-sign*(wb+1.5)));
+    }
+    return;
+  }
   function signedArea(a: Point, b: Point) {
     return (a.x - j.x) * (b.z - j.z) - (a.z - j.z) * (b.x - j.x);
   }
@@ -114,27 +133,29 @@ export function pavePathJoin(j: PathJoin, surfaces: Rect[], barriers: Rect[], si
   }
   for (let i = 0; i < legs.length; i++) {
     const a = legs[i], b = legs[(i + 1) % legs.length];
-    pave(edge(a, -laneWidth), edge(a, laneWidth));
+    const aw=roadAsphalt(a.road), bw=roadAsphalt(b.road);
+    pave(edge(a, -aw), edge(a, aw));
     const gap = turn(a, b), angle = a.angle + gap / 2;
     // At a tight fork the outside angle can be almost a full turn.
     // A single quadratic can fold back through the junction. Run down
     // each approach and around the tip at constant pavement width.
     let wrap = false;
-    function point(t: number, width: number) {
+    function point(t: number, offset: number) {
+      const width=aw===bw ? aw+offset : aw*(1-t)+bw*t+offset;
       if (wrap) {
-        if (t === 0) return edge(a, width);
-        if (t === 1) return edge(b, -width);
+        if (t === 0) return edge(a, aw+offset);
+        if (t === 1) return edge(b, -bw-offset);
         const bearing = a.angle + Math.PI / 2 + (gap - Math.PI) * (t - .1) / .8;
         return { x: j.x + Math.cos(bearing) * width, z: j.z + Math.sin(bearing) * width };
       }
-      const from = edge(a, width), to = edge(b, -width);
-      const k = 2 * t * (1 - t) * width / Math.sin(gap / 2);
+      const from = edge(a, aw+offset), to = edge(b, -bw-offset);
+      const k = 2 * t * (1 - t) * width / Math.sin(gap / 2) * (Math.max(aw,bw)>4 && gap<Math.PI ? 1.65 : 1);
       return { x: j.x + (from.x - j.x) * (1 - t) ** 2 + (to.x - j.x) * t ** 2 + k * Math.cos(angle),
         z: j.z + (from.z - j.z) * (1 - t) ** 2 + (to.z - j.z) * t ** 2 + k * Math.sin(angle) };
     }
     if (gap > Math.PI) {
       for (let n = 0; n < 10; n++) {
-        if (signedArea(point(n / 10, laneWidth), point((n + 1) / 10, laneWidth)) < -1e-6) {
+        if (signedArea(point(n / 10, 0), point((n + 1) / 10, 0)) < -1e-6) {
           wrap = true;
           break;
         }
@@ -142,14 +163,14 @@ export function pavePathJoin(j: PathJoin, surfaces: Rect[], barriers: Rect[], si
     }
     for (let n = 0; n < 10; n++) {
       const l = n / 10, r = (n + 1) / 10;
-      const x = point(l, laneWidth), y = point(r, laneWidth);
+      const x = point(l, 0), y = point(r, 0);
       pave(x, y);
-      const path = polygon([x, point(l, halfStreet), point(r, halfStreet), y]);
+      const path = polygon([x, point(l, 3), point(r, 3), y]);
       sidewalks.push(path);
       cornerTiles.push(path);
-      kerbs.push(polygon([x, y, point(r, laneWidth - .16), point(l, laneWidth - .16)]));
+      kerbs.push(polygon([x, y, point(r, -.16), point(l, -.16)]));
     }
     const stops = wrap ? [0, .1, .3, .5, .7, .9, 1] : [0, .5, 1];
-    for (const t of stops) guides.push(point(t, (laneWidth + halfStreet) / 2));
+    for (const t of stops) guides.push(point(t, 1.5));
   }
 }

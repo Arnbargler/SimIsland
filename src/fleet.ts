@@ -1,7 +1,7 @@
 import { BusBays } from './busBays.js';
 import type { Hash } from 'node:crypto';
 import { ahead, footprint, type TripPlan } from './drive.js';
-import { nextJourney, redirectJourney } from './destinations.js';
+import { changeLaneJourney, nextJourney, redirectJourney } from './destinations.js';
 import { Parking } from './parking.js';
 import { Junctions } from './junctions.js';
 import { sampleCourse } from './driveCourse.js';
@@ -158,6 +158,8 @@ export class Fleet {
   private maxSpeed = 0;
   private safetyStops = 0;
   private redirects = 0;
+  private laneReplans = 0;
+  private readonly multilane: boolean;
   private readonly junctions?: Junctions;
   private readonly parking?: Parking;
   readonly busBays?: BusBays;
@@ -165,6 +167,7 @@ export class Fleet {
 
   constructor(plans: TripPlan[]) {
     this.drivers = plans.map(driver);
+    this.multilane=plans.some(p=>p.journey?.graph.roads.some(r=>r.lanes===4));
     if (plans.some(p=>p.journey?.graph.parking)) this.parking = new Parking(this.drivers);
     if (plans.some(p=>p.journey?.service)) this.busBays=new BusBays(this.drivers);
     if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers);
@@ -211,6 +214,41 @@ export class Fleet {
     const trip = redirectJourney(d.plan, d.pose.distance, stopping(d.speed, d.plan.deceleration), point, this.queues());
     this.install(entity - 1, trip);
     this.redirects++;
+  }
+
+  // Evaluate at staggered one-second intervals, not in the physics loop
+  // for every actor. The lane switch is an ordinary swept connector and
+  // carries junction admission/merge constraints. Never move an axle here.
+  private considerPassing() {
+    if (!this.junctions) return;
+    for(let i=this.tick%HZ;i<this.drivers.length;i+=HZ){
+      const d=this.drivers[i], plan=d.plan;
+      if(!plan.journey || plan.manoeuvre || d.dwell || d.speed<.5 ||
+          this.junctions.status(i)?.state==='committed') continue;
+      const link=plan.course.links!.find(l=>l.start<=d.pose.distance&&l.end>=d.pose.distance);
+      if(!link || !plan.journey.graph.lanes.get(link.id)?.exits.size) continue;
+      const lane=plan.journey.graph.lanes.get(link.id)!;
+      if(![...lane.exits.values()].some(t=>t.movement.weave)) continue;
+      const c=Math.cos(d.pose.heading),s=Math.sin(d.pose.heading);
+      // Only a physically slower leader in the same direction motivates
+      // a pass. Check the neighbouring lane fore AND aft before selecting it.
+      let leader=false, clear=true;
+      const lateral=lane.index===0?-4:4;
+      for(const j of this.grid.near(d.pose.x,d.pose.z,80)){
+        if(j===i)continue;
+        const o=this.drivers[j],dx=o.pose.x-d.pose.x,dz=o.pose.z-d.pose.z;
+        const along=dx*c+dz*s,side=-dx*s+dz*c;
+        if(Math.cos(o.pose.heading-d.pose.heading)<.8) continue;
+        if(Math.abs(side)<1.8 && along>0 && along<55 &&
+            o.speed+1.5<plan.cruise && o.speed<d.speed+1.5) leader=true;
+        if(Math.abs(side-lateral)<2.5 && along>-Math.max(22,o.speed*2) && along<70) clear=false;
+      }
+      // Keep right after a pass when a clear outer lane is available.
+      if((leader || lane.index===1) && clear){
+        const trip=changeLaneJourney(plan,d.pose.distance,stopping(d.speed,plan.deceleration),this.queues());
+        if(trip) {this.install(i,trip);this.laneReplans++;}
+      }
+    }
   }
 
   private propose(d: Driver, i: number, traffic?: FleetTraffic) {
@@ -298,6 +336,7 @@ export class Fleet {
     this.grid.update();
     this.parking?.prepare();
     this.busBays?.prepare();
+    if(this.multilane) this.considerPassing();
     this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
     // Include the whole sweep, even for a long vehicle turning at speed.
@@ -439,6 +478,7 @@ export class Fleet {
     const graph = this.drivers[0].plan.journey?.graph;
     return { ...(this.junctions && { junctions: this.junctions.stats() }),
       ...(this.parking && { parking: this.parking.stats() }),
+      ...(this.multilane && {laneReplans:this.laneReplans}),
       ...(graph && { destinations: { arrivals: this.completed, redirects: this.redirects, excludedEnds: graph.excludedEnds } }),
       braking: this.braking.reduce((sum, n) => sum + n, 0), stopped: this.drivers.filter(d => d.dwell).length,
       minClearance: this.minClearance, maxSpeed: this.maxSpeed * 3.6, sweptChecks: this.tick * this.drivers.length,

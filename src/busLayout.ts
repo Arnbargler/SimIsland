@@ -1,5 +1,5 @@
 import { corners, overlaps, planes, polygon } from './geometry.js';
-import { compileNetwork, laneTrim, streetPoint, type Road } from './network.js';
+import { compileNetwork, laneTrim, roadAsphalt, streetPoint, type Road } from './network.js';
 import { lotGeometry } from './lots.js';
 import type { IslandMap } from './map.js';
 import type { Point, Rect } from './world.js';
@@ -10,8 +10,9 @@ export const busCapacity = 9;
 export const bayHalf = 22;
 export const bayWidth = 3.5;
 export function busLayout(road: Road, stop: BusStop) {
-  const origin = streetPoint(road, stop.offset, 0), right = streetPoint(road, stop.offset, stop.side);
-  const nx = right.x - origin.x, nz = right.z - origin.z, tx = nz, tz = -nx;
+  const centre = streetPoint(road, stop.offset, 0), right = streetPoint(road, stop.offset, stop.side);
+  const origin = streetPoint(road, stop.offset, stop.side * (roadAsphalt(road)-4));
+  const nx = right.x - centre.x, nz = right.z - centre.z, tx = nz, tz = -nx;
   const world = (x: number, z: number) => ({ x: origin.x + tx*x + nx*z, z: origin.z + tz*x + nz*z });
   const local = (p: Point) => ({ x: (p.x-origin.x)*tx+(p.z-origin.z)*tz, z: (p.x-origin.x)*nx+(p.z-origin.z)*nz });
   const tile = (a:number,b:number,c:number,d:number,e:number,f:number) =>
@@ -96,6 +97,22 @@ export function busLabMap(): IslandMap {
   for (const side of [1,-1] as const) {
     for (const at of [-330,-145,-55,55,145,330]) map.lots.push({id:map.lots.length+1,road:1,side,offset:at,width:28,depth:26,driveway:true});
     for (const at of side===1?[-220,220]:[220,-220]) map.busStops!.push({id:map.busStops!.length+1,road:1,side,offset:at});
+  }
+  return map;
+}
+
+// Long avenues with a perpendicular junction, a tapered two-lane seam,
+// authored crossings, curbside stops and variable parcels.
+export function avenueLabMap(): IslandMap {
+  const map: IslandMap={version:1,roads:[
+    {id:1,axis:'x',x:-60,z:0,length:740,lanes:4,crossing:0,crossings:[-155,165]},
+    {id:2,axis:'x',x:370,z:0,length:120,crossing:0,crossings:[]},
+    {id:3,axis:'z',x:0,z:0,length:740,lanes:4,crossing:0,crossings:[-110,110]},
+  ],lots:[],busStops:[],busRoutes:[{id:1,stops:[1,2,3,4],buses:2}]};
+  for(const side of [1,-1] as const){
+    for(const offset of [-330,-60,315]) map.lots.push({id:map.lots.length+1,road:1,side,offset,width:24,depth:26,driveway:true});
+    for(const offset of [-320,-215,215,320]) map.lots.push({id:map.lots.length+1,road:3,side,offset,width:24,depth:26,driveway:true});
+    for(const offset of side===1?[-245,245]:[245,-245]) map.busStops!.push({id:map.busStops!.length+1,road:1,side,offset});
   }
   return map;
 }

@@ -5,7 +5,7 @@ import { driveCrossings, footprint, startingSpace, type DriveCrossing } from './
 import { concatenate, lanePiece, roadGraph, sampleCourse, turnPiece, type DriveCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
 import { bounds, lotGeometry, type IslandMap } from './map.js';
-import { roadStation, streetPoint, type compileNetwork } from './network.js';
+import { roadStation, streetPoint, outerLane, type compileNetwork } from './network.js';
 import { parkingLayouts, type ParkingLayout } from './parkingLayout.js';
 import { parkingGate } from './parkingPath.js';
 import { sample } from './sample.js';
@@ -21,6 +21,7 @@ interface Lane {
   id: string;
   road: number;
   sign: number;
+  index: number;
   paths: Piece[];
   exits: Map<string, Piece & { movement: Movement }>;
   group: number;
@@ -95,10 +96,10 @@ function targetOn(lane: Lane, variant: number, profile: number, label: string, p
 
 function frontage(graph: Graph, variant: number, roadId: number, at: number, sign: number, label: string) {
   const road = graph.roads.find(r => r.id === roadId)!;
-  const point = streetPoint(road, at, (road.axis === 'x' ? sign : -sign) * 2);
+  const point = streetPoint(road, at, (road.axis === 'x' ? sign : -sign) * outerLane(road));
   let nearest: Target | undefined, best = Infinity;
   for (const lane of graph.lanes.values()) {
-    if (lane.road !== roadId || lane.sign !== sign) continue;
+    if (lane.road !== roadId || lane.sign !== sign || lane.index !== 0) continue;
     const target = targetOn(lane, variant, graph.profile, label, point);
     if (!target) continue;
     const p = sampleCourse(lane.paths[variant].course, target.station);
@@ -133,7 +134,7 @@ function clicked(graph: Graph, variant: number, p: Point) {
 
 function buildGraph(map: IslandMap, network: Network, profile: number, seed: number, ends: Set<string>, variants: number,
                     parking?: Map<number, ParkingLayout>) {
-  const { exits, reverse } = roadGraph(network);
+  const { exits, reverse } = roadGraph(network,map);
   const lanes = new Map<string, Lane>();
   function piece(course: DriveCourse): Piece {
     return { course, crossings: course.length ? driveCrossings({ course, profile }, network.crossings) : [] };
@@ -149,14 +150,26 @@ function buildGraph(map: IslandMap, network: Network, profile: number, seed: num
     }
     if (!paths.length) continue;
     while (paths.length < variants) paths.push(paths[0]);
-    lanes.set(leg.id, { id: leg.id, road: leg.road.id, sign: leg.sign, group: 0, paths, exits: new Map() });
+    lanes.set(leg.id, { id: leg.id, road: leg.road.id, sign: leg.sign, index:leg.lane.index, group: 0, paths, exits: new Map() });
   }
   for (const leg of reverse.keys()) {
     const lane = lanes.get(leg.id);
     if (!lane) continue;
     for (const next of exits.get(leg.lane.to)!) {
       const back = reverse.get(leg) === next;
-      if (!lanes.has(next.id) || (back && !ends.has(leg.lane.to))) continue;
+      if (!lanes.has(next.id) || (back && (!ends.has(leg.lane.to) || leg.lane.index!==0))) continue;
+      if(leg.road===next.road && leg.sign!==next.sign && !back) continue;
+      if(leg.lane.to.startsWith('weave-')) {
+        if(leg.sign!==next.sign || leg.road!==next.road) continue;
+      } else if(!back && (leg.road.lanes===4 || next.road.lanes===4)){
+        const a=leg.lane.endHeading,b=next.lane.heading;
+        const turn=Math.atan2(a.x*b.z-a.z*b.x,a.x*b.x+a.z*b.z);
+        if(Math.abs(turn)>.20){
+          const left=turn<0;
+          if(leg.road.lanes===4 && leg.lane.index!==Number(left)) continue;
+          if(next.road.lanes===4 && next.lane.index!==Number(left)) continue;
+        }else if(leg.road.lanes===4 && next.road.lanes===4 && leg.lane.index!==next.lane.index) continue;
+      }
       try {
         const { course, movement } = turnPiece(network, leg, next, profile, back);
         lane.exits.set(next.id, { ...piece(course), movement });
@@ -177,7 +190,7 @@ function buildGraph(map: IslandMap, network: Network, profile: number, seed: num
     const targets: Target[] = [];
     if (parking) {
       for (const site of parking.values()) for (const lane of lanes.values()) {
-        if (!lane.exits.size || lane.road !== site.road || lane.sign !== site.sign) continue;
+        if (!lane.exits.size || lane.road !== site.road || lane.sign !== site.sign || lane.index !== 0) continue;
         const { course, crossings } = lane.paths[variant];
         const station = parkingGate(site, course, profile);
         if (station === undefined || crossings.some(c => station > c.entry - 1 && station < c.exit + 1)) continue;
@@ -216,7 +229,7 @@ function shortest(graph: Graph, variant: number, from: string, after: number, go
     for (const [id, turn] of lane.exits) {
       const next = graph.lanes.get(id)!;
       const length = id === goal.lane ? goal.station : next.paths[variant].course.length;
-      const value = start + turn.course.length + length + (queues.get(id) ?? 0);
+      const value = start + turn.course.length + length + (queues.get(id) ?? 0) + (turn.movement.weave ? 10 : 0);
       if (value >= (cost.get(id) ?? Infinity)) continue;
       cost.set(id, value);
       prev.set(id, lane.id);
@@ -342,6 +355,31 @@ export function redirectJourney(plan: TripPlan, at: number, braking: number, poi
   return { ...assemble(graph, variant, [...prefix, ...rest], target, true, plan), start: at };
 }
 
+// Preserve the exact course under the wheels. Only choose a different
+// exit of the next marked-in-the-graph weave section; reroute to the SAME
+// destination, including the required curb lane for a bus or driveway.
+export function changeLaneJourney(plan: TripPlan, at: number, braking: number, queues: Map<string,number>) {
+  const {graph,variant,target,manual,service}=plan.journey!;
+  const links=plan.course.links!;
+  const i=links.findIndex(l=>l.start<=at && l.end>=at);
+  if(i<0 || i+1>=links.length) return;
+  const here=links[i], ahead=plan.course.junctions![i];
+  const v=vehicles[plan.profile];
+  if(!ahead.id.startsWith('weave-') || ahead.weave ||
+      here.end-at < braking+v.wheelbase+v.front+3 || here.end-at>75) return;
+  const lane=graph.lanes.get(here.id)!;
+  const alternative=[...lane.exits].find(([,t])=>t.movement.weave);
+  if(!alternative) return;
+  try{
+    const next=alternative[0];
+    const rest=shortest(graph,variant,next,0,target,queues);
+    const route=assemble(graph,variant,[...links.slice(0,i+1).map(l=>l.id),...rest],target,manual,plan);
+    // Don't pass if it requires circling the block or missing a turn.
+    if(route.course.stops[0]>plan.course.stops[0]+35) return;
+    return {...route,start:at,journey:{...route.journey,service}};
+  }catch{return;}
+}
+
 export function busNext(plan: TripPlan, queues: Map<string,number>) {
   const {graph,variant,target,service}=plan.journey!;
   const index=(service!.index+1)%service!.targets.length;
@@ -360,7 +398,7 @@ export function buildJourneys(map: IslandMap, network: Network, seed: number, co
   if(serviceGraph) {
     const paths = new Map<number,BusPath>();
     for(const site of busLayouts(map)) for(const lane of serviceGraph.lanes.values()){
-      if(lane.road!==site.stop.road || lane.sign!==site.sign || !lane.exits.size) continue;
+      if(lane.road!==site.stop.road || lane.sign!==site.sign || lane.index!==0 || !lane.exits.size) continue;
       const path=busPath(site,lane.paths[0].course);
       if(!path) continue;
       paths.set(site.stop.id,path);

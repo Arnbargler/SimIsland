@@ -1,15 +1,13 @@
 import { corners, overlaps, polygon } from './geometry.js';
 import { lotGeometry, sections } from './lots.js';
 import { bounds, type IslandMap } from './map.js';
-import { halfStreet, laneWidth, sidewalkWidth, streetPoint, type compileNetwork, type Road } from './network.js';
+import { roadHalf, roadAsphalt, outerLane, sidewalkWidth, streetPoint, type compileNetwork, type Road } from './network.js';
 
 type Network = ReturnType<typeof compileNetwork>;
 
 // Keep the full fire engine clear of the opposing approach while its nose
 // swings back onto the outbound lane. All dimensions are in metres.
-const neck = 8, radius = 8, asphalt = 13, lane = laneWidth / 2;
-const swing = Math.acos((radius + lane) / (2 * radius));
-const centre = neck + 2 * radius * Math.sin(swing);
+const neck = 8, radius = 8, asphalt = 13;
 
 function frame(road: Road, sign: number) {
   const end = sign * road.length / 2;
@@ -27,6 +25,7 @@ function frame(road: Road, sign: number) {
 // on the original road end, facing opposite ways on different lanes.
 export function turnaroundPath(road: Road, sign: number) {
   const { point, heading } = frame(road, sign);
+  const lane = outerLane(road), swing = Math.acos((radius+lane)/(2*radius));
   const path = [];
   const step = .2;
   const line = Math.ceil(neck / step);
@@ -56,6 +55,7 @@ export function turnaroundPath(road: Road, sign: number) {
 // and outer arcs separately so the entire sidewalk joins at the throat.
 function bulb(road: Road, sign: number) {
   const { point } = frame(road, sign);
+  const centre=neck+2*radius*Math.sin(Math.acos((radius+outerLane(road))/(2*radius)));
   function rim(r: number, width: number) {
     const angle = Math.PI - Math.asin(width / r);
     const arc = Array.from({ length: 49 }, (_, i) => {
@@ -64,9 +64,9 @@ function bulb(road: Road, sign: number) {
     });
     return [point(0, width), ...arc, point(0, -width)];
   }
-  const inner = rim(asphalt, laneWidth);
-  const outer = rim(asphalt + sidewalkWidth, halfStreet);
-  const stripe = rim(asphalt - .2, laneWidth - .2);
+  const inner = rim(asphalt, roadAsphalt(road));
+  const outer = rim(asphalt + sidewalkWidth, roadHalf(road));
+  const stripe = rim(asphalt - .2, roadAsphalt(road) - .2);
   const band = (edge: typeof inner) => inner.slice(1).map((p, i) =>
     polygon([inner[i], p, edge[i + 1], edge[i]]));
   const fill = (edge: typeof inner) => [

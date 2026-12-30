@@ -31,10 +31,10 @@ function constrain(piece: Piece, start: Target, cursor: Point) {
 }
 
 export function roadProposal(map: IslandMap, net: Network, piece: Piece, anchor: Target, p: Point,
-                             radius: number, apex?: Point) {
+                             radius: number, apex?: Point, lanes: 2|4=2) {
   if (piece === 'straight') {
     const span = streetSpan(net, anchor, p, radius);
-    return { ...streetPlacement(map, span), span };
+    return { ...streetPlacement(map, span, undefined, lanes), span };
   }
   const start = anchor.point, aim = constrain(piece, anchor, streetTarget(net, p, 0).point);
   let hit = streetTarget(net, aim, radius);
@@ -60,6 +60,7 @@ export function roadProposal(map: IslandMap, net: Network, piece: Piece, anchor:
   let id = 1;
   while (ids.has(id)) id++;
   const road = pathRoad(id, path);
+  if(lanes===4) road.lanes=4;
   const span: Span = { axis: 'x', start: anchor, finish: hit, length: road.length, limit: 0 };
   const label = [anchor, hit].flatMap(t => t.arms ? ['junction'] : t.road ? ['road ' + t.road.id] : []);
   return { map: { ...map, roads: [...map.roads, road] }, road, span, warning: undefined,

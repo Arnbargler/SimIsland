@@ -87,7 +87,8 @@ export interface VehicleStats {
   parking?: { spaces: number; occupied: number; parking: number; reversing: number;
     arrivals: number; departures: number; alternatives: number };
   destinations?: { arrivals: number; redirects: number; excludedEnds: number };
-  junctions?: { passed: number; yielding: number; blockedExits: number; committed: number };
+  junctions?: { passed: number; yielding: number; blockedExits: number; committed: number; laneChanges?: number };
+  laneReplans?: number;
   braking: number;
   stopped: number; // At a destination, distinct from a blocked vehicle.
   minClearance: number;

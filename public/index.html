@@ -16,7 +16,7 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.6</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.6.1</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
     <button id="vehicles" disabled title="Set up a vehicle run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10l2-6h12l2 6M3 11l1-1h16l1 1v7H3zM1 9l3 1m16 0 3-1M5 18v2m14-2v2M6 14h2m8 0h2"/></svg>Vehicles</button>
@@ -139,6 +139,10 @@
             <div class="row" title="Drivers giving way to other vehicles at a junction"><span>Giving way</span><output id="junction-yielding">—</output></div>
             <div class="row" title="Drivers waiting for space on the road ahead"><span>Exit blocked</span><output id="junction-blocked">—</output></div>
           </div>
+          <div class="trip-status">
+            <div class="row"><span>Lane changes</span><output id="lane-changes">—</output></div>
+            <div class="row"><span>Lane replans</span><output id="lane-replans">—</output></div>
+          </div>
         </div>
         <div id="traffic-stats" hidden>
           <div class="pair">
@@ -250,6 +254,7 @@
             <option value="dead-ends">Dead ends</option>
             <option value="parking">Parking lab</option>
             <option value="bus-lab">Bus lab</option>
+            <option value="avenue-lab">Four-lane lab</option>
             <option value="network">Road network</option>
             <option value="district-500">500-lot district</option>
           </select>

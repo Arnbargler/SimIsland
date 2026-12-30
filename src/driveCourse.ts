@@ -1,7 +1,7 @@
 import type { IslandMap } from './map.js';
 import { corners, planes } from './geometry.js';
 import {
-  compileNetwork, cornerRadius, crossingWidth, junctionReach, laneWidth, laneTrim, roadSections,
+  compileNetwork, cornerRadius, crossingWidth, junctionReach, laneWidth, outerLane, laneTrim, roadSections,
   stopDistance, streetPoint, type Road,
 } from './network.js';
 import { directedLanes, movements, sweep, vehicles, biasLimit } from './turns.js';
@@ -90,6 +90,7 @@ export interface DriveCourse {
   junctions?: {
     id: string; start: number; end: number; from: string; to: string; turn: 'left' | 'right' | 'straight' | 'turnaround';
     key?: string;
+    weave?: boolean;
     inset?: number; // Distance from the stop line to the start of the rounded kerb.
   }[];
 }
@@ -115,19 +116,46 @@ function delta(a: number, b: number) {
   return Math.atan2(Math.sin(b - a), Math.cos(b - a));
 }
 
-export function roadGraph(network: Network) {
-  const lanes = directedLanes(network);
+// Split long clear straight runs at optional lane-change sections.
+ // These are graph nodes only: no crosswalk, stop sign or physical seam.
+export function roadGraph(network: Network, map?: IslandMap) {
+  if (map) {
+    const links = network.links.flatMap(link => {
+      const road=network.passages.find(p=>p.road.id===link.road)!.road;
+      if(road.lanes!==4 || road.bend || road.path && road.path.kind!=='line') return [link];
+      const protectedAt = [
+        ...network.crossings.filter(c=>c.road===road.id).map(c=>({at:c.offset,margin:26})),
+        ...map.lots.filter(l=>l.road===road.id).map(l=>({at:l.offset,margin:28+Math.min(l.width/2,40)})),
+        ...(map.busStops??[]).filter(s=>s.road===road.id).map(s=>({at:s.offset,margin:60})),
+      ];
+      const from=link.start+laneTrim(network,link.from), to=link.end-laneTrim(network,link.to);
+      const out: typeof network.links=[];
+      let previous=link.from, start=link.start, last=from;
+      for(let at=from+50;at<=to-50;at+=5){
+        if(at-last< (last===from?50:86) || protectedAt.some(p=>Math.abs(at-p.at)<p.margin)) continue;
+        const id='weave-'+road.id+'-'+Number(at.toFixed(5));
+        out.push({...link,from:previous,to:id,start,end:at});
+        previous=id;start=at;last=at;
+      }
+      out.push({...link,from:previous,start});
+      return out;
+    });
+    network={...network,links};
+  }
+  const lanes = directedLanes(network,0,!!map);
   const roads = new Map(network.passages.map(p => [p.road.id, p.road]));
   const exits = new Map<string, Leg[]>();
   const reverse = new Map<Leg, Leg>();
-  network.links.forEach((link, i) => {
+  let index=0;
+  network.links.forEach(link => {
     const road = roads.get(link.road)!;
-    const pair = [1, -1].map((sign, j) => ({
-      id: sign * road.id + '/' + (sign > 0 ? link.from : link.to), lane: lanes[2 * i + j], road, sign,
+    const pair = [1, -1].flatMap(sign => (map && road.lanes===4?[0,1]:[0]).map(n=>({
+      id: sign * road.id + '/' + (sign > 0 ? link.from : link.to)+(n?'/inner':''),
+      lane: lanes[index++], road, sign,
       start: sign > 0 ? link.start : link.end, end: sign > 0 ? link.end : link.start,
-    }));
+    })));
     for (const leg of pair) {
-      reverse.set(leg, pair[leg === pair[0] ? 1 : 0]);
+      reverse.set(leg, pair.find(p=>p.sign!==leg.sign&&p.lane.index===leg.lane.index)!);
       const id = leg.lane.from;
       if (!exits.has(id)) exits.set(id, []);
       exits.get(id)!.push(leg);
@@ -296,7 +324,7 @@ function roadPose(leg: Leg, at: number, offset = 0): Pose {
   const { road, sign } = leg;
   const side = road.axis === 'x' ? sign : -sign;
   const centre = streetPoint(road, at, 0), right = streetPoint(road, at, side);
-  const p = streetPoint(road, at, side * (laneWidth / 2 + offset));
+  const p = streetPoint(road, at, side * (outerLane(road) - leg.lane.index * laneWidth + offset));
   return { ...p, heading: Math.atan2(centre.x - right.x, right.z - centre.z), offset };
 }
 
@@ -383,7 +411,7 @@ function connect(network: Network, vehicle: Vehicle, leg: Leg, next: Leg, trim: 
   } else if (turn) {
     // Right turns round a short inside kerb. Left turns have to
     // cross the intersection and straighten before their exit.
-    const corner = right ? cornerRadius : trim;
+    const corner = right && leg.road.lanes!==4 && next.road.lanes!==4 ? cornerRadius : trim;
     const steps = Math.ceil((trim - corner) / .2);
     for (let k = 1; k <= steps; k++) {
       append(roadPose(leg, end + sign * (trim - corner) * k / steps));
@@ -428,6 +456,9 @@ export function turnPiece(network: Network, leg: Leg, next: Leg, profile: number
   path.append(roadPose(leg, leg.end - leg.sign * trim));
   if (reverse) {
     for (const p of turnaroundPath(leg.road, leg.sign)) path.append(p);
+  } else if (id.startsWith('weave-') && leg.lane.index !== next.lane.index ||
+      !turn && outerLane(leg.road)-leg.lane.index*laneWidth !== outerLane(next.road)-next.lane.index*laneWidth) {
+    join(path.samples.at(-1)!, roadPose(next,next.start+next.sign*trim),path.append);
   } else {
     connect(network, vehicles[profile], leg, next, trim, junction, turn, change > 0, path);
   }
@@ -435,7 +466,7 @@ export function turnPiece(network: Network, leg: Leg, next: Leg, profile: number
   const kind = reverse ? 'turnaround' : !turn ? 'straight' : change > 0 ? 'right' : 'left';
   const movement: NonNullable<DriveCourse['junctions']>[number] = {
     id, from: leg.id, to: next.id, start: 0, end: path.length, turn: kind,
-    key: [leg.id, next.id, profile].join(':'), inset: junction ? stopDistance - junctionReach : 0,
+    key: [leg.id, next.id, profile].join(':'), ...(id.startsWith('weave-') && {weave:leg.lane.index!==next.lane.index}), inset: junction ? stopDistance - junctionReach : 0,
   };
   return { course: path.finish(), movement };
 }

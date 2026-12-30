@@ -1,6 +1,6 @@
 import { corners, overlaps, polygon } from './geometry.js';
 import {
-  divisions, halfStreet, junctionReach, laneWidth, roadSections, stopDistance, streetPoint,
+  divisions, halfStreet, junctionReach, laneWidth, outerLane, roadSections, stopDistance, streetPoint,
   type compileNetwork, type Road,
 } from './network.js';
 import { pathMetrics } from './roadPath.js';
@@ -28,7 +28,7 @@ function offset(p: Point, d: Point, ahead: number, right = 0): Point {
   return { x: p.x + ahead * d.x - right * d.z, z: p.z + ahead * d.z + right * d.x };
 }
 
-export function directedLanes(network: Network, bias = 0) {
+export function directedLanes(network: Network, bias = 0, allLanes = false) {
   const joined = new Set(network.junctions.map(j => j.id));
   const roads = new Map(network.passages.map(p => [p.road.id, p.road]));
   return network.links.flatMap(link => {
@@ -36,9 +36,9 @@ export function directedLanes(network: Network, bias = 0) {
     const start = link.start + (joined.has(link.from) ? stopDistance : 0);
     const end = link.end - (joined.has(link.to) ? stopDistance : 0);
     const count = Math.max(1, Math.ceil((end - start) / 2));
-    return [1, -1].map(sign => {
+    return [1, -1].flatMap(sign => (allLanes && road.lanes === 4 ? [0, 1] : [0]).map(index => {
       const side = road.path || road.axis === 'x' ? sign : -sign;
-      const across = side * (laneWidth / 2 + bias);
+      const across = side * (outerLane(road) - index * laneWidth + bias);
       function direction(at: number) {
         if (!road.path) return road.axis === 'x' ? { x: sign, z: 0 } : { x: 0, z: sign };
         // A path's positive normal is always on its right. Rotate the
@@ -49,9 +49,9 @@ export function directedLanes(network: Network, bias = 0) {
       const points = Array.from({ length: count + 1 }, (_, i) =>
         streetPoint(road, i === count ? end : start + (end - start) * i / count, across));
       if (sign < 0) points.reverse();
-      return { from: sign > 0 ? link.from : link.to, to: sign > 0 ? link.to : link.from,
+      return { index, from: sign > 0 ? link.from : link.to, to: sign > 0 ? link.to : link.from,
         heading: direction(sign > 0 ? start : end), endHeading: direction(sign > 0 ? end : start), points };
-    });
+    }));
   });
 }
 type Lane = ReturnType<typeof directedLanes>[number];
@@ -97,7 +97,7 @@ export function bendConflicts(road: Road): string[] {
     return vehicles.filter(v => {
       const minimum = v.wheelbase / Math.tan(v.lock * Math.PI / 180);
       const reach = Math.max(v.wheelbase + v.front, v.rear);
-      return [radius - half, radius + half].some(r =>
+      return (road.lanes===4?[radius-6,radius-2,radius+2,radius+6]:[radius-half,radius+half]).some(r =>
         r < minimum || v.width > laneWidth || Math.hypot(r + v.width / 2, reach) > (r + half) * chordFactor);
     }).map(v => v.name);
   }

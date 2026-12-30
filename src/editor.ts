@@ -1,11 +1,11 @@
-import { busLabMap, busLayout, busLayouts, busNetwork } from './busLayout.js';
+import { avenueLabMap, busLabMap, busLayout, busLayouts, busNetwork } from './busLayout.js';
 import {
-  bounds, crossingTestMap, crossingWidth, districtBounds, engineeringMap, halfStreet, laneWidth,
+  bounds, crossingTestMap, crossingWidth, districtBounds, engineeringMap,
   editableMap, lotGeometry, MAX_LOTS, networkMap, starterMap, streetPoint, twoLotMap, validateMap,
   type IslandMap, type Lot, type Road,
 } from './map.js';
 import { corners, polygon } from './geometry.js';
-import { compileNetwork, pavementPoint, roadSections, roadStation } from './network.js';
+import { compileNetwork, pavementPoint, roadSections, roadStation, roadAsphalt, roadHalf } from './network.js';
 import { parkingLayouts, parkingSize } from './parkingLayout.js';
 import { pathMetrics } from './roadPath.js';
 import { crosswalkChange, distance as separation, roadProposal, type Piece } from './roadTools.js';
@@ -59,7 +59,7 @@ function contains(r: Rect, p: Point) {
 // Join the two edges of the actual tiles into one highlight. A curved
 // street's bounding box can include entire lots that do not touch it.
 function streetArea(road: Road, crossing?: number): Rect {
-  const half = crossing !== undefined ? laneWidth : halfStreet;
+  const half = crossing !== undefined ? roadAsphalt(road) : roadHalf(road);
   const start = crossing !== undefined ? crossing - crossingWidth / 2 : -road.length / 2;
   const end = crossing !== undefined ? crossing + crossingWidth / 2 : road.length / 2;
   const tiles = roadSections(road, -half, half, start, end);
@@ -158,6 +158,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <div class="map-summary"><h2 id="map-title">Map editor</h2><small id="map-count"></small></div>
       <button data-action="two-lots" title="Two lots on opposite sides of one marked crosswalk">Two lots</button>
       <button data-action="bus-lab">Bus lab</button>
+      <button data-action="avenue-lab">Four-lane lab</button>
       <button data-action="engineering">Road lab</button>
       <button data-action="network">Road network</button>
       <button data-action="crossing-test">Crossing test</button>
@@ -194,6 +195,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
           ${pieceButton('left', '90° left', 'M43 32A26 26 0 0 0 17 6', 'Sweep left from the starting direction')}
           ${pieceButton('right', '90° right', 'M17 32A26 26 0 0 1 43 6', 'Sweep right from the starting direction')}
         </div>
+        <label>Road type <select id="road-lanes"><option value="2">2 lanes · 14 m</option><option value="4">4 lanes · 22 m</option></select></label>
         <label><input id="street-snap" type="checkbox" checked>Snap</label>
         <span id="street-step"></span>
       </div>
@@ -289,7 +291,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   function proposalAt(p: Point): Preview | undefined {
     if (tool === 'roads' && anchor) {
       if (piece === 'curve' && !apex) return;
-      const change = roadProposal(draft, network, piece, anchor, p, radius(), apex);
+      const change = roadProposal(draft, network, piece, anchor, p, radius(), apex, Number(dialog.querySelector<HTMLSelectElement>('#road-lanes')!.value) as 2|4);
       return { ...change, area: streetArea(change.road), street: change.road };
     }
     if (tool === 'lot' && lotFields.every(f => f.validity.valid)) {
@@ -462,6 +464,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   }
   for (const button of shapes) button.onclick = () => shape(button.dataset.shape as Piece);
   snapField.onchange = draw;
+  dialog.querySelector<HTMLSelectElement>('#road-lanes')!.onchange=()=>{resetStreet();draw();};
   parkingField.onchange = draw;
 
   function choose(value: Tool) {
@@ -521,6 +524,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
     hint('Apply keeps your population. For a quieter test, set 24 walkers in Scenario (G).');
   };
   action('bus-lab').onclick=()=>preset(busLabMap());
+  action('avenue-lab').onclick=()=>preset(avenueLabMap());
   const routeSelect=dialog.querySelector<HTMLSelectElement>('#route-select')!;
   routeSelect.onchange=()=>{
     const route=draft.busRoutes?.find(r=>String(r.id)===routeSelect.value);
@@ -772,6 +776,7 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, 
   band(network.surfaces, '#152531');
   band(network.kerbs, '#b0bfc2');
   band(network.dashes, '#edc177');
+  band(network.laneDashes, '#d7dfdf');
   band(network.stopLines, '#d7e5e5');
   for (const crossing of network.crossings) band(crossing.stripes, '#d7e5e5');
   for(const site of busLayouts(map)){

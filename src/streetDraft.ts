@@ -185,7 +185,7 @@ function extend(map: IslandMap, road: Road, delta: number) {
   return { map: { ...map, roads, lots }, road: longer };
 }
 
-export function streetPlacement(map: IslandMap, span: Span, bend?: number) {
+export function streetPlacement(map: IslandMap, span: Span, bend?: number, lanes:2|4=2) {
   const { start, finish, axis, length, limit } = span;
   const from = start.point, to = finish.point;
   const delta = to[axis] - from[axis];
@@ -206,7 +206,7 @@ export function streetPlacement(map: IslandMap, span: Span, bend?: number) {
       const across = crossAxis(axis);
       const road = map.roads.find(r => r.axis === axis && !r.path && !r.bend && r[across] === tip.point[across] &&
         tip.point[axis] === r[axis] + Math.sign(delta) * sign * r.length / 2);
-      if (!road) continue;
+      if (!road || (road.lanes??2)!==lanes) continue;
       const change = extend(map, road, sign * delta);
       if (change.road.length > 800) warning = 'Extending this road would exceed 800 m.';
       return { ...change, warning,
@@ -222,6 +222,7 @@ export function streetPlacement(map: IslandMap, span: Span, bend?: number) {
   const road: Road = !onGrid && length >= 40 && bend === undefined
     ? pathRoad(id, { kind: 'line', start: from, end: to })
     : { id, axis, length, crossing: 0, crossings: [], x, z };
+  if(lanes===4) road.lanes=4;
   if (length < 40 || length > 800) warning = 'Choose endpoints 40–800 m apart.';
   else if (bend !== undefined) {
     if (!limit) warning = 'A curve needs at least 89 m between ends. Lengthen it or choose Straight.';

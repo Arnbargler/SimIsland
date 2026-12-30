@@ -1,5 +1,5 @@
 import { extent, overlaps, polygon } from './geometry.js';
-import { crossingWidth, halfStreet, laneWidth, roadSections, pavementPoint, streetPoint, type compileNetwork, type Road } from './network.js';
+import { crossingWidth, roadHalf, roadAsphalt, roadSections, pavementPoint, streetPoint, type compileNetwork, type Road } from './network.js';
 import type { ParkingKind } from './parkingLayout.js';
 import type { Point, Rect } from './world.js';
 
@@ -72,7 +72,7 @@ export function lotGeometry(road: Road, lot: Lot) {
   const { side, width, depth } = lot;
   const { centre, local, world } = frontage(road, lot.offset);
   const a = centre - width / 2, b = centre + width / 2;
-  const sidewalk = edge(road, side, halfStreet, local);
+  const sidewalk = edge(road, side, roadHalf(road), local);
   const front = Math.max(...sidewalk(a, b).map(p => side * p.z)) + (lot.setback ?? 0);
   const door = front + Math.min(5, depth * .4);
   const point = (along: number, out: number) => world(along, side * out);
@@ -117,7 +117,7 @@ export function lotGeometry(road: Road, lot: Lot) {
     threshold: box(entrance - pathWidth / 2, door - .18, entrance + pathWidth / 2, door + .18),
     access: point(entrance, Math.min(front + 3, door - .8)),
     walk: connector(entrance - pathWidth / 2, entrance + pathWidth / 2, sidewalk),
-    drive: lot.driveway ? connector(left, right, edge(road, side, laneWidth, local)) : undefined,
+    drive: lot.driveway ? connector(left, right, edge(road, side, roadAsphalt(road), local)) : undefined,
   };
 }
 
@@ -141,7 +141,7 @@ export function sections(path: Rect) {
 
 export function validateLots(roads: Road[], lots: Lot[], bounds: Rect, network: ReturnType<typeof compileNetwork>) {
   if (!lots.length) return;
-  const streets = roads.map(r => ({ id: r.id, tiles: roadSections(r, -halfStreet, halfStreet) }));
+  const streets = roads.map(r => ({ id: r.id, tiles: roadSections(r, -roadHalf(r), roadHalf(r)) }));
   const occupied: Rect[] = [];
   for (const lot of lots) {
     const road = roads.find(r => r.id === lot.road);
@@ -160,13 +160,13 @@ export function validateLots(roads: Road[], lots: Lot[], bounds: Rect, network: 
       if (road.path) {
         // A deep setback on the inside of a curve may reach the far side
         // of the same road. A driveway can enter its sidewalk but no farther.
-        const tiles = path === drive ? roadSections(road, -laneWidth, laneWidth) : own.tiles;
+        const tiles = path === drive ? roadSections(road, -roadAsphalt(road), roadAsphalt(road)) : own.tiles;
         if (tiles.some(tile => segments.some(s => overlaps(s, tile)))) {
           throw new Error('The access path cuts across the bend.');
         }
         if (path === drive) for (const c of network.crossings) {
           if (c.road !== road.id) continue;
-          const crossing = roadSections(road, -laneWidth, laneWidth,
+          const crossing = roadSections(road, -roadAsphalt(road), roadAsphalt(road),
             c.offset - crossingWidth / 2, c.offset + crossingWidth / 2);
           if (crossing.some(tile => segments.some(s => overlaps(s, tile, 1e-7)))) {
             throw new Error('Keep driveways clear of crossings.');
@@ -181,7 +181,7 @@ export function validateLots(roads: Road[], lots: Lot[], bounds: Rect, network: 
       if (path !== drive) continue;
       // Sharing the kerb line with a crossing is a conflict even when
       // the driveway and asphalt have no overlapping area.
-      const kerb = (u: number) => pavementPoint(road, u, lot.side * laneWidth)[axis];
+      const kerb = (u: number) => pavementPoint(road, u, lot.side * roadAsphalt(road))[axis];
       for (const c of network.crossings) {
         if (c.road !== road.id) continue;
         if (lo < kerb(c.offset + crossingWidth / 2) && hi > kerb(c.offset - crossingWidth / 2)) {

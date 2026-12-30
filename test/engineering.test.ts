@@ -12,8 +12,8 @@ function district(roads: Road[]) {
   return generateArena({ ...legacyScenario, count: 20, map });
 }
 
-test('the two profiles share sidewalks and the map enables only the tested profile', () => {
-  assert.deepEqual(streetProfiles.map(p => [p.lanes, p.enabled]), [[2, true], [4, false]]);
+test('both profiles share sidewalks and preserve the legacy default', () => {
+  assert.deepEqual(streetProfiles.map(p => [p.lanes, p.enabled]), [[2, true], [4, true]]);
   assert.ok(streetProfiles.every(p => p.sidewalk === 3 && p.laneWidth === 4));
   assert.equal(halfStreet, 7);
   assert.equal(cornerRadius, 9);
@@ -21,7 +21,8 @@ test('the two profiles share sidewalks and the map enables only the tested profi
   const road = { id: 1, axis: 'x', x: 0, z: 0, length: 200, crossing: 0 };
   const load = (extra: object) => validateMap({ version: 1, roads: [{ ...road, ...extra }], lots: [] });
   assert.deepEqual(load({ lanes: 2, bend: 0 }).roads, [road]);
-  for (const lanes of [1, 3, 4, '2']) assert.throws(() => load({ lanes }));
+  assert.equal(load({ lanes: 4 }).roads[0].lanes, 4);
+  for (const lanes of [1, 3, 5, '2']) assert.throws(() => load({ lanes }));
   const limit = maxBend(road.length);
   for (const bend of [limit, -limit]) assert.equal(load({ bend }).roads[0].bend, bend);
   for (const bend of [limit + 1, -limit - 1, 1.5, null]) assert.throws(() => load({ bend }));

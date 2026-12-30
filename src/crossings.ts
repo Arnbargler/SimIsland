@@ -1,4 +1,4 @@
-import { crossingWidth, laneWidth, sidewalkWidth, streetPoint, type StreetPassages } from './network.js';
+import { crossingWidth, roadAsphalt, sidewalkWidth, streetPoint, type StreetPassages } from './network.js';
 import { clearSegment, turnMargin, type Waypoint } from './navigation.js';
 import type { Arena } from './arena.js';
 import type { Point } from './world.js';
@@ -17,14 +17,14 @@ function traversal({ road, offsets, openStart, openEnd }: StreetPassages, a: Poi
     const nx = side.x - origin.x, nz = side.z - origin.z;
     const distance = (p: Point) => (p.x - origin.x) * nx + (p.z - origin.z) * nz;
     const start = distance(a), end = distance(b);
-    if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) continue;
+    if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < roadAsphalt(road)) continue;
     const t = start / (start - end);
     const dx = a.x + t * (b.x - a.x) - origin.x, dz = a.z + t * (b.z - a.z) - origin.z;
     if (Math.abs(dx * nz - dz * nx) <= half) return guides(center, t, start, end);
   }
   if (road.path) return;
   const start = a[across] - road[across], end = b[across] - road[across];
-  if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < laneWidth) return;
+  if (start * end >= 0 || Math.min(Math.abs(start), Math.abs(end)) < roadAsphalt(road)) return;
   const t = start / (start - end);
   const hit = a[along] + t * (b[along] - a[along]) - road[along];
   const center = !road.bend ? offsets.find(at => Math.abs(hit - at) <= half) : undefined;
@@ -36,7 +36,7 @@ function traversal({ road, offsets, openStart, openEnd }: StreetPassages, a: Poi
   function guides(center: number, t: number, start: number, end: number) {
     const right = Math.sign(end) * (along === 'x' ? -1 : 1);
     const line = center + right * offset;
-    const reach = laneWidth + sidewalkWidth * 2 / 3;
+    const reach = roadAsphalt(road) + sidewalkWidth * 2 / 3;
     return { t, entry: streetPoint(road, line, Math.sign(start) * Math.min(reach, Math.abs(start))),
       exit: streetPoint(road, line, Math.sign(end) * Math.min(reach, Math.abs(end))) };
   }

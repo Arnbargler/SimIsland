@@ -47,8 +47,11 @@ export class Junctions {
   private readonly active: (Approach | undefined)[];
   private readonly leaveAt: number[];
   private passed = 0;
+  private laneChanges=0;
+  private readonly multilane: boolean;
 
   constructor(private readonly drivers: Driver[]) {
+    this.multilane=drivers.some(d=>d.plan.journey?.graph.roads.some(r=>r.lanes===4));
     this.lanes = drivers.map(d => new Map(d.plan.course.links!.map(l => [l.id, l])));
     for (const lanes of this.lanes) for (const id of lanes.keys()) this.occupants.set(id, []);
     this.active = Array(drivers.length);
@@ -154,7 +157,7 @@ export class Junctions {
       }
     }
     candidates.sort((a, b) => a.arrived - b.arrived ||
-      rank[a.movement.turn] - rank[b.movement.turn] || a.i - b.i);
+      Number(!!a.movement.weave)-Number(!!b.movement.weave) || rank[a.movement.turn] - rank[b.movement.turn] || a.i - b.i);
     for (const a of candidates) {
       const d = this.drivers[a.i];
       const other = d.plan.journey
@@ -189,7 +192,8 @@ export class Junctions {
     if (d.odometer >= this.leaveAt[i]) {
       this.active[i] = undefined;
       this.leaveAt[i] = 0;
-      this.passed++;
+      if(m.weave) this.laneChanges++;
+      else if(m.weave===undefined) this.passed++;
     }
   }
 
@@ -205,7 +209,7 @@ export class Junctions {
       if (a?.state === 'yielding') yielding++;
       if (a?.state === 'exit blocked') blockedExits++;
     }
-    return { passed: this.passed, yielding, committed, blockedExits };
+    return { passed: this.passed, yielding, committed, blockedExits, ...(this.multilane&&{laneChanges:this.laneChanges}) };
   }
 
   decisions() {

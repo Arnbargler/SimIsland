@@ -50,6 +50,7 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
   for (const surface of network.surfaces) fill(surface, 0x152531);
   for (const kerb of network.kerbs) fill(kerb, 0xb0bfc2);
   for (const dash of network.dashes) fill(dash, 0xedc177);
+  for (const dash of network.laneDashes) fill(dash, 0xd7dfdf);
   for (const line of network.stopLines) fill(line, 0xf8f4d9);
   for (const crossing of network.crossings) {
     for (const band of crossing.stripes) fill(band, 0xd7e5e5);

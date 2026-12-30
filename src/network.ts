@@ -8,6 +8,7 @@ export { corners, overlaps } from './geometry.js';
 // derive all surfaces from these definitions, including after a rotation.
 export interface Road {
   id: number;
+  lanes?: 2 | 4; // omitted = original two-lane profile
   x: number;
   z: number;
   axis: 'x' | 'z';
@@ -18,16 +19,18 @@ export interface Road {
   path?: RoadPath;
 }
 
-// Widths are simulation design values. Only the two-lane profile is in
-// service until multi-lane movements have their own clearance tests.
+// Widths are simulation design values. Both profiles retain 4 m lanes.
 export const streetProfiles = [
   { lanes: 2, laneWidth: 4, sidewalk: 3, enabled: true },
-  { lanes: 4, laneWidth: 4, sidewalk: 3, enabled: false },
+  { lanes: 4, laneWidth: 4, sidewalk: 3, enabled: true },
 ] as const;
 export const laneWidth = streetProfiles[0].laneWidth;
 export const sidewalkWidth = streetProfiles[0].sidewalk;
 export const crossingWidth = 12;
 export const halfStreet = laneWidth + sidewalkWidth;
+export const roadAsphalt = (road: Road) => (road.lanes ?? 2) * laneWidth / 2;
+export const roadHalf = (road: Road) => roadAsphalt(road) + sidewalkWidth;
+export const outerLane = (road: Road) => roadAsphalt(road) - laneWidth / 2;
 
 // The turning kerb has its own radius. Pavement follows the same bend
 // with a constant width, independent of how much room a turn needs.
@@ -150,7 +153,7 @@ export function roadSections(road: Road, near: number, far: number,
 
 function marking(road: Road, offset: number) {
   const start = offset - crossingWidth / 2, end = offset + crossingWidth / 2;
-  const w = laneWidth;
+  const w = roadAsphalt(road);
   const tiles = roadSections(road, -w, w, start, end);
   return {
     tiles, area: extent(tiles.flatMap(corners)),
@@ -161,11 +164,11 @@ function marking(road: Road, offset: number) {
 // Standalone placement geometry, including the requested mid-block crossing.
 // A connected map uses compileNetwork to resolve crossings at junctions.
 export function roadGeometry(road: Road) {
-  const w = laneWidth;
+  const w = roadAsphalt(road);
   const half = crossingWidth / 2;
   return {
     surface: extent(roadSections(road, -w, w).flatMap(corners)),
-    footprint: extent(roadSections(road, -halfStreet, halfStreet).flatMap(corners)),
+    footprint: extent(roadSections(road, -roadHalf(road), roadHalf(road)).flatMap(corners)),
     crossing: extent(roadSections(road, -w, w, road.crossing - half, road.crossing + half).flatMap(corners)),
   };
 }
@@ -220,14 +223,14 @@ function connectionsFor(roads: Road[]) {
     }
   }
 
-  const footprints = roads.map(road => roadSections(road, -halfStreet, halfStreet));
+  const footprints = roads.map(road => roadSections(road, -roadHalf(road), roadHalf(road)));
   const boxes = footprints.map(tiles => extent(tiles.flatMap(corners)));
   for (let i = 0; i < roads.length; i++) {
     const a = roads[i];
     for (let k = i + 1; k < roads.length; k++) {
       const b = roads[k];
       if (!overlaps(boxes[i], boxes[k], streetClearance)) continue;
-      if (a.path || b.path) {
+      if (a.path || b.path || a.lanes === 4 || b.lanes === 4) {
         const join = pathConnection(a, b);
         if (join) meet(join.point, a, join.sa, b, join.sb);
         else if (footprints[i].some(left => footprints[k].some(right => overlaps(left, right, streetClearance)))) {
@@ -266,7 +269,7 @@ function connectionsFor(roads: Road[]) {
 
   for (const { point, stations } of meetings) {
     const [a, b] = stations.keys();
-    if (stations.size > 2 || a.path || b.path) {
+    if (stations.size > 2 || [...stations.keys()].some(r => r.path || r.lanes === 4)) {
       pathJoins.push(pathJunction(point, stations));
     } else if (a.axis === b.axis) {
       // Collinear meetings were recorded in increasing station order.
@@ -328,11 +331,12 @@ export function compileNetwork(input: Road[]) {
   const { junctions, continuations, pathJoins, nodes } = connectionsFor(roads);
   const links: StreetLink[] = [], passages: StreetPassages[] = [], crossings: Crossing[] = [];
   const surfaces: Rect[] = [], sidewalks: Rect[] = [], barriers: Rect[] = [], kerbs: Rect[] = [], dashes: Rect[] = [];
-  const stopLines: Rect[] = [], cornerTiles: Rect[] = [];
+  const stopLines: Rect[] = [], cornerTiles: Rect[] = [], laneDashes: Rect[] = [];
   const guides: Point[] = [];
   const w = laneWidth, h = halfStreet, k = junctionReach;
 
   for (const road of roads) {
+    const w = roadAsphalt(road), h = roadHalf(road);
     const l = road.length / 2;
     const cuts = junctions.filter(j => (road.axis === 'x' ? j.horizontal : j.vertical) === road.id)
       .map(j => ({ at: j[road.axis] - road[road.axis], id: j.id, joined: true, trim: k }));
@@ -368,11 +372,14 @@ export function compileNetwork(input: Road[]) {
       if (!insideJoin) {
         kerbs.push(...roadSections(road, -w, -w + .2, a, b), ...roadSections(road, w - .2, w, a, b));
         for (let u = a + 1; u + 3 <= b; u += 6) dashes.push(strip(road, u, u + 3, -.13, .13));
+        if (road.lanes === 4) for (const side of [-1, 1]) {
+          for (let u = a + 1; u + 3 <= b; u += 6) laneDashes.push(strip(road, u, u + 3, side * laneWidth - .10, side * laneWidth + .10));
+        }
       }
-      if (road.path && !insideJoin) {
+      if ((road.path || road.lanes === 4) && !insideJoin) {
         // Rotated tiles have no axis-aligned corners in the visibility graph.
         // Keep both sidewalks navigable along the inside of a tight arc.
-        const count = road.path.kind === 'line' ? 1 : Math.ceil((b - a) / 7);
+        const count = !road.path || road.path.kind === 'line' ? 1 : Math.ceil((b - a) / 7);
         for (let i = 0; i <= count; i++) for (const sign of [-1, 1]) {
           guides.push(streetPoint(road, a + (b - a) * i / count, sign * (w + sidewalkWidth / 2)));
         }
@@ -499,11 +506,12 @@ export function compileNetwork(input: Road[]) {
     }
   }
   for (const join of pathJoins) pavePathJoin(join, surfaces, barriers, sidewalks, kerbs, cornerTiles, guides);
-  return { junctions, continuations, pathJoins, nodes, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, stopLines, guides, cornerTiles };
+  return { junctions, continuations, pathJoins, nodes, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, laneDashes, stopLines, guides, cornerTiles };
 }
 
 // A seam needs no trim. Forks share a stop line even when going straight.
 export function laneTrim(network: ReturnType<typeof compileNetwork>, node: string) {
+  if (node.startsWith('weave-')) return 18;
   if (network.junctions.some(j => j.id === node)) return stopDistance;
   const join = network.pathJoins.find(j => j.id === node);
   return join && join.reach ? Math.max(22, join.reach) : 0;

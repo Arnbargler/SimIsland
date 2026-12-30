@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.6](STAGE-2.6.md) adds public bus service.** Recessed bays, shelters, authorable routes, a nine-passenger 6 m minibus, physical door transfers and onward walking. Private vehicle ownership and parking remain available.
+**[Stage 2.6.1](STAGE-2.6.1.md) adds four-lane roads.** Select 2 or 4 lanes in the road editor. Vehicles use individual lanes, change lanes to pass and turn, and merge at narrower roads. Public buses, parking and pedestrian movement remain available.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,9 +24,9 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.6**. Choose **G → Mixed traffic → Course → Bus lab**. Try 100 residents, 6 total vehicles, seed 42, 40 km/h, and vehicle type Small car (the two service vehicles are always minibuses). Bus service is enabled for this preset.
-2. Follow bus #1 or #2. Zoom into a numbered B stop and select a waiting resident or a passenger from the bus inspector. A full bus leaves waiting riders for the next service. Use **B** to see stop arrivals, departures, passenger counts, transfers and blocked doors.
-3. On your own map, press **E → Bus stop**, click the side of a suitable straight road, then **Bus route**, click stops in order, set the number of buses and finish. Save the draft and apply. In **G**, select Current island, Mixed traffic and Bus service. Keep parking and ownership enabled if desired. No automatic crosswalks or lot moves.
+1. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.6.1**. Choose **G → Mixed traffic → Course → Four-lane lab**. Try 100 residents, 35 total vehicles, seed 42, 45 km/h and Mixed fleet. The preset enables point-to-point driving and bus service. Increase traffic after checking the base run.
+2. Press **B** to inspect completed lane changes and traffic-driven lane replans. Follow bus #1 or #2. Zoom into a numbered B stop and select a waiting resident or a passenger from the bus inspector. A full bus leaves waiting riders for the next service. Use **B** to see stop arrivals, departures, passenger counts, transfers and blocked doors.
+3. Create your own roads with **E → Roads → Road type → 4 lanes · 22 m** (all six pieces). Existing two-lane roads are not widened. For public transport press **E → Bus stop**, click the side of a suitable straight road, then **Bus route**, click stops in order, set the number of buses and finish. Save the draft and apply. In **G**, select Current island, Mixed traffic and Bus service. Keep parking and ownership enabled if desired. No automatic crosswalks or lot moves.
 4. Export replay to retain the passenger and vehicle roster, map, checks and performance. The [Stage 2.6 handoff](STAGE-2.6.md) lists the constraints and regression cases. To repeat the earlier parking test choose **Parking lab** and Vehicle ownership & occupants.
 
 ### Compare with circuit traffic
@@ -116,6 +116,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 ## Project notes
 
 - [Stage 2.6 bus service](STAGE-2.6.md)
+- [Stage 2.6.1 four-lane roads](STAGE-2.6.1.md)
 - [Stage 2.5.1 vehicle ownership and occupants](STAGE-2.5.1.md)
 - [Stage 2.5 driveways, bay choices and backing out](STAGE-2.5.md)
 - [Stage 2.4.3 vehicle destinations, dead ends and redirect tests](STAGE-2.4.3.md)

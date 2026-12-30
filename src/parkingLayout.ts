@@ -1,7 +1,7 @@
 import { corners, overlaps, polygon } from './geometry.js';
 import { lotGeometry, type Lot } from './lots.js';
 import type { IslandMap } from './map.js';
-import { compileNetwork, halfStreet, laneWidth, roadStation, streetPoint, type Road } from './network.js';
+import { compileNetwork, halfStreet, laneWidth, roadAsphalt, roadStation, streetPoint, type Road } from './network.js';
 import type { Point, Rect } from './world.js';
 
 export type ParkingKind = 'single' | 'double' | 'angled' | 'parallel';
@@ -50,9 +50,11 @@ function layout(road: Road, lot: Lot): ParkingLayout | undefined {
     .find(k => width >= parkingSize[k][0] && depth >= parkingSize[k][1]);
   if (!kind || width < parkingSize[kind][0] || depth < parkingSize[kind][1]) return;
   const sign = road.axis === 'x' ? side : -side;
-  const origin = streetPoint(road, offset, 0);
+  const centre = streetPoint(road, offset, 0);
+  const extra = roadAsphalt(road)-4;
+  const origin = streetPoint(road, offset, side*extra);
   const normal = streetPoint(road, offset, side);
-  const heading = road.path ? Math.atan2(origin.x - normal.x, normal.z - origin.z) :
+  const heading = road.path ? Math.atan2(centre.x - normal.x, normal.z - centre.z) :
     road.axis === 'x' ? (sign === 1 ? 0 : Math.PI) : sign * rightAngle;
   const { local, world } = parkingFrame({ origin, heading });
   const { footprint } = lotGeometry(road, lot);
@@ -70,8 +72,8 @@ function layout(road: Road, lot: Lot): ParkingLayout | undefined {
   // Put the placeholder building behind the parking. Its separate pedestrian
   // path, threshold and real open doorway move together in the same frame.
   const foot = (along: number, across: number) => {
-    const station = roadStation(road, world(along, 0));
-    return streetPoint(road, station, side * across);
+    const station = roadStation(road, world(along, -extra));
+    return streetPoint(road, station, side * (across+extra));
   };
   const walk = polygon([world(entrance - 1, door), foot(entrance - 1, halfStreet),
     foot(entrance + 1, halfStreet), world(entrance + 1, door)]);

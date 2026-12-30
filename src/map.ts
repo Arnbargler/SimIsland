@@ -181,7 +181,7 @@ export function validateMap(input: unknown): IslandMap {
     const id = integer(r.id, 'Road ID', 1, 2147483647);
     if (ids.has(id)) throw new Error(`Duplicate road ID ${id}.`);
     ids.add(id);
-    if (r.lanes !== undefined && r.lanes !== 2) throw new Error('Only two-lane roads are enabled for testing.');
+    if (r.lanes !== undefined && r.lanes !== 2 && r.lanes !== 4) throw new Error('Choose a two- or four-lane road.');
     let road: Road;
     if (r.path !== undefined) {
       if (r.bend !== undefined) throw new Error('Only one curve definition per road is allowed.');
@@ -199,6 +199,7 @@ export function validateMap(input: unknown): IslandMap {
         road.bend = integer(r.bend, 'Road bend', -limit, limit);
       }
     }
+    if (r.lanes === 4) road.lanes = 4;
     if (r.crossings !== undefined) {
       if (!Array.isArray(r.crossings) || r.crossings.some(x => !Number.isFinite(x) || Math.abs(x) > road.length / 2)) {
         throw new Error('Keep each crosswalk on its road.');

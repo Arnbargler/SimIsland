@@ -3,13 +3,12 @@ import { corners, planes } from './geometry.js';
 import { insetLot, sections, type lotGeometry } from './lots.js';
 import type { IslandMap } from './map.js';
 import { clearSegment, type Waypoint } from './navigation.js';
-import { laneWidth, pavementPoint, roadStation, sidewalkWidth, type compileNetwork, type Road } from './network.js';
+import { roadAsphalt, pavementPoint, roadStation, sidewalkWidth, type compileNetwork, type Road } from './network.js';
 import { sample } from './sample.js';
 import { buildSurface, indexSurface, inside, onSurface, type WalkSurface } from './walkSurface.js';
 import type { Point, Rect } from './world.js';
 
 export const pedestrianRadius = .3;
-const footway = laneWidth + sidewalkWidth / 2;
 const localRange = 14;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const mix = (a: Point, b: Point, t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -272,7 +271,7 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
   for (const { road, offset } of network.crossings) {
     const r = map.roads.find(r => r.id === road)!;
     bridges.push([nodes.length, nodes.length + 1]);
-    nodes.push(pavementPoint(r, offset, -footway), pavementPoint(r, offset, footway));
+    nodes.push(pavementPoint(r, offset, -(roadAsphalt(r)+sidewalkWidth/2)), pavementPoint(r, offset, roadAsphalt(r)+sidewalkWidth/2));
   }
   const surface = ground.preferred;
   const doors = lots.map(({ door, access, pad, walk }, i) => {

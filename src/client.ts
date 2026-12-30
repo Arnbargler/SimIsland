@@ -1,4 +1,4 @@
-import { busLabMap } from './busLayout.js';
+import { avenueLabMap, busLabMap } from './busLayout.js';
 import { createEditor, mapSummary } from './editor.js';
 import { deadEndMap, district500, engineeringMap, fourWayMap, networkMap } from './map.js';
 import { parkingLabMap } from './parkingLayout.js';
@@ -195,13 +195,13 @@ function travelOptions() {
   driveSettings.hidden = driveSettings.disabled = !(carsOnly || together);
   // The parking lab always exercises parking. All parking trips need
   // point-to-point travel. Preserve the last circuit settings underneath.
-  transit.disabled=!together || (course.value!=='bus-lab' && (course.value!=='current'||!islandMap.busRoutes?.length));
+  transit.disabled=!together || (course.value!=='bus-lab' && course.value!=='avenue-lab' && (course.value!=='current'||!islandMap.busRoutes?.length));
   el('transit-field').hidden=transit.disabled;
-  if(course.value==='bus-lab'&&together) transit.checked=true;
+  if((course.value==='bus-lab'||course.value==='avenue-lab')&&together) transit.checked=true;
   parking.disabled = course.value === 'parking';
   if (parking.disabled) parking.checked = true;
   el('occupants-field').hidden = occupants.disabled = !together || !parking.checked;
-  destinations.disabled = course.value === 'dead-ends' || parking.checked || (!transit.disabled && transit.checked);
+  destinations.disabled = (course.value==='current' && islandMap.roads.some(r=>r.lanes===4)) || course.value === 'avenue-lab' || course.value === 'dead-ends' || parking.checked || (!transit.disabled && transit.checked);
   if (destinations.disabled) destinations.checked = true;
   el('direction-field').hidden = direction.disabled = destinations.checked;
   el('network-routes-field').hidden = input('network-routes').disabled = destinations.checked;
@@ -258,7 +258,7 @@ el('configure').onsubmit = event => {
       stops: travel.value === 'vehicles' && input('test-stops').checked };
   const map = !driving || course.value === 'current' ? islandMap :
     course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() :
-    course.value === 'bus-lab' ? busLabMap() : course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
+    course.value === 'avenue-lab' ? avenueLabMap() : course.value === 'bus-lab' ? busLabMap() : course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
     course.value === 'district-500' ? district500() : networkMap();
   starting(true);
   el('settings-error').hidden = true;
@@ -472,6 +472,8 @@ function stats(s: Stats) {
     show('braking', v.braking);
     if (v.junctions) {
       show('junction-passed', fmt.format(v.junctions.passed));
+      show('lane-changes',v.junctions.laneChanges===undefined?'—':fmt.format(v.junctions.laneChanges));
+      show('lane-replans',v.laneReplans===undefined?'—':fmt.format(v.laneReplans));
       show('junction-committed', v.junctions.committed);
       show('junction-yielding', v.junctions.yielding);
       show('junction-blocked', v.junctions.blockedExits);
@@ -685,7 +687,7 @@ function receive(message: ServerMessage) {
       for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
         'blocked', 'goal', 'trips', 'position', 'blocker', 'braking', 'max-speed', 'min-clearance', 'swept', 'safety',
         'parking-usage', 'alternatives', 'entering', 'reversing', 'parking-arrivals', 'departures',
-        'junction-passed', 'junction-committed', 'junction-yielding', 'junction-blocked', 'redirects', 'excluded-ends',
+        'lane-changes', 'lane-replans', 'junction-passed', 'junction-committed', 'junction-yielding', 'junction-blocked', 'redirects', 'excluded-ends',
         'driving', 'vehicle-trips', 'yielding', 'waiting-walkers', 'yields', 'resumes', 'creeps', 'closest', 'impacts']) show(id, '—');
       updateBlocker(0);
       el('impacts').classList.remove('active');
