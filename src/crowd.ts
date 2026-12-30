@@ -33,7 +33,7 @@ const headings = [0, 25, -25, 50, -50, 72, -72, 90, -90, 115, -115, 145, -145, 1
 export interface RoadTraffic {
   readonly obstacles?: VehicleObstacles;
   obstruction(i: number, dx: number, dz: number): number;
-  waitForSignal?(i:number,ux:number,uz:number):boolean;
+  waitForSignal?(i:number,ux:number,uz:number,routeX:number,routeZ:number):boolean;
   avoid?(i: number, dx: number, dz: number, step: number, ux: number, uz: number): (Point & { vehicle: number }) | undefined;
 }
 
@@ -373,7 +373,7 @@ export class Crowd {
     const grass = ground && !inside(ground.preferred, x, z) && !inside(ground.asphalt, x, z);
     const step = this.distance[i] * (grass ? .8 : 1);
     const ux = this.aimX[i], uz = this.aimZ[i];
-    if(this.traffic?.waitForSignal?.(i,ux,uz)){
+    if(this.traffic?.waitForSignal?.(i,ux,uz,length?ax/length:0,length?az/length:0)){
       this.blockedBy[i]=CONTROL_WAIT;this.waitTicks[i]++;return;
     }
     let vx = length > step ? ux * step : ax, vz = length > step ? uz * step : az;

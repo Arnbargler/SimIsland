@@ -98,7 +98,7 @@ test('lights pair opposite arms, use fixed phase timing and service pedestrian c
   run(23);assert.equal(cars().filter(h=>h.color==='green').length,2);
   assert.ok(cars().filter(h=>h.color==='green').every(h=>!green.includes(h.key)));
   run(30,true);assert.equal(head().color,'wait');
-  run(31,true);assert.equal(head().vehicleColor,'red');
+  run(31,true);assert.equal(head().vehicleColor,'green');
   run(32,false);assert.equal(head().vehicleColor,'green');
   assert.equal(c.stats().walkPhases,1);
 });
@@ -268,4 +268,88 @@ test('expanded Controls lab has sixteen junctions, both road widths, bus transfe
   assert.equal(parkingLayouts(map).size,map.lots.length);
   assert.deepEqual(validateMap(JSON.parse(JSON.stringify(map))),map);
   assert.ok([...roadGraph(net,map).exits.keys()].filter(k=>k.startsWith('weave-')).length>=3);
+});
+
+test('pedestrian signals keep exact phase deadlines with a stranded vehicle and an occupied crossing',()=>{
+  const map=validateMap(originalControlLabMap()),controls=new TrafficControls(map);
+  const site=resolveControls(map)[3].crossing!;
+  const head=()=>controls.stats().heads.find(h=>h.key==='ped:4')!;
+  // Select a real connector that passes this crossing. One car is stuck
+  // on the stripes; the other is behind the stop line.
+  const world=generateArena({version:2,layout:'island',seed:42,count:45,travel:'vehicles',map,
+    drive:{profile:4,speed:40,direction:0,destinations:true}});
+  const plan=world.fleet!.find(p=>p.crossings?.some(c=>c.area.minX===site.crossing.area.minX&&c.area.minZ===site.crossing.area.minZ&&c.entry>12))!;
+  assert.ok(plan);
+  const c=plan.crossings!.find(c=>c.area.minX===site.crossing.area.minX&&c.area.minZ===site.crossing.area.minZ)!;
+  const drivers=[{plan,pose:sampleCourse(plan.course,(c.entry+c.exit)/2),speed:0},
+    {plan,pose:sampleCourse(plan.course,c.entry-10),speed:0}];
+  const point={x:site.centre.x,z:site.centre.z+8.1};
+  const call=()=>controls.waitForWalk(1,point,0,-1,.35);
+  const tick=(t:number)=>controls.advance(t,drivers,()=>true);
+  assert.ok(call());
+  tick(8*HZ-1);assert.equal(head().vehicleColor,'green');
+  tick(8*HZ);assert.equal(head().vehicleColor,'amber');
+  tick(11*HZ);assert.equal(head().vehicleColor,'red');
+  tick(13*HZ-1);assert.equal(head().color,'wait');
+  tick(13*HZ);assert.equal(head().color,'walk');
+  assert.equal(call(),false);
+  assert.equal(controls.limit(0),undefined,'a stranded body is allowed to clear if physically safe');
+  assert.ok(controls.limit(1),'an approaching driver must obey red');
+  const end=13*HZ+Math.ceil((16/1.2+3)*HZ);
+  tick(end-1);assert.equal(head().color,'walk');
+  tick(end);assert.equal(head().color,'wait');
+  assert.ok(call(),'a new request queues for the next cycle');
+  tick(end+HZ-1);assert.equal(head().vehicleColor,'red');
+  tick(end+HZ);assert.equal(head().vehicleColor,'green');
+  assert.equal(controls.limit(1),undefined,'red-light hold ends even with occupied stripes');
+  tick(end+9*HZ);assert.equal(head().vehicleColor,'amber');
+});
+
+test('pre-clock pedestrian signal replays retain the recorded Stage 2.6.2.3 digest',()=>{
+  const s:Scenario={version:2,layout:'island',seed:42,count:160,travel:'mixed',vehicleCount:45,map:originalControlLabMap(),
+    drive:{profile:-1,speed:45,direction:0,destinations:true}};
+  const old=new Session(generateArena(s,undefined,false,true));
+  const live=generateArena(s);
+  assert.equal(live.revision,old.world.revision.replace(/-engine9$/,'-pedclock-engine9'));
+  assert.equal(old.world.archivedPedestrianTiming,true);
+  for(let i=0;i<2400;i++)old.step();
+  const digest='d7fc301815a04d5de31a49e0728778e443de3fa56614fb17235d35403c5fc167';
+  assert.equal(old.checkpoint().digest,digest);
+  assert.equal(verifyIncident(old.capture()).digest,digest);
+});
+
+test('walkers use the timed phase to pass around two stationary fire engines across four lanes',()=>{
+  const map=originalControlLabMap();
+  map.lots=[];map.controls=map.controls!.filter(c=>c.kind==='pedestrian');
+  const world=generateArena({version:2,layout:'island',seed:42,count:1,travel:'mixed',vehicleCount:45,map,
+    drive:{profile:4,speed:40,direction:0,destinations:true}});
+  const site=resolveControls(map)[0].crossing!;
+  const matches=world.fleet!.flatMap(plan=>plan.crossings!.filter(c=>
+    c.area.minX===site.crossing.area.minX&&c.area.minZ===site.crossing.area.minZ&&c.exit<plan.course.length)
+    .map(c=>({plan,pose:sampleCourse(plan.course,(c.entry+c.exit)/2)})));
+  const north=matches.find(m=>m.pose.z<-4),south=matches.find(m=>m.pose.z>4);
+  assert.ok(north&&south);
+  world.scenario.vehicleCount=2;
+  for(const side of [1,-1]){
+    world.fleet=[south,north].map(({plan,pose})=>({...plan,start:pose.distance}));
+    world.starts=[{x:site.centre.x,z:side*8.1}];
+    const run=new Traffic(world,[[{x:site.centre.x,z:-side*13}]]);
+    // Hold both real bodies fixed for this fixture. They occupy the
+    // crossing throughout the cycle; no teleport, altered clearance or
+    // recovery behaviour is involved in the walker or signal solver.
+    for(const d of run.fleet.drivers)d.dwell=60*HZ;
+    let crossed=false,detour=0,sawWalk=false;
+    for(let i=0;i<31*HZ;i++){
+      run.step();
+      assert.ok(run.fleet.drivers.every(d=>d.speed===0&&d.odometer===0));
+      sawWalk ||= run.fleet.controls!.stats().heads[0].color==='walk';
+      if(!sawWalk)assert.ok(run.crowd.z[0]*side>=8,'walker must wait for the timed WALK before entering');
+      detour=Math.max(detour,Math.abs(run.crowd.x[0]-site.centre.x));
+      crossed ||= run.crowd.z[0]*side<-8.35;
+    }
+    assert.ok(sawWalk&&crossed,'walker must cross while the engines remain stationary');
+    assert.ok(detour>4,'walker must physically walk around a bumper');
+    assert.equal(run.fleet.controls!.stats().heads[0].vehicleColor,'green');
+    assert.equal(run.stats().impacts+run.stats().overlaps+run.fleet.stats().safetyStops,0);
+  }
 });

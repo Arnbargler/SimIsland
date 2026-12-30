@@ -169,8 +169,8 @@ export class Fleet {
   readonly controls?:TrafficControls;
   private readonly grid: TrafficGrid;
 
-  constructor(plans: TripPlan[],map?:IslandMap) {
-    if(map?.controls?.length)this.controls=new TrafficControls(map);
+  constructor(plans: TripPlan[],map?:IslandMap,archivedPedestrianTiming=false) {
+    if(map?.controls?.length)this.controls=new TrafficControls(map,archivedPedestrianTiming);
     this.drivers = plans.map(driver);
     this.multilane=plans.some(p=>p.journey?.graph.roads.some(r=>r.lanes===4));
     if (plans.some(p=>p.journey?.graph.parking)) this.parking = new Parking(this.drivers);

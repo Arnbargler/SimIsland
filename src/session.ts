@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { Traffic } from './traffic.js';
 import { Fleet } from './fleet.js';
 import { Crowd } from './crowd.js';
-import { type Arena, generateArena, engineRevision, legacyRevisions, plan, validGoal } from './arena.js';
+import { type Arena, generateArena, engineRevision, pedestrianTimingRevision, legacyRevisions, plan, validGoal } from './arena.js';
 import { HZ, type Checkpoint, type Move } from './protocol.js';
 import type { Waypoint } from './navigation.js';
 
@@ -26,7 +26,7 @@ export class Session {
 
   constructor(readonly world: Arena, routes?: Waypoint[][]) {
     this.actors = withEngineGeometry(!!world.archivedEngine,()=>world.scenario.travel === 'mixed' ? new Traffic(world, routes)
-      : world.fleet ? new Fleet(world.fleet,world.scenario.map) : new Crowd(world, routes));
+      : world.fleet ? new Fleet(world.fleet,world.scenario.map,world.archivedPedestrianTiming) : new Crowd(world, routes));
     this.checks = [this.checkpoint()];
   }
 
@@ -95,7 +95,10 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
   // Only playback can select older movement rules, never a map or live reset.
   const legacy = legacyRevisions.find(mode => incident.revision.startsWith('v2-' + mode + '-'));
-  const world = generateArena(incident.scenario, legacy, !incident.revision.endsWith(engineRevision));
+  const archivedEngine=!incident.revision.endsWith(engineRevision);
+  const motionRevision=archivedEngine?incident.revision:incident.revision.slice(0,-engineRevision.length);
+  const world = generateArena(incident.scenario, legacy, archivedEngine,
+    !motionRevision.endsWith(pedestrianTimingRevision));
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   if (world.fleet && !world.scenario.drive?.destinations && commands.length) {
     throw new Error('Unexpected manual destinations during vehicle trips');

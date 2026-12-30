@@ -145,7 +145,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   constructor(arena: Arena, routes?: Waypoint[][]) {
     this.crowd = new Crowd(arena, routes);
     this.grid = new TrafficGrid(this.crowd.x, this.crowd.z);
-    this.fleet = new Fleet(arena.fleet!,arena.scenario.map);
+    this.fleet = new Fleet(arena.fleet!,arena.scenario.map,arena.archivedPedestrianTiming);
     if (arena.scenario.drive?.occupants) this.occupants = new Occupants(this.crowd, this.fleet);
     if (arena.scenario.drive?.transit) this.transit=new Transit(this.crowd,this.fleet);
     if (arena.vehicleDetours) this.obstacles = new VehicleObstacles(arena);
@@ -474,8 +474,13 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       onCrossing(site.crossing,c.x[j],c.z[j],0));
   }
 
-  waitForSignal(i:number,ux:number,uz:number){
-    return this.fleet.controls?.waitForWalk(i,{x:this.crowd.x[i],z:this.crowd.z[i]},ux,uz,this.radius)??false;
+  waitForSignal(i:number,ux:number,uz:number,routeX:number,routeZ:number){
+    // A detour around a stopped body can initially point sideways even
+    // though the underlying trip is about to use the crossing. Preserve
+    // both intentions; a crossing signal still only applies at its kerb.
+    const archived=this.crowd.arena.archivedPedestrianTiming;
+    return this.fleet.controls?.waitForWalk(i,{x:this.crowd.x[i],z:this.crowd.z[i]},ux,uz,this.radius,
+      archived?ux:routeX,archived?uz:routeZ)??false;
   }
 
   obstacle(i: number) { return this.limits[i]; }

@@ -29,6 +29,7 @@ export interface Arena {
   walks?: Walks;
   legacyLotReplay?: boolean;
   archivedEngine?: true;
+  archivedPedestrianTiming?: true;
   ground?: Ground;
   index?: ReturnType<typeof indexWalls>;
   scenario: Scenario;
@@ -68,10 +69,15 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
 export const legacyRevisions = ['lots', 'drive', 'mixed', 'mixed2', 'mixed3'] as const;
 
 export const engineRevision = '-engine9';
+export const pedestrianTimingRevision = '-pedclock';
 export function generateArena(s: Scenario, legacy?: typeof legacyRevisions[number],
-  archivedEngine = legacy!==undefined && legacy!=='lots'): Arena {
+  archivedEngine = legacy!==undefined && legacy!=='lots', archivedPedestrianTiming=archivedEngine): Arena {
   const arena=withEngineGeometry(archivedEngine,()=>compileArena(s,legacy));
   if(arena.fleet){
+    if(arena.scenario.map?.controls?.some(c=>c.kind==='pedestrian')){
+      if(archivedPedestrianTiming)arena.archivedPedestrianTiming=true;
+      else arena.revision+=pedestrianTimingRevision;
+    }
     if(archivedEngine)arena.archivedEngine=true;
     else arena.revision+=engineRevision;
   }

@@ -53,7 +53,7 @@ export class TrafficControls {
   private walks=0;
   private switches=0;
 
-  constructor(map:IslandMap) {
+  constructor(map:IslandMap,private readonly archivedPedestrianTiming=false) {
     for(const {control,approaches,crossing} of resolveControls(map)){
       if(control.kind==='signal'){
         const groups=phaseGroups(approaches);
@@ -135,15 +135,21 @@ export class TrafficControls {
       }
       if(!retained)this.passing.delete(i);
     }
+    // Like junction lights, pedestrian phases use the simulation clock.
+    // An amber commitment permits a driver to finish clearing the crossing;
+    // it does not hold the phase. WALK can coexist with a stranded body,
+    // and green with someone finishing a crossing. The mixed traffic solver
+    // still enforces pedestrian priority, yielding and actual swept clearance.
+    // Occupancy-dependent extensions exist only for older replay revisions.
     for(const g of this.gates){
       const elapsed=tick-g.since;
       let next:Gate['stage']|undefined;
       if(g.stage==='green'&&g.pending&&elapsed>=8*HZ)next='amber';
       else if(g.stage==='amber'&&elapsed>=3*HZ)next='red';
-      else if(g.stage==='red'&&elapsed>=2*HZ&&!busy.has(g.id)){
+      else if(g.stage==='red'&&elapsed>=2*HZ&&(!this.archivedPedestrianTiming||!busy.has(g.id))){
         next='walk';g.pending=false;this.walks++;
       }else if(g.stage==='walk'&&elapsed>=g.walkTicks)next='clear';
-      else if(g.stage==='clear'&&elapsed>=HZ&&!occupied?.(g.site)&&!busy.has(g.id))next='green';
+      else if(g.stage==='clear'&&elapsed>=HZ&&(!this.archivedPedestrianTiming||(!occupied?.(g.site)&&!busy.has(g.id))))next='green';
       if(next){g.stage=next;g.since=tick;}
     }
     for(const {i,d,p,gap,on} of visits){
@@ -162,13 +168,13 @@ export class TrafficControls {
   // the kerb and may enter during WALK. Someone already on the roadway
   // can always finish or retreat. Other sidewalks and jaywalking remain
   // physically open, with the ordinary vehicle collision solver.
-  waitForWalk(i:number,point:Point,ux:number,uz:number,radius:number){
+  waitForWalk(i:number,point:Point,ux:number,uz:number,radius:number,routeX=ux,routeZ=uz){
     for(const g of this.gates){
       const dx=point.x-g.site.centre.x,dz=point.z-g.site.centre.z;
       const across=dx*g.nx+dz*g.nz,along=dx*g.nz-dz*g.nx;
       if(Math.abs(along)>crossingWidth/2+radius ||
         Math.abs(across)<g.width || Math.abs(across)>g.width+radius+.65 ||
-        Math.sign(across)*(ux*g.nx+uz*g.nz)>-.25 || g.stage==='walk')continue;
+        Math.min(Math.sign(across)*(ux*g.nx+uz*g.nz),Math.sign(across)*(routeX*g.nx+routeZ*g.nz))>-.25 || g.stage==='walk')continue;
       if(!g.pending&&g.stage!=='amber'&&g.stage!=='red'){
         g.pending=true;this.requests++;
       }
