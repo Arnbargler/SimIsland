@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.4.3](STAGE-2.4.3.md) adds point-to-point driving.** Click a vehicle, then a road or lot. The driver can use connecting streets, turn around at a clear dead end and choose another trip on arrival. The old circuit tests and [500-lot district](#try-the-full-district) are still available.
+**[Stage 2.5](STAGE-2.5.md) adds driveways and parking.** Follow a driver across a busy sidewalk, into a bay and back into traffic. If someone else gets there first, the driver looks elsewhere. Existing maps can use parking without redrawing the lots.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,14 +24,14 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Save any draft. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.4.3**. Choose **Mixed traffic → Course → Dead ends → Start new run**. Start with 24 vehicles and 1,000 walkers. This course enables **Point-to-point driving** automatically.
-2. Select a vehicle and click a road or lot. **Shift-click** to aim through traffic. Choose a point behind the driver and follow the turnaround. Watch the destination, distance remaining and trip count. A driver stops in the lane for two seconds before choosing the next trip. Parking comes in Stage 2.5.
-3. For your own map, choose **Current island** and tick **Point-to-point driving** in **Mixed traffic** or **Vehicles**. If needed, first load a saved map or replay with **E → Load map → Apply & restart** and set the seed separately in **G**. A rejected destination leaves the previous trip in place.
-4. Use **B** for stats and **Export replay** to save a run. See [destination tests and limits](STAGE-2.4.3.md).
+1. Save any draft. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.5**. Open **Mixed traffic → Course → Parking lab → Start new run**. Try 24 vehicles and 1,000 walkers. The course enables **Driveways & parking** and **Point-to-point driving**.
+2. Click a vehicle, enable **Follow** and **Shift-click a lot**. Watch the inspector as the driver finds a bay, parks for 15 simulated seconds, backs out and looks for a gap. Try sending two vehicles to one single driveway. A click on the road still requests a two-second roadside stop.
+3. For a saved island, use **E → Load map → Apply & restart** with a map or replay. Set the seed separately. Choose **Mixed traffic → Current island**, tick **Driveways & parking** and start the run. **E → Lot → Parking** sets the layout for new lots. [See sizes and placement rules](STAGE-2.5.md#lot-layouts).
+4. Press **B** for bay use, arrivals, departures, alternate lots, traffic and performance. **Export replay** captures the shared run. To revisit [road destinations and turnarounds](STAGE-2.4.3.md), choose **Dead ends** and clear **Driveways & parking**.
 
 ### Compare with circuit traffic
 
-1. Choose a course with a loop, such as **Road lab**, and clear **Point-to-point driving**. Select **Mixed traffic → Start new run**.
+1. Choose a course with a loop, such as **Road lab**, and clear **Driveways & parking** and **Point-to-point driving**. Select **Mixed traffic → Start new run**.
 2. With the default fleet, **ID 4** is the 6 m minibus and **ID 5** is the fire engine. The walkers have IDs **25–1024**. Press **J** to cycle through intersections or **V** to return to the vehicle. Click a vehicle or walker to follow it. Turn on **Collision** to compare vehicle corners and pedestrian bodies.
 3. Follow a driver at a busy crosswalk. Watch the **Waiting** count advance as walkers clear the road. **Inching** means the driver is moving at up to 3.6 km/h while people are still crossing. The driver can stop again if someone is in the way or resume normally if the crossing clears early. The optional **Stop at checkpoints for braking tests** setting is available in **Vehicles** only.
 4. Press **B** to toggle junction and performance stats. Click the blocker ID to follow a queue. Check **Yields**, **Resumes**, **Closest gap** and **Hits / overlaps**. Expand **More traffic stats** on short displays. **Export replay** captures the mixed run, recent interactions and server/browser performance. See [how to read a mixed replay](STAGE-2.3.md#replay-and-diagnostics).
@@ -94,6 +94,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. Stress two doors with 220 walkers and check ongoing throughput. |
 | `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
 | `npm run test:mixed` | Run 1,000 walkers and 24 vehicles on Road lab for three simulated minutes. Check body separation and replay. |
+| `MIXED_PARKING=1 MIXED_SECONDS=240 npm run test:soak` | Check entering, parking, reversing and merging among 1,000 walkers in [Parking lab](STAGE-2.5.md#repeatable-checks). |
 | `MIXED_DESTINATIONS=1 MIXED_SECONDS=240 npm run test:soak` | Exercise independent trips with 24 vehicles and 1,000 walkers on [Dead ends](STAGE-2.4.3.md#repeatable-checks). |
 | `MIXED_VEHICLES=48 npm run test:soak` | Run an hour of mixed traffic. Check waits, stops, detour targets, contacts and progress. [Reuse a replay map](STAGE-2.4.1.md#repeat-the-tests). |
 | `BENCH_LAYOUT=capacity BENCH_CLIENTS=2 npm run benchmark` | Run 500 lots, 500 vehicles and 1,000 walkers with two local observers. Verify delivery, replay, reachable lots and reported contacts. |
@@ -113,6 +114,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.5 driveways, bay choices and backing out](STAGE-2.5.md)
 - [Stage 2.4.3 vehicle destinations, dead ends and redirect tests](STAGE-2.4.3.md)
 - [Stage 2.4.1 pedestrian detours, the Crosswalk 4 incident and hour-long tests](STAGE-2.4.1.md)
 - [Stage 2.4 route choices, intersection priority, blocked exits and stress tests](STAGE-2.4.md)

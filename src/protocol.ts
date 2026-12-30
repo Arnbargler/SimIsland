@@ -83,6 +83,8 @@ export interface PedestrianStats {
 }
 
 export interface VehicleStats {
+  parking?: { spaces: number; occupied: number; parking: number; reversing: number;
+    arrivals: number; departures: number; alternatives: number };
   destinations?: { arrivals: number; redirects: number; excludedEnds: number };
   junctions?: { passed: number; yielding: number; blockedExits: number; committed: number };
   braking: number;
@@ -94,6 +96,8 @@ export interface VehicleStats {
 }
 
 export interface VehicleStatus {
+  parking?: { phase: 'approach' | 'entering' | 'parked' | 'reversing' | 'searching';
+    lot: number; space?: number; reason?: string };
   destination?: { label: string; manual: boolean };
   junction?: { id: string; turn: 'straight' | 'left' | 'right' | 'turnaround';
     state: 'approaching' | 'yielding' | 'exit blocked' | 'committed'; blocker?: number };

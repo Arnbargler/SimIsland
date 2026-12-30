@@ -28,6 +28,8 @@ const rank = { straight: 0, right: 1, left: 2, turnaround: 3 };
 // winding direction or percentage of a lap. At a merge or fork the
 // common lane extends into the corresponding half of its connector.
 function locate(d: Driver) {
+  const merge = d.plan.merge;
+  if (merge?.holding) return { link: merge.link, fraction: merge.fraction, offset: 0 };
   const p = d.pose.distance, { links, junctions } = d.plan.course;
   const k = junctions!.findIndex(j => j.end > p);
   const i = k < 0 ? (d.plan.course.open ? links!.length - 1 : 0) : k, turn = junctions![i];

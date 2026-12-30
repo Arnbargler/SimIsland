@@ -5,6 +5,7 @@ import {
 } from './map.js';
 import { corners, polygon } from './geometry.js';
 import { compileNetwork, pavementPoint, roadSections, roadStation } from './network.js';
+import { parkingLayouts, parkingSize } from './parkingLayout.js';
 import { pathMetrics } from './roadPath.js';
 import { crosswalkChange, distance as separation, roadProposal, type Piece } from './roadTools.js';
 import { snapRadius, streetTarget, type Span, type Target } from './streetDraft.js';
@@ -20,9 +21,10 @@ const guides = {
 };
 type Tool = keyof typeof guides;
 type Network = ReturnType<typeof compileNetwork>;
+type Layouts = ReturnType<typeof parkingLayouts>;
 type Preview = {
   map: IslandMap; label: string; area: Rect; erase?: boolean;
-  street?: Road; span?: Span; warning?: string; network?: Network;
+  street?: Road; lot?: Lot; span?: Span; warning?: string; network?: Network;
 };
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 const halfMetre = (n: number) => Math.round(n * 2) / 2;
@@ -69,7 +71,8 @@ function streetArea(road: Road, crossing?: number): Rect {
 }
 const reason = (e: unknown) => e instanceof Error ? e.message : 'Invalid map.';
 
-function lotPreview(map: IslandMap, p: Point, width: number, depth: number, setback: number, driveway: boolean): Preview | undefined {
+function lotPreview(map: IslandMap, p: Point, width: number, depth: number, setback: number,
+                    driveway: boolean, parking: Lot['parking']): Preview | undefined {
   const id = nextId(map.lots);
   let nearest: Preview | undefined, distance = Infinity;
   for (const road of map.roads) {
@@ -97,13 +100,14 @@ function lotPreview(map: IslandMap, p: Point, width: number, depth: number, setb
     const lot: Lot = { id, road: road.id, width, depth, side, offset };
     if (setback) lot.setback = setback;
     if (driveway) lot.driveway = true;
+    if (parking) lot.parking = parking;
     let area: Rect;
     try { area = lotGeometry(road, lot).footprint; }
     catch { continue; } // The requested frontage may not fit inside this bend.
     const d = Math.hypot(p.x - (area.minX + area.maxX) / 2, p.z - (area.minZ + area.maxZ) / 2);
     if (d >= distance || d > Math.hypot(width, depth) / 2 + 5) continue;
     distance = d;
-    nearest = { map: { ...map, lots: [...map.lots, lot] }, area,
+    nearest = { map: { ...map, lots: [...map.lots, lot] }, area, lot,
       label: `${width} × ${depth} m lot · Road ${road.id} · Offset ${offset} m` };
   }
   return nearest;
@@ -187,7 +191,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
         <label>Frontage (m) <input id="lot-width" type="number" min="6" max="500" step="0.5" value="36" required></label>
         <label>Depth (m) <input id="lot-depth" type="number" min="6" max="500" step="0.5" value="38" required></label>
         <label>Setback (m) <input id="lot-setback" type="number" min="0" max="100" step="0.5" value="0" required></label>
-        <label><input id="lot-driveway" type="checkbox">Driveway</label>
+        <label>Parking <select id="lot-parking" title="Auto fits spaces to the lot in parking mode. Each layout includes a driveway.">
+          <option value="">Auto</option><option value="none">None</option>
+          <option value="single">Single</option><option value="double">Double</option>
+          <option value="angled">Angled</option><option value="parallel">Parallel</option>
+        </select></label>
+        <label><input id="lot-driveway" type="checkbox">Driveway (walking &amp; circuits)</label>
       </div>
     </div>
     <div class="map-canvas">
@@ -220,10 +229,13 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const depthField = dialog.querySelector<HTMLInputElement>('#lot-depth')!;
   const setbackField = dialog.querySelector<HTMLInputElement>('#lot-setback')!;
   const drivewayField = dialog.querySelector<HTMLInputElement>('#lot-driveway')!;
+  const parkingField = dialog.querySelector<HTMLSelectElement>('#lot-parking')!;
+  const parkingChoice = () => (parkingField.value || undefined) as Lot['parking'];
   const lotFields = [widthField, depthField, setbackField];
   const tools = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-tool]'));
   const undo: IslandMap[] = [], redo: IslandMap[] = [];
   let draft: IslandMap, network: Network;
+  let parkingMode = false, draftLayouts: Layouts | undefined;
   let tool: Tool = 'pan';
   let hover: Point | undefined;
   let anchor: Target | undefined, apex: Point | undefined;
@@ -271,7 +283,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
     }
     if (tool === 'lot' && lotFields.every(f => f.validity.valid)) {
       return lotPreview(draft, p, widthField.valueAsNumber, depthField.valueAsNumber,
-        setbackField.valueAsNumber, drivewayField.checked);
+        setbackField.valueAsNumber, drivewayField.checked, parkingChoice());
     }
     if (tool === 'crossing' || tool === 'erase') return pickPreview(draft, network, p, tool === 'erase');
   }
@@ -306,6 +318,24 @@ export function createEditor(apply: (map: IslandMap) => void) {
     return change;
   }
 
+  // Explicit choices are visible while authoring any map. Auto follows the
+  // active scenario. Cache the draft's layout through pan and zoom.
+  function visibleLayouts(map: IslandMap, network: Network) {
+    if (!parkingMode && !map.lots.some(l => l.parking && l.parking !== 'none')) return;
+    const layouts = parkingLayouts(map, network);
+    if (!parkingMode) for (const lot of map.lots) if (!lot.parking) layouts.delete(lot.id);
+    return layouts;
+  }
+
+  function lotGuide() {
+    const kind = parkingChoice();
+    if (kind && kind !== 'none') {
+      const [width, depth] = parkingSize[kind];
+      return `Minimum ${width} × ${depth} m for ${kind} parking. Driveway included.`;
+    }
+    return kind === 'none' ? guides.lot : 'Auto fits parking to the lot in parking mode. ' + guides.lot;
+  }
+
   function draw() {
     if (!dialog.open || !w() || !h()) return;
     const proposal = hover && preview(hover);
@@ -316,7 +346,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
     ctx.save();
     ctx.translate(w() / 2 - x * zoom, h() / 2 - z * zoom);
     ctx.scale(zoom, zoom);
-    paint(ctx, show?.map ?? draft, show?.network ?? network, zoom);
+    const layouts = show ? visibleLayouts(show.map, show.network ?? network) : draftLayouts;
+    paint(ctx, show?.map ?? draft, show?.network ?? network, zoom, layouts);
+    if (show?.lot && (parkingMode || show.lot.parking)) {
+      const site = layouts?.get(show.lot.id);
+      show.label += site ? ` · ${site.kind} · ${plural(site.bays.length, 'space')}` : ' · No parking';
+    }
     if (proposal) {
       ctx.strokeStyle = warning || proposal.erase ? '#ff927c' : '#72ffcf';
       ctx.fillStyle = ctx.strokeStyle + '36';
@@ -351,7 +386,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       target?.road ? `Snap to road ${target.road.id}${target.end ? ' end' : ''}` :
       tool === 'roads' && !anchor && !snapField.checked ? 'Choose a start point. Snap is off.' :
       needApex ? 'Click a point the curve should pass through.' :
-      anchor ? 'Choose the road end. Right-click to go back.' : guides[tool];
+      anchor ? 'Choose the road end. Right-click to go back.' : tool === 'lot' ? lotGuide() : guides[tool];
     hint(warning || proposal?.label || help, !!warning);
     readout.hidden = tool !== 'roads' || !proposal?.street;
     if (tool === 'roads') {
@@ -394,6 +429,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   }
   for (const button of shapes) button.onclick = () => shape(button.dataset.shape as Piece);
   snapField.onchange = draw;
+  parkingField.onchange = draw;
 
   function choose(value: Tool) {
     tool = value;
@@ -410,6 +446,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   function update(map: IslandMap) {
     draft = map;
     network = compileNetwork(draft.roads);
+    draftLayouts = visibleLayouts(draft, network);
     dialog.querySelector('#map-count')!.textContent = mapSummary(map, network);
     action('save').disabled = !draft.roads.length;
     updateApply();
@@ -599,8 +636,9 @@ export function createEditor(apply: (map: IslandMap) => void) {
   new ResizeObserver(resize).observe(canvas);
   dialog.onclose = () => { loading++; drag = undefined; };
   return {
-    open(map: IslandMap) {
+    open(map: IslandMap, parking = false) {
       submitting(false);
+      parkingMode = parking;
       undo.length = redo.length = 0;
       tool = 'pan';
       shape('straight');
@@ -636,7 +674,7 @@ function trace(ctx: CanvasRenderingContext2D, r: Rect) {
 }
 
 // Paint in world metres using the same footprints as collision and navigation.
-function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, zoom: number) {
+function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, zoom: number, layouts?: Layouts) {
   // Fill adjacent tiles together to avoid antialias seams along bends.
   const band = (tiles: Rect[], color: string) => {
     ctx.beginPath();
@@ -673,9 +711,13 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, 
   for (const crossing of network.crossings) band(crossing.stripes, '#d7e5e5');
   for (const road of map.roads) {
     for (const lot of map.lots.filter(l => l.road === road.id)) {
-      const { footprint, pad, threshold, walk, drive } = lotGeometry(road, lot);
+      const site = layouts?.get(lot.id);
+      const { footprint, pad, threshold, walk, drive } = site?.frontage ?? lotGeometry(road, lot);
       box(footprint, '#214d4b', '#548984');
-      if (drive) box(drive, '#53676f');
+      if (site) {
+        for (const area of site.pavement) box(area, area === drive ? '#526d7b' : '#304350');
+        for (const bay of site.bays) box(bay.area, '#1b3445', '#b2cdd5');
+      } else if (drive) box(drive, '#53676f');
       box(walk, '#a2bec2');
       box(pad, '#456373', '#7293a1');
       box(threshold, '#b2fce0');

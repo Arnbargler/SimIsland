@@ -4,6 +4,8 @@ import { concatenate, lanePiece, roadGraph, sampleCourse, turnPiece, type DriveC
 import { overlaps } from './geometry.js';
 import { bounds, lotGeometry, type IslandMap } from './map.js';
 import { roadStation, streetPoint, type compileNetwork } from './network.js';
+import { parkingLayouts, type ParkingLayout } from './parkingLayout.js';
+import { parkingGate } from './parkingPath.js';
 import { sample } from './sample.js';
 import { addTurnarounds } from './turnaround.js';
 import { vehicles } from './turns.js';
@@ -21,14 +23,15 @@ interface Lane {
   exits: Map<string, Piece & { movement: Movement }>;
   group: number;
 }
-interface Target { lane: string; station: number; label: string }
+interface Target { lot?: number; lane: string; station: number; label: string }
 interface Graph {
+  parking?: Map<number, ParkingLayout>;
   lanes: Map<string, Lane>;
   seed: number;
   profile: number;
   excludedEnds: number;
   roads: IslandMap['roads'];
-  lots: { footprint: Rect; road: number; at: number; sign: number; label: string }[];
+  lots: { id: number; footprint: Rect; road: number; at: number; sign: number; label: string }[];
   targets: Target[][];
 }
 export interface Journey {
@@ -36,6 +39,7 @@ export interface Journey {
   variant: number;
   target: Target;
   manual: boolean;
+  alternative?: number;
 }
 
 // Partition by mutual reachability. An apparently legal turn into a road
@@ -104,6 +108,11 @@ function clicked(graph: Graph, variant: number, p: Point) {
   if (!Number.isFinite(p?.x) || !Number.isFinite(p.z) ||
       p.x < bounds.minX || p.x > bounds.maxX || p.z < bounds.minZ || p.z > bounds.maxZ) return;
   const lot = graph.lots.find(l => containsPadPoint(l.footprint, p.x, p.z));
+  if (lot && graph.parking) {
+    const target = graph.targets[variant].find(t => t.lot === lot.id);
+    if (!target) throw new Error('No safe parking approach to this lot for this vehicle. Choose another lot.');
+    return target;
+  }
   if (lot) return frontage(graph, variant, lot.road, lot.at, lot.sign, lot.label);
   let best = 12, result: Target | undefined;
   for (const road of graph.roads) {
@@ -118,7 +127,8 @@ function clicked(graph: Graph, variant: number, p: Point) {
   return result;
 }
 
-function buildGraph(map: IslandMap, network: Network, profile: number, seed: number, ends: Set<string>, variants: number) {
+function buildGraph(map: IslandMap, network: Network, profile: number, seed: number, ends: Set<string>, variants: number,
+                    parking?: Map<number, ParkingLayout>) {
   const { exits, reverse } = roadGraph(network);
   const lanes = new Map<string, Lane>();
   function piece(course: DriveCourse): Piece {
@@ -151,16 +161,29 @@ function buildGraph(map: IslandMap, network: Network, profile: number, seed: num
   }
   components(lanes);
   const graph: Graph = {
-    profile, seed, lanes, roads: map.roads, targets: [],
+    parking, profile, seed, lanes, roads: map.roads, targets: [],
     excludedEnds: network.passages.reduce((n, p) => n + Number(p.openStart) + Number(p.openEnd), 0) - ends.size,
     lots: map.lots.map(lot => {
       const road = map.roads.find(r => r.id === lot.road)!;
-      return { footprint: lotGeometry(road, lot).footprint, road: lot.road, at: lot.offset,
+      return { id: lot.id, footprint: lotGeometry(road, lot).footprint, road: lot.road, at: lot.offset,
         sign: road.axis === 'x' ? lot.side : -lot.side, label: 'Lot ' + lot.id };
     }),
   };
   for (let variant = 0; variant < variants; variant++) {
     const targets: Target[] = [];
+    if (parking) {
+      for (const site of parking.values()) for (const lane of lanes.values()) {
+        if (!lane.exits.size || lane.road !== site.road || lane.sign !== site.sign) continue;
+        const { course, crossings } = lane.paths[variant];
+        const station = parkingGate(site, course, profile);
+        if (station === undefined || crossings.some(c => station > c.entry - 1 && station < c.exit + 1)) continue;
+        targets.push({ lot: site.lot, label: 'Lot ' + site.lot, lane: lane.id, station });
+        break;
+      }
+      if (!targets.length) throw new Error('No reachable driveways for ' + vehicles[profile].name + '. Try Parking lab or give lots more space.');
+      graph.targets.push(targets);
+      continue;
+    }
     for (const lot of graph.lots) {
       const goal = frontage(graph, variant, lot.road, lot.at, lot.sign, lot.label);
       if (goal && lanes.get(goal.lane)!.exits.size) targets.push(goal);
@@ -257,15 +280,43 @@ function assemble(graph: Graph, variant: number, ids: string[], target: Target, 
 function automatic(graph: Graph, variant: number, from: string, at: number, id: number, trip: number,
                    queues: Map<string, number>) {
   const targets = graph.targets[variant], origin = graph.lanes.get(from)!;
+  // Give part of the initial fleet a nearby errand so that short runs
+  // exercise arrivals as well as cross-town driving.
+  if (graph.parking && trip === 0 && id % 3 === 1) {
+    const near = targets.filter(t => t.lane === from && t.station > at + 3).sort((a, b) => a.station - b.station)[0];
+    if (near) return assemble(graph, variant, [from], near, false);
+  }
   const first = Math.floor(sample(graph.seed, id, trip, 21) * targets.length);
   for (let i = 0; i < targets.length; i++) {
     const target = targets[(first + i) % targets.length];
-    if (graph.lanes.get(target.lane)!.group !== origin.group || target.lane === from) continue;
+    if (graph.lanes.get(target.lane)!.group !== origin.group || (target.lane === from &&
+        (!graph.parking || Math.abs(target.station - at) < 1))) continue;
     return assemble(graph, variant, shortest(graph, variant, from, at, target, queues), target, false);
   }
   // A short spur might have only one legal stopping area in its component.
   const same = targets.find(t => t.lane === from)!;
   return assemble(graph, variant, shortest(graph, variant, from, at + 1, same, queues), same, false);
+}
+
+// Choose another reachable frontage only after discovering the problem
+// at the first entrance. Nothing is claimed at the alternative either.
+export function alternativeJourney(plan: TripPlan, queues: Map<string, number>,
+                                   available: (site: ParkingLayout) => boolean) {
+  const { graph, variant, target } = plan.journey!;
+  const lane = graph.lanes.get(target.lane)!;
+  const choices = graph.targets[variant].filter(t => t.lot !== target.lot &&
+    graph.lanes.get(t.lane)!.group === lane.group);
+  const here = graph.parking!.get(target.lot!)!.origin;
+  const score = (t: Target) => {
+    const p = graph.parking!.get(t.lot!)!.origin;
+    return t.lane === target.lane && t.station > target.station ? t.station - target.station :
+      Math.hypot(p.x - here.x, p.z - here.z) + 60;
+  };
+  choices.sort((a, b) => score(a) - score(b));
+  const next = choices.find(t => available(graph.parking!.get(t.lot!)!)) ?? choices[0] ?? target;
+  const path = shortest(graph, variant, target.lane, target.station + 1, next, queues);
+  const trip = assemble(graph, variant, path, next, false);
+  return { ...trip, start: target.station, journey: { ...trip.journey, alternative: target.lot } };
 }
 
 export function nextJourney(plan: TripPlan, id: number, trip: number, queues: Map<string, number>) {
@@ -287,14 +338,15 @@ export function redirectJourney(plan: TripPlan, at: number, braking: number, poi
   return { ...assemble(graph, variant, [...prefix, ...rest], target, true, plan), start: at };
 }
 
-export function buildJourneys(map: IslandMap, network: Network, seed: number, count: number, profile: number) {
+export function buildJourneys(map: IslandMap, network: Network, seed: number, count: number, profile: number, enableParking?: boolean) {
   const ends = addTurnarounds(map, network);
+  const parking = enableParking ? parkingLayouts(map) : undefined;
   const graphs = new Map<number, Graph>();
   const space = startingSpace(), starts: Rect[] = [];
   const result = [];
   for (let i = 0; i < count; i++) {
     const model = profile === -1 ? i % vehicles.length : profile;
-    if (!graphs.has(model)) graphs.set(model, buildGraph(map, network, model, seed, ends, count > 1 ? 2 : 1));
+    if (!graphs.has(model)) graphs.set(model, buildGraph(map, network, model, seed, ends, count > 1 ? 2 : 1, parking));
     const graph = graphs.get(model)!;
     const variant = i % graph.targets.length;
     const candidates = [...graph.lanes.values()].filter(lane => lane.exits.size &&

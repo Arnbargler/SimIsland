@@ -31,7 +31,7 @@ function columns(length: number): Stations {
   return { x, z, distance, heading, curvature, offset, clearance, length };
 }
 
-function pack(points: DriveSample[]): Stations {
+export function pack(points: DriveSample[]): Stations {
   const result = columns(points.length);
   const { x, z, distance, heading, curvature, offset, clearance } = result;
   for (let i = 0; i < points.length; i++) {

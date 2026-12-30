@@ -83,6 +83,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           const { arrivals, redirects, excludedEnds } = v.destinations;
           console.log(`Destinations  arrivals ${arrivals}  redirects ${redirects}  excluded road ends ${excludedEnds}`);
         }
+        if (v.parking) {
+          const p = v.parking;
+          console.log(`Parking  ${p.occupied}/${p.spaces} occupied  ${p.parking} entering  ${p.reversing} reversing`);
+          console.log(`Parking trips  ${p.arrivals} arrivals  ${p.departures} departures  ${p.alternatives} alternatives`);
+          const selected = recording.inspection?.selected?.vehicle?.parking;
+          if (selected) {
+            const bay = selected.space === undefined ? '' : ' · P' + selected.space;
+            console.log(`Driver #${recording.focus}  ${selected.phase}  Lot ${selected.lot}${bay}` +
+              (selected.reason ? '  ' + selected.reason : ''));
+          }
+        }
         if (v.junctions) {
           const j = v.junctions;
           console.log(`Junctions  ${j.passed} cleared  ${j.committed} committed  ${j.yielding} yielding  ${j.blockedExits} exits blocked`);

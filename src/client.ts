@@ -1,5 +1,6 @@
 import { createEditor, mapSummary } from './editor.js';
 import { deadEndMap, district500, engineeringMap, fourWayMap, networkMap } from './map.js';
+import { parkingLabMap } from './parkingLayout.js';
 import { vehicles } from './turns.js';
 import type { DriveOptions } from './drive.js';
 import { createScene } from './scene.js';
@@ -16,6 +17,7 @@ const layout = el('layout') as HTMLSelectElement;
 const travel = el('travel') as HTMLSelectElement;
 const course = el('course') as HTMLSelectElement;
 const destinations = input('destinations');
+const parking = input('parking');
 const profile = el('profile') as HTMLSelectElement;
 const direction = el('direction') as HTMLSelectElement;
 const driveSettings = el('drive-settings') as HTMLFieldSetElement;
@@ -101,18 +103,23 @@ function overlays() {
   scene?.overlays(input('path').checked, input('collision').checked);
 }
 
+const phases = { approach: 'Approaching', entering: 'Pulling in', parked: 'Parked', reversing: 'Reversing', searching: 'Searching' };
+
 function status() {
   const crossing = vehicle?.crossing;
   const waitingFor = crossing && crossing.passed < crossing.target
     ? ` · ${crossing.passed}/${crossing.target}` : '';
   el('status').title = crossing ? `${crossing.passed} of ${crossing.target} walkers cleared since stopping. The driver still checks for a safe gap.` : '';
-  el('status').classList.toggle('visiting', visiting > 0);
+  const phase = vehicle?.parking?.phase;
+  el('status').classList.toggle('visiting', visiting > 0 || phase === 'parked');
   el('status').classList.toggle('stalled', stalled > 0);
   el('status').classList.toggle('braking', !!vehicle?.braking);
   show('status', visiting ? 'Visiting ' + wait(visiting) :
     stalled ? 'Stalled ' + wait(stalled) :
     paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) + waitingFor :
     crossing?.creeping && vehicle?.speed ? 'Inching' :
+    phase === 'parked' ? 'Parked' + (vehicle?.dwellTicks ? ' ' + wait(vehicle.dwellTicks) : '') :
+    phase && phase !== 'approach' ? phases[phase] :
     vehicle?.dwellTicks ? 'Stopped ' + wait(vehicle.dwellTicks) :
     yieldingTo || vehicle?.junction?.state === 'yielding' ? 'Yielding' : vehicle?.braking ? 'Braking' :
     selectedVehicle() ? 'Driving' : mixed || lotTrips ? 'Walking' : 'Moving');
@@ -146,12 +153,14 @@ button('watch-junction').onclick = () => {
 };
 button('fit').onclick = () => scene?.reset();
 button('island').onclick = () => scene?.island();
-button('edit').onclick = () => editor.open(islandMap);
+button('edit').onclick = () => editor.open(islandMap, !!drive?.parking);
 input('follow').onchange = () => scene?.follow(input('follow').checked);
 input('path').onchange = input('collision').onchange = overlays;
 
 function courseHelp() {
-  const routes = destinations.checked
+  const routes = parking.checked
+    ? 'Pick a lot to park. Drivers choose a bay on arrival and look elsewhere if full. Click a road for a brief stop.'
+    : destinations.checked
     ? (course.value === 'dead-ends' ? 'Dead ends require point-to-point driving.' : 'Drivers pick a new trip on arrival.') +
       ' Click a vehicle, then a road or lot to redirect it.'
     : input('network-routes').checked
@@ -178,9 +187,11 @@ function travelOptions() {
     }
   }
   driveSettings.hidden = driveSettings.disabled = !(carsOnly || together);
-  // The dead-end preset has no circuit. Keep the previous loop settings
-  // in the form so switching modes does not discard the user's choices.
-  destinations.disabled = course.value === 'dead-ends';
+  // The parking lab always exercises parking. All parking trips need
+  // point-to-point travel. Preserve the last circuit settings underneath.
+  parking.disabled = course.value === 'parking';
+  if (parking.disabled) parking.checked = true;
+  destinations.disabled = course.value === 'dead-ends' || parking.checked;
   if (destinations.disabled) destinations.checked = true;
   el('direction-field').hidden = direction.disabled = destinations.checked;
   el('network-routes-field').hidden = input('network-routes').disabled = destinations.checked;
@@ -191,7 +202,7 @@ function travelOptions() {
   input('population').max = carsOnly ? String(MAX_VEHICLES) : '1000';
   courseHelp();
 }
-layout.onchange = travel.onchange = course.onchange = destinations.onchange = travelOptions;
+layout.onchange = travel.onchange = course.onchange = destinations.onchange = parking.onchange = travelOptions;
 input('network-routes').onchange = courseHelp;
 function starting(pending: boolean) {
   button('restart').disabled = button('cancel').disabled = pending;
@@ -205,6 +216,7 @@ function settings(mode?: 'vehicles' | 'mixed') {
   travel.value = mode ?? (mixed ? 'mixed' : drive ? 'vehicles' : canVisit && (lotTrips || activeLayout !== 'island') ? 'lots' : 'free');
   course.value = 'current';
   destinations.checked = !!drive?.destinations;
+  parking.checked = !!drive?.parking;
   profile.value = String(drive?.profile ?? -1);
   direction.value = String(drive?.direction ?? 0);
   input('cruise').value = String(drive?.speed ?? 40);
@@ -228,12 +240,14 @@ el('configure').oninput = () => { el('settings-error').hidden = true; };
 el('configure').onsubmit = event => {
   event.preventDefault();
   const driving = !driveSettings.disabled;
-  const routing = destinations.checked ? { destinations: true, direction: 0, network: true, stops: false }
+  const routing = destinations.checked
+    ? { destinations: true, direction: 0, network: true, stops: false, ...(parking.checked && { parking: true }) }
     : { direction: Number(direction.value), network: input('network-routes').checked,
       stops: travel.value === 'vehicles' && input('test-stops').checked };
   const map = !driving || course.value === 'current' ? islandMap :
     course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() :
-    course.value === 'dead-ends' ? deadEndMap() : course.value === 'district-500' ? district500() : networkMap();
+    course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
+    course.value === 'district-500' ? district500() : networkMap();
   starting(true);
   el('settings-error').hidden = true;
   send('reset', { scenario: { version: 2, layout: layout.value,
@@ -296,18 +310,30 @@ function resetInspector() {
   show('trips-label', driving && !drive?.stops && !drive?.destinations ? 'Checkpoints' : 'Trips completed');
   el('remaining-row').hidden = !driving || !drive?.destinations;
   el('instruments').hidden = el('vehicle-details').hidden = !driving;
-  el('junction-row').hidden = !driving || !drive?.network;
   junctionStatus();
+  parkingStatus();
   el('last-stop-row').hidden = !drive?.stops;
   for (const id of ['speed', 'steering', 'offset', 'heading', 'remaining', 'clearance', 'stop-distance', 'last-stop']) show(id, '—');
 }
 
 function junctionStatus(junction?: VehicleStatus['junction']) {
+  el('junction-row').hidden = !selectedVehicle() || !drive?.network || (!!drive.parking && !junction);
   const turningBack = junction?.turn === 'turnaround';
   show('junction-id', turningBack ? 'Dead end' : junction?.id.replace(/^join-(\d+)-(\d+)$/, 'Roads $1 & $2') ?? 'Junction');
   el('junction-id').title = junction ? 'Junction ' + junction.id : '';
   show('junction-state', junction ? `${turningBack ? 'U-turn' : junction.turn} · ${junction.state}` : '—');
   el('junction-row').classList.toggle('waiting', junction?.state === 'yielding' || junction?.state === 'exit blocked');
+}
+
+function parkingStatus(p?: VehicleStatus['parking']) {
+  const offRoad = p && p.phase !== 'approach' && p.phase !== 'searching';
+  el('parking-row').hidden = !p;
+  el('parking-reason').hidden = !p?.reason;
+  el('offset-field').hidden = el('clearance-row').hidden = !!offRoad;
+  if (!p) return;
+  show('parking-phase', phases[p.phase]);
+  show('parking-space', p.space === undefined ? 'Bay chosen on arrival' : `Lot ${p.lot} · P${p.space}`);
+  show('parking-reason', p.reason ?? '');
 }
 
 function instruments(v: VehicleStatus) {
@@ -319,6 +345,7 @@ function instruments(v: VehicleStatus) {
   show('steering', v.steering.toFixed(1) + '°');
   show('offset', v.offset.toFixed(2) + ' m');
   junctionStatus(v.junction);
+  parkingStatus(v.parking);
   // Convert angles clockwise from +X into conventional bearings clockwise from north.
   const bearing = (Math.round(v.heading + 90) + 360) % 360;
   show('heading', v.destination ? `${bearing}°` : `${bearing}° · ${v.direction === 1 ? 'Clockwise' : 'Counterclockwise'}`);
@@ -361,6 +388,15 @@ function stats(s: Stats) {
       const target = v.destinations ? 'destination' : drive?.stops ? 'stop' : 'checkpoint';
       el('completed').title = `${s.distinctArrivals} of ${fleetCount} vehicles have reached a ${target}`;
       show('visiting', v.stopped);
+    }
+    if (v.parking) {
+      const p = v.parking;
+      show('parking-usage', fmt.format(p.occupied) + ' / ' + fmt.format(p.spaces));
+      show('alternatives', fmt.format(p.alternatives));
+      show('entering', fmt.format(p.parking));
+      show('reversing', fmt.format(p.reversing));
+      show('parking-arrivals', fmt.format(p.arrivals));
+      show('departures', fmt.format(p.departures));
     }
     if (v.destinations) {
       show('redirects', fmt.format(v.destinations.redirects));
@@ -486,7 +522,8 @@ function receive(message: ServerMessage) {
       drive = message.scenario.drive;
       const driving = !!drive;
       lotTrips = (mixed || message.scenario.travel === 'lots') && !!map && map.lots.length >= 2;
-      prompt = drive?.destinations ? 'Select a vehicle, then a road or lot · Shift-click through traffic' :
+      prompt = drive?.parking ? 'Select a vehicle, then a lot to park · Shift-click through traffic' :
+        drive?.destinations ? 'Select a vehicle, then a road or lot · Shift-click through traffic' :
         driving ? 'Click to follow · Drag to detach · Scroll to zoom' :
         lotTrips ? 'Click a dot to see its route · Double-click to zoom · Drag to pan' :
         'Click a shape, then its destination · Scroll to zoom · Drag to pan';
@@ -523,12 +560,13 @@ function receive(message: ServerMessage) {
       document.body.classList.toggle('driving', driving);
       document.body.classList.toggle('mixed', mixed);
       document.body.classList.toggle('destinations', !!drive?.destinations);
+      document.body.classList.toggle('parking', !!drive?.parking);
       input('follow').checked = driving;
       el('follow-setting').hidden = !driving;
       scene?.dispose();
       try {
         scene = createScene(el('board'), message.world, count, select, drive?.destinations || (!lotTrips && !driving) ? move : undefined,
-          following => { input('follow').checked = following; });
+          following => { input('follow').checked = following; }, !!drive?.parking);
       } catch (error) {
         scene = undefined;
         console.error(error);
@@ -545,11 +583,13 @@ function receive(message: ServerMessage) {
       show('visiting-label', driving && !mixed ? 'At stop' : 'Visiting');
       el('vehicle-stats').hidden = !driving;
       el('destination-stats').hidden = !drive?.destinations;
+      el('parking-summary').hidden = el('parking-stats').hidden = !drive?.parking;
       el('junction-stats').hidden = el('performance').hidden || !drive?.network;
       el('junction-blocked').classList.remove('active');
       el('vehicle-trips-row').hidden = el('traffic-stats').hidden = !mixed;
       show('vehicle-trips-label', drive?.destinations ? 'Vehicle trips' : 'Checkpoints');
       el('vehicle-trips-row').title = drive?.destinations ? 'Destinations reached by all vehicles' : 'Checkpoints passed by all vehicles';
+      show('stop-label', drive?.parking ? 'To stop' : 'Stopping distance');
       show('clearance-label', mixed ? 'Min kerb' : 'Minimum clearance');
       show('marked-label', mixed ? 'Marked' : 'Marked crossings');
       show('unmarked-label', mixed ? 'Unmarked' : 'Unmarked crossings');
@@ -561,7 +601,7 @@ function receive(message: ServerMessage) {
         drive?.destinations ? 'Vehicle trips' : driving && !drive?.stops ? 'Checkpoints passed' : 'All completed trips');
       const size = map ? mapSummary(map) : `${maxX - minX} × ${maxZ - minZ} m`;
       if (drive) direction.value = String(activeVehicles === 1 && drive.direction === 0 ? 1 : drive.direction);
-      const detail = drive?.destinations ? `Point-to-point · ${drive.speed} km/h` :
+      const detail = drive?.destinations ? `${drive.parking ? 'Parking' : 'Point-to-point'} · ${drive.speed} km/h` :
         drive ? `${drive.speed} km/h · ${direction.selectedOptions[0].text} · ${drive.network ? 'Network' : 'Single loop'}` : size;
       show('scenario', `${detail} · Seed ${seed}`);
       el('scenario').title = size;
@@ -575,6 +615,7 @@ function receive(message: ServerMessage) {
       el('goal').title = '';
       for (const id of ['fps', 'received', 'gap', 'moving', 'visiting', 'off-pavement', 'crossings', 'unmarked', 'arrivals', 'completed',
         'blocked', 'goal', 'trips', 'position', 'blocker', 'braking', 'max-speed', 'min-clearance', 'swept', 'safety',
+        'parking-usage', 'alternatives', 'entering', 'reversing', 'parking-arrivals', 'departures',
         'junction-passed', 'junction-committed', 'junction-yielding', 'junction-blocked', 'redirects', 'excluded-ends',
         'driving', 'vehicle-trips', 'yielding', 'waiting-walkers', 'yields', 'resumes', 'creeps', 'closest', 'impacts']) show(id, '—');
       updateBlocker(0);

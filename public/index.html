@@ -16,7 +16,7 @@
       <path fill="currentColor" d="M1 12 18 3l17 9-17 9z"/>
       <path fill="none" stroke="currentColor" stroke-width="3" d="m2 18 16 8.5L34 18M2 24l16 8.5L34 24"/>
     </svg>
-    <strong>SimIsland</strong><span class="stage">Stage 2.4.3</span>
+    <strong>SimIsland</strong><span class="stage">Stage 2.5</span>
     <span id="connection">Connecting</span>
     <button id="edit" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/></svg>Map editor <kbd>E</kbd></button>
     <button id="vehicles" disabled title="Set up a vehicle run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10l2-6h12l2 6M3 11l1-1h16l1 1v7H3zM1 9l3 1m16 0 3-1M5 18v2m14-2v2M6 14h2m8 0h2"/></svg>Vehicles</button>
@@ -62,16 +62,22 @@
         <div id="instruments" hidden>
           <div>Speed<output id="speed">—</output></div>
           <div title="Front wheel angle, positive to the right">Steering<output id="steering">—</output></div>
-          <div title="Distance from lane centre, positive to the right">Lane offset<output id="offset">—</output></div>
+          <div id="offset-field" title="Distance from lane centre, positive to the right">Lane offset<output id="offset">—</output></div>
         </div>
         <div class="row"><span>Position</span><output id="position">—</output></div>
         <div class="row"><span class="target" id="goal-label">Destination</span><output id="goal">—</output></div>
         <div id="vehicle-details" hidden>
-          <div class="row" id="remaining-row" hidden><span>Distance left</span><output id="remaining">—</output></div>
+          <div class="parking-details">
+            <div class="row" id="remaining-row" hidden><span>Distance left</span><output id="remaining">—</output></div>
+            <div class="row" title="Predicted distance to stop under service braking at the current speed"><span id="stop-label">Stopping distance</span><output id="stop-distance">—</output></div>
+          </div>
+          <div class="row" id="parking-row" hidden><span id="parking-phase">Parking</span><output id="parking-space">—</output></div>
+          <div id="parking-reason" hidden></div>
           <div class="row" id="junction-row" hidden><span id="junction-id">Junction</span><output id="junction-state">—</output></div>
-          <div class="row"><span>Heading</span><output id="heading">—</output></div>
-          <div class="row"><span>Kerb clearance</span><output id="clearance">—</output></div>
-          <div class="row" title="Predicted distance to stop under service braking at the current speed"><span>Stopping distance</span><output id="stop-distance">—</output></div>
+          <div class="parking-details">
+            <div class="row"><span>Heading</span><output id="heading">—</output></div>
+            <div class="row" id="clearance-row"><span>Kerb clearance</span><output id="clearance">—</output></div>
+          </div>
           <div class="row" id="last-stop-row" title="Measured braking distance and initial speed at the last stop"><span>Last stop</span><output id="last-stop">—</output></div>
         </div>
         <div class="trip-status">
@@ -94,6 +100,10 @@
         <div class="pair">
           <div class="row"><span id="completed-label">All completed trips</span><output id="completed">—</output></div>
           <div class="row" id="vehicle-trips-row" hidden><span id="vehicle-trips-label">Checkpoints</span><output id="vehicle-trips">—</output></div>
+        </div>
+        <div id="parking-summary" class="trip-status" hidden>
+          <div class="row" title="Includes vehicles pulling in, parked or reversing. The total counts bays this fleet can reach."><span>Bays in use</span><output id="parking-usage">—</output></div>
+          <div class="row" title="Times drivers looked for another place to park"><span>Alternatives</span><output id="alternatives">—</output></div>
         </div>
         <div id="junction-stats" hidden>
           <div class="trip-status">
@@ -124,6 +134,16 @@
         <button id="expand-stats" aria-expanded="false" aria-controls="traffic-extra">More traffic stats</button>
         <div id="traffic-extra">
           <div id="vehicle-stats" hidden>
+            <div id="parking-stats" hidden>
+              <div class="trip-status">
+                <div class="row"><span>Pulling in</span><output id="entering">—</output></div>
+                <div class="row"><span>Reversing</span><output id="reversing">—</output></div>
+              </div>
+              <div class="trip-status">
+                <div class="row" title="Completed parking manoeuvres"><span>Times parked</span><output id="parking-arrivals">—</output></div>
+                <div class="row" title="Completed departures from parking spaces"><span>Departures</span><output id="departures">—</output></div>
+              </div>
+            </div>
             <div class="trip-status" id="destination-stats" hidden>
               <div class="row" title="New destinations accepted from all observers"><span>Redirects</span><output id="redirects">—</output></div>
               <div class="row" title="Road ends unavailable for turning around"><span>Excluded ends</span><output id="excluded-ends">—</output></div>
@@ -198,6 +218,7 @@
             <option value="lab">Road lab</option>
             <option value="four-way">Four-way test</option>
             <option value="dead-ends">Dead ends</option>
+            <option value="parking">Parking lab</option>
             <option value="network">Road network</option>
             <option value="district-500">500-lot district</option>
           </select>
@@ -206,6 +227,7 @@
           <select id="profile"><option value="-1">Mixed fleet</option></select>
         </label>
         <label class="drive-option"><input id="destinations" type="checkbox" aria-describedby="course-help">Point-to-point driving</label>
+        <label class="drive-option"><input id="parking" type="checkbox" aria-describedby="course-help">Driveways &amp; parking</label>
         <label class="drive-option" id="network-routes-field"><input id="network-routes" type="checkbox" checked aria-describedby="course-help">Use connecting roads</label>
         <label id="direction-field">Direction
           <select id="direction">

@@ -243,7 +243,13 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
 #groups button { flex: 1; white-space: nowrap; font-size: 12px; padding: 6px }
 #groups button + button { flex: 1.2 }
 .drive-option { display: flex; align-items: center; cursor: pointer }
-#test-stops-field { grid-column: 1 / -1 }
+#test-stops-field { align-self: end; min-height: 36px; font-size: 13px }
+#test-stops-field input { flex-shrink: 0 }
+#parking-row output, #parking-usage { color: var(--mint) }
+#parking-reason { color: var(--gold); font-size: 12px }
+.parking .parking-details { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px }
+.parking-details .row { gap: 7px }
+#instruments:has(#offset-field[hidden]) { grid-template-columns: repeat(2, 1fr) }
 .drive-option input { width: 15px; margin: 0 2px 0 0 }
 .drive-option:has(:disabled), .drive-option input:disabled { cursor: default }
 #junction-row { gap: 8px }
@@ -257,8 +263,8 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
 .mixed #delays :is(#stalled, #stall-label) { display: none }
 #expand-stats { display: none; background: transparent; border: 0; padding: 4px 0 1px; font-size: 12px; color: var(--mint) }
 @media (min-width: 761px) and (max-height: 885px) {
-  .mixed #expand-stats { display: flex }
-  .mixed #expand-stats[aria-expanded=false] + #traffic-extra { display: none }
+  :is(.mixed, .parking) #expand-stats { display: flex }
+  :is(.mixed, .parking) #expand-stats[aria-expanded=false] + #traffic-extra { display: none }
 }
 #impacts.active { color: var(--gold) }
 @media (min-width: 761px) {

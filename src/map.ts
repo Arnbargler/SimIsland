@@ -1,4 +1,5 @@
 import type { Rect } from './world.js';
+import { parkingLayouts, parkingSize, type ParkingKind } from './parkingLayout.js';
 import { readPath } from './roadPath.js';
 import { pathRoad, compileNetwork, crossingWidth, maxBend, roadGeometry, type Road } from './network.js';
 import { lotGeometry, validateLots, type Lot } from './lots.js';
@@ -225,10 +226,26 @@ export function validateMap(input: unknown): IslandMap {
     if (l.setback !== undefined && l.setback !== 0) lot.setback = metres(l.setback, 'Lot setback', 0, 100);
     if (l.driveway !== undefined && typeof l.driveway !== 'boolean') throw new Error('Driveway must be true or false.');
     if (l.driveway) lot.driveway = true;
+    if (l.parking === 'none') lot.parking = 'none';
+    else if (l.parking !== undefined) {
+      if (typeof l.parking !== 'string' || !Object.hasOwn(parkingSize, l.parking)) throw new Error('Unknown parking layout.');
+      lot.parking = l.parking as ParkingKind;
+      const [width, depth] = parkingSize[lot.parking];
+      if (lot.width < width || lot.depth < depth) {
+        throw new Error('Choose at least ' + width + ' × ' + depth + ' m for ' + lot.parking + ' parking.');
+      }
+    }
     lots.push(lot);
   }
   lots.sort((a, b) => a.id - b.id);
   validateLots(roads, lots, bounds, network);
+  const specified = lots.filter(l => l.parking && l.parking !== 'none');
+  if (specified.length) {
+    const layouts = parkingLayouts({ version: 1, roads, lots }, network);
+    for (const l of specified) if (!layouts.has(l.id)) {
+      throw new Error('Lot ' + l.id + ' needs clear access for its parking entrance. Move it away from crossings or obstructions.');
+    }
+  }
   return { version: 1, roads, lots };
 }
 

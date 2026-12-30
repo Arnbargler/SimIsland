@@ -1,3 +1,4 @@
+import { parkingLayouts } from './parkingLayout.js';
 import { addTurnarounds } from './turnaround.js';
 import { compileWalks, compileGround, pedestrianRadius } from './walking.js';
 import { createHash } from 'node:crypto';
@@ -73,7 +74,8 @@ export function compileIsland(s: Scenario, sample: Sample, legacyLotReplay = fal
   const network = compileNetwork(map.roads);
   if (s.drive?.destinations) addTurnarounds(map, network);
   const { barriers, passages, surfaces, guides } = network;
-  const lots = map.lots.map(l => lotGeometry(map.roads.find(r => r.id === l.road)!, l));
+  const parking = s.drive?.parking ? parkingLayouts(map) : undefined;
+  const lots = map.lots.map(l => parking?.get(l.id)?.frontage ?? lotGeometry(map.roads.find(r => r.id === l.road)!, l));
   const id = createHash('sha256').update(JSON.stringify(map)).digest('hex');
   const ground = s.travel && compileGround(map, network, lots);
   if (visiting && ground) {

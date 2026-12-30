@@ -25,6 +25,20 @@ function body(p: DriveSample, profile: number, box: Box = { x: 0, z: 0, cos: 0, 
   return box;
 }
 
+// Express the same physical box with its axis pointing in the direction of
+// travel. The leading edge and flank lookahead then work in either gear.
+function travelBox(p: DriveSample, profile: number, reversing: boolean, reuse?: Box) {
+  const box = body(p, profile, reuse);
+  if (reversing) {
+    box.cos = -box.cos;
+    box.sin = -box.sin;
+    const nose = box.front;
+    box.front = box.back;
+    box.back = nose;
+  }
+  return box;
+}
+
 function sweptBox(rect: Rect): Box {
   const [a, b, c] = rect.outline!;
   const length = Math.hypot(b.x - a.x, b.z - a.z);
@@ -236,7 +250,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     // Give pedestrians room to move away from a passing flank or a
     // closing front corner. Use the accepted pose, so a parked vehicle
     // exerts no pressure. Ignore vehicles receding behind the walker.
-    const box = body(d.pose, d.plan.profile);
+    const box = travelBox(d.pose, d.plan.profile, d.plan.manoeuvre === 'reversing');
     for (const j of this.nearby[i]) {
       const x = this.crowd.x[j] - box.x, z = this.crowd.z[j] - box.z;
       const along = x * box.cos + z * box.sin;
@@ -249,6 +263,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       const front = Math.max(0, along - box.front - d.speed * .45);
       const gap = Math.hypot(front, Math.max(0, across)) - this.radius;
       if (gap >= facingGap + easeDistance || gap >= (this.retreats[j]?.gap ?? Infinity)) continue;
+      // A parking turn yields to the footpath. Do not steer a walker off
+      // the sidewalk alongside the turning nose or the reversing tail.
+      if (d.plan.manoeuvre && inside(this.crowd.arena.ground!.preferred, this.crowd.x[j], this.crowd.z[j])) continue;
       const sign = Math.sign(side) || 1;
       this.retreats[j] = { vehicle: i + 1, nx: -box.sin * sign, nz: box.cos * sign, gap };
     }
@@ -310,9 +327,9 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     }
   }
 
-  // Reuse a conservative bound for successive previews on a forward-only
-  // trip. A new course automatically invalidates it. Each interval includes
-  // the axle translation, interpolation bow and the far corner's rotation.
+  // Both drive and reverse advance their own path station. Reuse the bound
+  // until a new course replaces it. Each interval includes translation,
+  // interpolation bow and the far corner's rotation.
   private nearCourse(i: number, reach: number) {
     const { plan, pose, segment } = this.fleet.drivers[i];
     const { course, profile } = plan;
@@ -356,9 +373,11 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       if ((c.x[j] - pose.x) ** 2 + (c.z[j] - pose.z) ** 2 < range) near.push(j);
     }
     this.limits[i] = this.crossingLimit(i, stopping);
-    if (!near.length || (plan.journey && !this.nearCourse(i, reach))) return;
+    if (plan.manoeuvre === 'parked' || !near.length || (plan.journey && !this.nearCourse(i, reach))) return;
     // Also look along the actual turning envelope, including jaywalkers.
-    const interval = .4;
+    // Check the complete swing of both ends during a parking turn, including
+    // the final fraction of a sample next to a sidewalk or occupied bay.
+    const parking = !!plan.manoeuvre, interval = parking ? .1 : .4;
     const preview = this.preview;
     const cursor = { index: d.segment };
     // Bound the complete preview, including outward swing on bends.
@@ -366,13 +385,18 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     // position to the maximum two-second projection misses that region.
     let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
     let k = 0;
-    for (; k * interval <= reach; k++) {
-      const at = k * interval;
+    // A slow reverse quickly reaches its speed cap.
+    // Forecast the remaining distance at that speed.
+    const atCruise = parking ? Math.max(0, (plan.cruise ** 2 - speed ** 2) / (2 * plan.acceleration)) : Infinity;
+    const last = parking ? Math.ceil(reach / interval) * interval : reach;
+    for (; k * interval <= last; k++) {
+      const at = parking ? Math.min(reach, k * interval) : k * interval;
       const point = k ? sampleCourse(plan.course, pose.distance + at, cursor) : pose;
-      const time = Math.min(2, 2 * at / Math.max(.01, speed + Math.sqrt(speed ** 2 + 2 * plan.acceleration * at)));
-      const box = body(point, plan.profile, preview[k]?.box);
+      const time = Math.min(2, at > atCruise ? (plan.cruise - speed) / plan.acceleration + (at - atCruise) / plan.cruise
+        : 2 * at / Math.max(.01, speed + Math.sqrt(speed ** 2 + 2 * plan.acceleration * at)));
+      const box = travelBox(point, plan.profile, plan.manoeuvre === 'reversing', preview[k]?.box);
       if (k === preview.length) preview.push({ box, at, time });
-      else preview[k].time = time;
+      else { preview[k].at = at; preview[k].time = time; }
       const dx = box.half * Math.abs(box.sin), dz = box.half * Math.abs(box.cos);
       minX = Math.min(minX, box.x - dx + Math.min(-box.back * box.cos, box.front * box.cos));
       maxX = Math.max(maxX, box.x + dx + Math.max(-box.back * box.cos, box.front * box.cos));
@@ -389,7 +413,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       const initial = clearance(first, x, z, this.radius);
       const along = (x - first.x) * first.cos + (z - first.z) * first.sin;
       const flank = along <= first.front && along >= -first.back - this.radius;
-      const margin = Math.min(.12, .02 + speed * .02);
+      const margin = parking ? vehicleGap : Math.min(.12, .02 + speed * .02);
       const horizon = flank ? Math.max(stopping + 1, along + first.back + .5) : stopping + 1;
       let nearest = Infinity, closest = preview[0].box;
       let limit = Infinity, previous = Infinity;
@@ -397,8 +421,8 @@ export class Traffic implements FleetTraffic, RoadTraffic {
         const { box, at, time } = preview[n];
         const gap = clearance(box, x, z, this.radius);
         if (at <= horizon && gap < nearest) { nearest = gap; closest = box; }
-        // A committed driver needs room to finish braking. A walker
-        // outside that corridor can still move parallel to it or away.
+        // Match the walker's projection to the time the vehicle could
+        // actually reach this point, including the slower reversing speed.
         const effective = at > stopping + .8
           ? Math.min(gap, clearance(box, x + time * HZ * velocity.x, z + time * HZ * velocity.z, this.radius))
           : gap;
@@ -407,6 +431,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
         if (effective < Math.min(margin, initial - 1e-7) && limit === Infinity) {
           const fraction = previous > margin && at > 0 ? (margin - effective) / (previous - effective) : 0;
           limit = Math.max(0, at - interval * fraction - .8);
+          if (parking && limit < .001) limit = 0;
         }
         previous = effective;
       }

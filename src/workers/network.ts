@@ -20,6 +20,7 @@ const files = new Map([
   ['/geometry.js', 'dist/src/geometry.js'],
   ['/lots.js', 'dist/src/lots.js'],
   ['/turns.js', 'dist/src/turns.js'],
+  ['/parkingLayout.js', 'dist/src/parkingLayout.js'],
   ['/turnaround.js', 'dist/src/turnaround.js'],
   ['/map.js', 'dist/src/map.js'],
   ['/editor.js', 'dist/src/editor.js'],
@@ -129,12 +130,13 @@ function parse(text: string): Request | null {
             if (drive !== undefined && (!Number.isInteger(drive?.profile) || !Number.isInteger(drive?.speed) ||
                 (drive.network !== undefined && typeof drive.network !== 'boolean') ||
                 (drive.destinations !== undefined && typeof drive.destinations !== 'boolean') ||
+                (drive.parking !== undefined && typeof drive.parking !== 'boolean') ||
                 !Number.isInteger(drive?.direction) || (drive.stops !== undefined && typeof drive.stops !== 'boolean'))) break;
             return { type, runId, scenario: { version: 2, count, layout, seed, map, ...(travel && { travel }),
               ...(travel === 'mixed' && { vehicleCount: scenario.vehicleCount }),
               ...(drive && { drive: { profile: drive.profile, speed: drive.speed, direction: drive.direction,
                 stops: drive.stops ?? false, ...(drive.network !== undefined && { network: drive.network }),
-                ...(drive.destinations && { destinations: true }) } }) } };
+                ...(drive.destinations && { destinations: true }), ...(drive.parking && { parking: true }) } }) } };
           } catch { break; }
         }
         return { type, runId, scenario: { version: 2, count, layout, seed } };

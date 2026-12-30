@@ -5,30 +5,34 @@ import { identify } from '../src/build.js';
 import { footprint } from '../src/drive.js';
 import { deadEndMap, engineeringMap } from '../src/map.js';
 import { clearTiles } from '../src/navigation.js';
+import { parkingLabMap } from '../src/parkingLayout.js';
 import { HZ } from '../src/protocol.js';
 import { Session } from '../src/session.js';
 import { Traffic } from '../src/traffic.js';
 
 // Exercise today's steering with the recorded island and seed. Playback
 // itself would select the old rules and reproduce the original gridlock.
-const { SIMISLAND_REPLAY, MIXED_NETWORK, MIXED_OUTPUT, MIXED_DESTINATIONS } = process.env;
+const { SIMISLAND_REPLAY, MIXED_NETWORK, MIXED_OUTPUT, MIXED_DESTINATIONS, MIXED_PARKING } = process.env;
 const source = SIMISLAND_REPLAY ? JSON.parse(readFileSync(SIMISLAND_REPLAY, 'utf8')) : undefined;
 assert.ok(MIXED_DESTINATIONS === undefined || MIXED_DESTINATIONS === '0' || MIXED_DESTINATIONS === '1');
-const destinations = MIXED_DESTINATIONS === '1';
-const { map, seed } = source ? source.scenario : { map: destinations ? deadEndMap() : engineeringMap(), seed: 42 };
-const vehicleCount = Number(process.env.MIXED_VEHICLES ?? 24);
+assert.ok(MIXED_PARKING === undefined || MIXED_PARKING === '0' || MIXED_PARKING === '1');
+const parking = MIXED_PARKING === '1';
+const destinations = parking || MIXED_DESTINATIONS === '1';
+const { map, seed } = source ? source.scenario : { map: parking ? parkingLabMap() : destinations ? deadEndMap() : engineeringMap(), seed: 42 };
+const vehicleCount = Number(process.env.MIXED_VEHICLES ?? (parking && source?.scenario.vehicleCount || 24));
 const seconds = Number(process.env.MIXED_SECONDS ?? 3600);
 assert.ok(map?.roads && Number.isInteger(seed), 'Supply an island replay with a map and seed');
 assert.ok(Number.isSafeInteger(seconds * HZ) && Number.isInteger(seconds) && seconds > 0);
 assert.ok(MIXED_NETWORK === undefined || MIXED_NETWORK === '0' || MIXED_NETWORK === '1');
 const network = MIXED_NETWORK === undefined ? destinations || vehicleCount > 12 : MIXED_NETWORK === '1';
 const world = generateArena({ version: 2, layout: 'island', map, seed, count: 1000, travel: 'mixed',
-  vehicleCount, drive: { profile: -1, direction: 0, speed: destinations ? source?.scenario.drive?.speed ?? 40 : 40, network, ...(destinations && { destinations }) } });
+  vehicleCount, drive: { profile: -1, direction: 0, speed: destinations ? source?.scenario.drive?.speed ?? 40 : 40,
+    network, ...(destinations && { destinations }), ...(parking && { parking }) } });
 const run = new Session(world), traffic = run.actors;
 assert.ok(traffic instanceof Traffic);
 const { fleet, crowd } = traffic;
 const build = identify();
-console.log(JSON.stringify({ ...build, seed, roads: map.roads.length, vehicleCount, network, destinations, seconds, revision: world.revision }));
+console.log(JSON.stringify({ ...build, seed, roads: map.roads.length, vehicleCount, network, destinations, parking, seconds, revision: world.revision }));
 
 // Once per simulated second, check active detour points against the actual
 // oriented bodies. A point inside a body is impossible even for a walker
@@ -55,11 +59,26 @@ for (let tick = 1; tick <= end; tick++) {
 
   const report = tick % (60 * HZ) === 0 || tick === source?.stopTick || tick === end;
   if (!report && tick % HZ) continue;
+  if (parking) {
+    const p = fleet.stats().parking!;
+    const inUse = new Set<string>();
+    for (let id = 1; id <= vehicleCount; id++) {
+      const visit = fleet.status(id).parking;
+      if (visit?.space === undefined) continue;
+      const bay = visit.lot + '/' + visit.space;
+      assert.ok(!inUse.has(bay), 'Two vehicles occupy bay ' + bay + ' at tick ' + tick);
+      inUse.add(bay);
+    }
+    assert.equal(p.occupied, inUse.size);
+    assert.equal(p.occupied, p.arrivals + p.parking - p.departures);
+    assert.ok(p.occupied <= p.spaces);
+  }
   const buried = buriedTargets(), progress = crowd.progress?.summary();
   maxBuried = Math.max(maxBuried, buried);
   maxStalled = Math.max(maxStalled, progress?.stalled ?? 0);
   if (!report) continue;
   console.log(JSON.stringify({ tick, seconds: sec(tick), moving: fleet.moving, ...(destinations ? { vehicleArrivals: fleet.completed } : { checkpoints: fleet.completed }),
+    ...(parking && { parking: fleet.stats().parking }),
     junctions: fleet.stats().junctions?.passed, arrivals: crowd.completed, stalled: progress?.stalled,
     longestStallS: progress && sec(progress.longestStallTicks), buried, maxBuried, maxStalled,
     worstDriverWaitS: sec(Math.max(...worst)), allStoppedS: sec(stopped), longestAllStoppedS: sec(longestStop) }));

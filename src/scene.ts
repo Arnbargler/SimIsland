@@ -1,3 +1,4 @@
+import { parkingLayouts } from './parkingLayout.js';
 import { addTurnarounds } from './turnaround.js';
 import * as THREE from 'three';
 import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './map.js';
@@ -33,7 +34,7 @@ function appendFace(points: Point[], y: number, positions: number[], indices: nu
 
 // Batch the static map into one mesh plus a shared lot-label atlas. Metre-scale
 // markings stay crisp up close without a kilometre-wide high resolution texture.
-function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<typeof compileNetwork>) {
+function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<typeof compileNetwork>, parking: boolean) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const tint = new THREE.Color();
   function fill(rect: Rect, color: number) {
@@ -52,8 +53,16 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
     for (const band of crossing.stripes) fill(band, 0xd7e5e5);
   }
 
+  // The simulation uses this same layout for entrances and collision
+  // walls. Share each local bay number across all lots in the text atlas.
+  const layouts = parking ? parkingLayouts(map) : undefined;
+  const badges = new Map<number, number>();
+  if (layouts) for (const site of layouts.values()) for (const { id } of site.bays) {
+    if (!badges.has(id)) badges.set(id, map.lots.length + badges.size);
+  }
   const atlas = document.createElement('canvas');
-  const cols = 8, rows = Math.max(1, Math.ceil(map.lots.length / cols));
+  const count = map.lots.length + badges.size;
+  const cols = Math.max(8, Math.ceil(count / 64)), rows = Math.max(1, Math.ceil(count / cols));
   atlas.width = cols * 192;
   atlas.height = rows * 64;
   const ink = atlas.getContext('2d')!;
@@ -62,31 +71,49 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
   ink.textAlign = 'center';
   ink.textBaseline = 'middle';
   const labels: number[] = [], uv: number[] = [];
-  map.lots.forEach((lot, i) => {
-    const road = roads.get(lot.road)!;
-    const { footprint, pad, threshold, walk, drive } = lotGeometry(road, lot);
-    fill(footprint, 0x548984);
-    fill(insetLot(footprint, .16), 0x214d4b);
-    fill(walk, 0x70858d);
-    if (drive) fill(drive, 0x49616b);
-    fill(pad, 0x7293a1);
-    fill(insetLot(pad, .25), 0x456373);
-    fill(threshold, 0xb2fce0);
+  function label(i: number, pad: Rect, maxWidth = 12) {
     const col = i % cols, row = Math.floor(i / cols);
-    ink.fillText('LOT ' + String(lot.id).padStart(2, '0'), col * 192 + 96, row * 64 + 32, 178);
     const x = (pad.minX + pad.maxX) / 2, z = (pad.minZ + pad.maxZ) / 2;
     // Keep the horizontal label within a rotated pad's inscribed circle.
     const ring = pad.outline;
-    const w = ring ? Math.min(12, ...[1, 3].map(i =>
+    const w = ring ? Math.min(maxWidth, ...[1, 3].map(i =>
       .45 * Math.hypot(ring[i].x - ring[0].x, ring[i].z - ring[0].z))) :
-      Math.min(12, (pad.maxX - pad.minX) * .55, pad.maxZ - pad.minZ);
+      Math.min(maxWidth, (pad.maxX - pad.minX) * .55, pad.maxZ - pad.minZ);
     const h = w / 3;
     const l = col / cols, r = (col + 1) / cols, t = 1 - row / rows, b = 1 - (row + 1) / rows;
     // Keep the ink below every walker, including visitors inside the pad.
     labels.push(x - w, .015, z - h, x - w, .015, z + h, x + w, .015, z + h,
                 x - w, .015, z - h, x + w, .015, z + h, x + w, .015, z - h);
     uv.push(l, t, l, b, r, b, l, t, r, b, r, t);
+  }
+
+  map.lots.forEach((lot, i) => {
+    const road = roads.get(lot.road)!;
+    const site = layouts?.get(lot.id);
+    const { footprint, pad, threshold, walk, drive } = site?.frontage ?? lotGeometry(road, lot);
+    fill(footprint, 0x548984);
+    fill(insetLot(footprint, .16), 0x214d4b);
+    if (site) {
+      // A lighter apron shows where pedestrians and drivers share the
+      // sidewalk. Numbering matches the inspector, including angled bays.
+      for (const area of site.pavement) fill(area, area === drive ? 0x526d7b : 0x304350);
+      for (const { area, id } of site.bays) {
+        fill(area, 0xb2cdd5);
+        fill(insetLot(area, .1), 0x1b3445);
+        label(badges.get(id)!, area, 1.75);
+      }
+    } else if (drive) fill(drive, 0x49616b);
+    fill(walk, 0x70858d);
+    fill(pad, 0x7293a1);
+    fill(insetLot(pad, .25), 0x456373);
+    fill(threshold, 0xb2fce0);
+    ink.fillText('LOT ' + String(lot.id).padStart(2, '0'), i % cols * 192 + 96, Math.floor(i / cols) * 64 + 32, 178);
+    label(i, pad);
   });
+  ink.font = 'bold 48px monospace';
+  ink.fillStyle = '#89d6e9';
+  for (const [id, i] of badges) ink.fillText('P' + id, i % cols * 192 + 96, Math.floor(i / cols) * 64 + 32, 178);
+
   const mesh = new THREE.BufferGeometry();
   mesh.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   mesh.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -110,7 +137,7 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
 
 export function createScene(host: HTMLElement, world: MapView, count: number,
                             select: (id: number) => void, move?: (point: Point | null) => void,
-                            followingChanged?: (following: boolean) => void) {
+                            followingChanged?: (following: boolean) => void, parking = false) {
   const { bounds: b, walls, map, vehicles } = world;
   // Vehicle IDs come first on the wire. The remaining IDs are circular
   // pedestrians and must retain their physical radius in a mixed run.
@@ -187,7 +214,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   scene.add(floor);
   const network = map && compileNetwork(map.roads);
   if (map && network && drivers && move) addTurnarounds(map, network);
-  const atlas = map && network && drawDistrict(scene, map, network);
+  const atlas = map && network && drawDistrict(scene, map, network, parking);
   const junctions = network?.nodes.filter(n => n.arms >= 3).sort((a, b) => b.arms - a.arms) ?? [];
   let nextJunction = 0;
   const fleet = vehicles && vehicleLayer(scene, vehicles);

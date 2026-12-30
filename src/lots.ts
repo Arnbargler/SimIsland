@@ -1,5 +1,6 @@
 import { extent, overlaps, polygon } from './geometry.js';
 import { crossingWidth, halfStreet, laneWidth, roadSections, pavementPoint, streetPoint, type compileNetwork, type Road } from './network.js';
+import type { ParkingKind } from './parkingLayout.js';
 import type { Point, Rect } from './world.js';
 
 export interface Lot {
@@ -11,6 +12,7 @@ export interface Lot {
   depth: number;
   setback?: number; // additional clearance beyond the nearest flush placement
   driveway?: boolean;
+  parking?: ParkingKind | 'none'; // Omitted lots use the size-based layout in parking mode.
 }
 
 // Use the road tangent at the entrance as the lot's local X axis.

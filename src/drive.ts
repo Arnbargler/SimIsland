@@ -14,6 +14,7 @@ export { driveCrossings, footprint, type DriveCrossing } from './roadSpace.js';
 export interface DriveOptions {
   profile: number; // -1 cycles through the catalogue.
   speed: number; // km/h
+  parking?: boolean;
   destinations?: boolean; // Independent lane-to-lane trips. Omitted by circuit replays.
   network?: boolean; // Use perimeter and block routes with junction priority.
   stops?: boolean; // Opt in to the brake test with scheduled two-second dwells.
@@ -25,6 +26,9 @@ interface Conflict { other: number; here: Turn; there: Turn }
 
 export interface TripPlan {
   journey?: Journey;
+  manoeuvre?: 'entering' | 'parked' | 'reversing';
+  // A vehicle turning across the kerb occupies the approach until clear.
+  merge?: { link: NonNullable<DriveCourse['links']>[number]; fraction: number; holding: boolean };
   profile: number;
   direction: 1 | -1;
   course: DriveCourse;
@@ -119,7 +123,10 @@ function junctionConflicts(plans: TripPlan[]) {
 export function compileDrive(s: Scenario, legacyStops = false): Arena {
   if (s.layout !== 'island' || s.count > MAX_VEHICLES) throw new Error(`Choose an island and 1–${MAX_VEHICLES} vehicles.`);
   if (s.drive?.network !== undefined && typeof s.drive.network !== 'boolean') throw new Error('Invalid route setting.');
-  const destinations = s.drive?.destinations;
+  const destinations = s.drive?.destinations, parking = s.drive?.parking;
+  if (parking !== undefined && (typeof parking !== 'boolean' || (parking && !destinations))) {
+    throw new Error('Parking requires point-to-point driving.');
+  }
   if (destinations !== undefined && typeof destinations !== 'boolean') throw new Error('Invalid destination setting.');
   if (destinations && (legacyStops || s.drive?.network === false || s.drive?.direction !== 0 || s.drive?.stops)) {
     throw new Error('Point-to-point driving needs both directions, connecting roads and no brake test.');
@@ -136,16 +143,16 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
   const stops = legacyStops || s.drive?.stops === true;
-  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }),
+  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }), ...(parking && { parking }),
     ...((network || s.drive?.network !== undefined) && { network }) };
   const { count, seed } = s;
   const scenario: Scenario = { version: 2, layout: 'island', count, seed, travel: 'vehicles', drive, map };
-  const revision = (destinations ? 'v2-destinations-' : legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
+  const revision = (parking ? 'v2-parking-' : destinations ? 'v2-destinations-' : legacyStops ? 'v2-drive-' : 'v2-traffic-') + createHash('sha256').update(JSON.stringify(scenario)).digest('hex');
   const fleet: TripPlan[] = [];
   const space = startingSpace();
   const roads = compileNetwork(map.roads);
   if (destinations) {
-    const journeys = buildJourneys(map, roads, seed, count, profile);
+    const journeys = buildJourneys(map, roads, seed, count, profile, parking);
     const starts = [], goals = [];
     for (const { model, course, start, journey, crossings } of journeys) {
       const [acceleration, deceleration, lateral] = dynamics[model];

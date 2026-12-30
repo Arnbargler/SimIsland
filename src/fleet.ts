@@ -1,6 +1,7 @@
 import type { Hash } from 'node:crypto';
 import { ahead, footprint, type TripPlan } from './drive.js';
 import { nextJourney, redirectJourney } from './destinations.js';
+import { Parking } from './parking.js';
 import { Junctions } from './junctions.js';
 import { sampleCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
@@ -122,7 +123,7 @@ function motion(d: Driver, speed: number, blocker: number, stopLine = Infinity) 
   const { samples } = course;
   let i = d.segment, clearance = samples.clearance[i], curve = Math.abs(samples.curvature[i]);
   // Include every crossed interval, even at the fastest cruise setting.
-  while (samples.distance[i + 1] <= pose.distance || samples.distance[i] > pose.distance) {
+  while ((i + 2 < samples.length && samples.distance[i + 1] <= pose.distance) || samples.distance[i] > pose.distance) {
     i = (i + 1) % (samples.length - 1);
     clearance = Math.min(clearance, samples.clearance[i]);
     curve = Math.max(curve, Math.abs(samples.curvature[i]));
@@ -133,7 +134,8 @@ function motion(d: Driver, speed: number, blocker: number, stopLine = Infinity) 
   const padding = (Math.hypot(nose, v.width / 2) + distance) * curve * distance;
   const heading = { x: Math.cos(d.pose.heading), z: Math.sin(d.pose.heading) };
   const sweep = vehicleBody(d.pose, heading, { ...v, width: v.width + 2 * padding,
-    front: v.front + distance + padding, rear: v.rear + padding });
+    front: v.front + (d.plan.manoeuvre === 'reversing' ? 0 : distance) + padding,
+    rear: v.rear + (d.plan.manoeuvre === 'reversing' ? distance : 0) + padding });
   return { pose, segment: i, speed: stop ? 0 : speed, distance, blocker, arrived, clearance, sweep };
 }
 
@@ -154,10 +156,12 @@ export class Fleet {
   private safetyStops = 0;
   private redirects = 0;
   private readonly junctions?: Junctions;
+  private readonly parking?: Parking;
   private readonly grid: TrafficGrid;
 
   constructor(plans: TripPlan[]) {
     this.drivers = plans.map(driver);
+    if (plans[0].journey?.graph.parking) this.parking = new Parking(this.drivers);
     if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers);
     this.x = Float64Array.from(this.drivers, d => d.pose.x);
     this.z = Float64Array.from(this.drivers, d => d.pose.z);
@@ -182,11 +186,11 @@ export class Fleet {
     return queues;
   }
 
-  private install(i: number, trip: ReturnType<typeof nextJourney>) {
+  private install(i: number, trip: ReturnType<typeof nextJourney> | TripPlan) {
     const d = this.drivers[i];
     // Only the route and its local station change. Preserve velocity,
     // odometer, brake history, blockers and the current physical pose.
-    d.plan = { ...d.plan, ...trip };
+    d.plan = 'profile' in trip ? trip : { ...d.plan, ...trip };
     d.pose = { ...d.pose, distance: trip.start };
     d.segment = trip.course.samples.distance.findIndex(at => at > trip.start) - 1;
     d.caps = limits(d.plan);
@@ -197,6 +201,7 @@ export class Fleet {
   redirect(entity: number, point: Point) {
     const d = this.drivers[entity - 1];
     if (!d?.plan.journey) throw new Error('Select a vehicle in point-to-point mode.');
+    if (d.plan.manoeuvre) throw new Error('Wait until the vehicle has returned to the road.');
     const trip = redirectJourney(d.plan, d.pose.distance, stopping(d.speed, d.plan.deceleration), point, this.queues());
     this.install(entity - 1, trip);
     this.redirects++;
@@ -214,7 +219,7 @@ export class Fleet {
     let j = d.segment;
     const preview = pose.distance + .5 * (free + speed) * dt;
     const next = course.open ? Math.min(preview, course.stops[0]) : preview % course.length;
-    while (course.samples.distance[j + 1] <= next || course.samples.distance[j] > next) j = (j + 1) % caps.length;
+    while ((j + 1 < caps.length && course.samples.distance[j + 1] <= next) || course.samples.distance[j] > next) j = (j + 1) % caps.length;
     const fraction = (next - course.samples.distance[j]) / (course.samples.distance[j + 1] - course.samples.distance[j]);
     const bend = Math.sqrt(caps[j] * (1 - fraction) + caps[(j + 1) % caps.length] * fraction);
     let target = Math.min(free, bend);
@@ -235,17 +240,18 @@ export class Fleet {
       const gap = this.junctions ? this.junctions.distance(i, k) - vehicles[plan.profile].wheelbase
         - vehicles[plan.profile].front - vehicles[leader.plan.profile].rear - 2 : leadGap(d, leader);
       if (gap > 80) continue;
-      const space = gap + stopping(leader.speed, leader.plan.deceleration);
+      const leadingSpeed = leader.plan.merge?.holding ? 0 : leader.speed;
+      const space = gap + stopping(leadingSpeed, leader.plan.deceleration);
       // A proportional headway controller otherwise creeps forever at
       // sub-millimetre gaps when a standing queue backs up.
-      const follow = !leader.speed && gap <= .001 ? 0 : leader.speed + (gap - speed) / 1.5;
+      const follow = !leadingSpeed && gap <= .001 ? 0 : leadingSpeed + (gap - speed) / 1.5;
       constrain(Math.min(approachSpeed(speed, space, deceleration), follow), k);
     }
 
     // A network uses one shared decision for all approaches. The single
     // loop test retains its original opposing-turn comparison.
     if (this.junctions) {
-      const limit = this.junctions.limit(i);
+      const limit = this.parking?.limit(i) ?? this.junctions.limit(i);
       if (limit) {
         stopLine = limit.gap;
         constrain(approachSpeed(speed, stopLine, deceleration), limit.entity - 1);
@@ -284,6 +290,7 @@ export class Fleet {
 
   step(traffic?: FleetTraffic) {
     this.grid.update();
+    this.parking?.prepare();
     this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
     // Include the whole sweep, even for a long vehicle turning at speed.
@@ -317,7 +324,7 @@ export class Fleet {
     }
     this.tick++;
     this.moving = 0;
-    const departing: number[] = [];
+    const departing: number[] = [], parkingChanges: number[] = [];
     for (const [i, d] of this.drivers.entries()) {
       const p = proposals[i];
       const trafficStop = !d.plan.stops && d.speed > 0 && p.speed === 0;
@@ -336,7 +343,11 @@ export class Fleet {
       this.headings[i] = p.pose.heading;
       this.braking[i] = Number(braking);
       this.blockedBy[i] = !p.speed && !p.arrived ? p.blocker : 0;
-      this.waitTicks[i] = this.blockedBy[i] ? this.waitTicks[i] + 1 : 0;
+      // Admission and aisle conflicts resolve after all drivers move.
+      // Carry a gate wait across ticks until that decision is known.
+      const atGate = d.plan.journey?.target.lot &&
+        ((!d.plan.manoeuvre && p.arrived) || (d.plan.manoeuvre === 'parked' && d.dwell === 1));
+      if (!atGate) this.waitTicks[i] = this.blockedBy[i] ? this.waitTicks[i] + 1 : 0;
       this.minClearance = Math.min(this.minClearance, p.clearance);
       this.maxSpeed = Math.max(this.maxSpeed, d.speed);
       if (d.speed > 0) this.moving++;
@@ -345,14 +356,35 @@ export class Fleet {
       }
       if (d.dwell) {
         if (--d.dwell === 0) {
-          if (d.plan.journey) departing.push(i);
+          if (d.plan.manoeuvre === 'parked') parkingChanges.push(i);
+          else if (d.plan.journey) departing.push(i);
           else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         }
       } else if (p.arrived) {
-        if (d.plan.stops) d.dwell = 2 * HZ;
+        if (this.parking && d.plan.journey!.target.lot) {
+          if (d.plan.manoeuvre !== 'entering') { parkingChanges.push(i); continue; }
+          this.parking.parked(i);
+          d.dwell = 15 * HZ;
+        } else if (d.plan.stops) d.dwell = 2 * HZ;
         else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         this.trips[i]++;
         this.completed++;
+      }
+    }
+    if (parkingChanges.length) {
+      const queues = this.queues();
+      for (const i of parkingChanges) {
+        const d = this.drivers[i], state = d.plan.manoeuvre;
+        const action = state === 'parked' ? this.parking!.reverse(i) :
+          state === 'reversing' ? this.parking!.leave(i, this.trips[i], queues) : this.parking!.enter(i, queues);
+        if (typeof action === 'number') {
+          this.blockedBy[i] = action;
+          this.waitTicks[i]++;
+          if (state === 'parked') d.dwell = 1;
+        } else {
+          this.waitTicks[i] = 0;
+          this.install(i, action);
+        }
       }
     }
     if (departing.length) {
@@ -383,8 +415,9 @@ export class Fleet {
     const { profile, direction, deceleration } = d.plan;
     const journey = d.plan.journey;
     return { ...(journey && { destination: { label: journey.target.label, manual: journey.manual } }),
+      ...(this.parking && { parking: this.parking.status(i) }),
       junction: this.junctions?.status(i), profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
-      steering: Math.atan(d.pose.curvature * vehicles[profile].wheelbase) * degrees, offset: d.pose.offset,
+      steering: Math.atan(d.pose.curvature * vehicles[profile].wheelbase) * degrees * (d.plan.manoeuvre === 'reversing' ? -1 : 1), offset: d.pose.offset,
       clearance: d.pose.clearance, braking: !!this.braking[i], stoppingDistance: stopping(d.speed, deceleration),
       remaining: remaining(d), dwellTicks: d.dwell, lastStop: d.lastStop };
   }
@@ -392,6 +425,7 @@ export class Fleet {
   stats(): VehicleStats {
     const graph = this.drivers[0].plan.journey?.graph;
     return { ...(this.junctions && { junctions: this.junctions.stats() }),
+      ...(this.parking && { parking: this.parking.stats() }),
       ...(graph && { destinations: { arrivals: this.completed, redirects: this.redirects, excludedEnds: graph.excludedEnds } }),
       braking: this.braking.reduce((sum, n) => sum + n, 0), stopped: this.drivers.filter(d => d.dwell).length,
       minClearance: this.minClearance, maxSpeed: this.maxSpeed * 3.6, sweptChecks: this.tick * this.drivers.length,
@@ -399,6 +433,8 @@ export class Fleet {
   }
 
   hashInto(hash: Hash) {
+    if (this.parking) hash.update(JSON.stringify([this.parking.decisions(),
+      this.drivers.map(d => d.plan.journey!.alternative)]));
     if (this.drivers[0].plan.journey) hash.update(JSON.stringify(this.drivers.map(({ plan }) =>
       [plan.journey!.target, plan.journey!.manual, plan.journey!.variant, plan.course.links!.map(l => l.id)])));
     if (this.junctions) hash.update(JSON.stringify(this.junctions.decisions()));

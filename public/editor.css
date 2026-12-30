@@ -107,7 +107,7 @@
   #editor .map-bar button svg { display: none }
   #editor #lot-size { display: grid; grid-template-columns: 1fr 1fr }
   #editor #lot-size label { justify-content: space-between }
-  #editor #lot-size label:last-child { justify-content: start }
+  #editor #lot-size label:last-child { grid-column: 1 / -1; justify-content: start }
 }
 @media (max-width: 374px) {
   #editor .map-head small { font-size: 12px }
