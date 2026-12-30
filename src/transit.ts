@@ -12,8 +12,8 @@ import type { Point } from './world.js';
 
 interface Leg { route:number; from:number; to:number }
 type Phase = TransitRider['phase'];
-interface Rider { person:number; legs:Leg[]; leg:number; phase:Phase; goal:Point; slot?:number; bus?:number; seat?:number; since:number; lot?:number }
-interface Service { car:number; route:BusRoute; passengers:Rider[]; nextDoor:number; stop?:number; boarding?:Rider }
+interface Rider { person:number; legs:Leg[]; leg:number; phase:Phase; goal:Point; slot?:number; stage?:number; bus?:number; seat?:number; since:number; lot?:number }
+interface Service { car:number; route:BusRoute; passengers:Rider[]; gathering:Rider[]; nextDoor:number; stop?:number; boarding?:Rider }
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.z-b.z);
 const seats=24;
 const doorInterval=HZ/2;
@@ -50,7 +50,7 @@ export class Transit {
     this.sites=new Map(busLayouts(map).map(s=>[s.stop.id,s]));
     this.routes=map.busRoutes!;
     this.riding=new Uint8Array(crowd.x.length+fleet.x.length);
-    this.services=fleet.drivers.flatMap((d,car)=>d.plan.journey?.service ? [{car,route:d.plan.journey.service.route,passengers:[],nextDoor:0}] : []);
+    this.services=fleet.drivers.flatMap((d,car)=>d.plan.journey?.service ? [{car,route:d.plan.journey.service.route,passengers:[],gathering:[],nextDoor:0}] : []);
     // The first resident associated with each public vehicle is its driver.
     // Private ownership already excluded service vehicles from its roster.
     for(const b of this.services){this.crowd.task(b.car,[this.point(b.car,2,-.48)],3);this.riding[this.id(b.car)-1]=1;}
@@ -96,7 +96,10 @@ export class Transit {
     for(let i=0;i<this.crowd.x.length;i++) if(i!==person&&!this.crowd.aboard(i)){
       const q=this.pos(i), dx=p.x-hull.x,dz=p.z-hull.z;
       const t=Math.max(0,Math.min(1,((q.x-hull.x)*dx+(q.z-hull.z)*dz)/(dx*dx+dz*dz)));
-      if(distance(q,{x:hull.x+dx*t,z:hull.z+dz*t})<2*a.radius+.04)return false;
+      // Use the same actual body diameter as the pedestrian sweep.
+      // Extra clearance here can mutually lock someone beside the door
+      // and the rider who would free the space by entering the bus.
+      if(distance(q,{x:hull.x+dx*t,z:hull.z+dz*t})<2*a.radius)return false;
     }
     return true;
   }
@@ -139,6 +142,9 @@ export class Transit {
       if(r.phase==='walking to stop'&&distance(this.pos(r.person),r.goal)<1e-7){
         r.phase='waiting';r.since=tick;this.crowd.task(r.person,[r.goal],2);
       }
+      if(r.phase==='approaching bus'&&distance(this.pos(r.person),r.goal)<1e-7){
+        r.phase='queued at door';this.crowd.task(r.person,[r.goal],2);
+      }
       if(r.phase==='transfer'&&distance(this.pos(r.person),r.goal)<1e-7){
         const stop=r.legs[r.leg].from,anchor=this.crowd.arena.walks!.stops!.find(e=>e.id===-stop)!;
         if(this.walkToStop(r,{node:anchor.node,lot:-stop}))this.transfers++;
@@ -162,9 +168,15 @@ export class Transit {
       const d=this.fleet.drivers[b.car];
       if(d.plan.manoeuvre!=='parked'){b.stop=undefined;continue;}
       const stop=d.plan.journey!.target.stop!;
-      if(b.stop!==stop){b.stop=stop;b.nextDoor=tick+HZ;}
+      if(b.stop!==stop){
+        b.stop=stop;b.nextDoor=tick+HZ;
+        // People see the arriving service and leave their shelter positions
+        // together. They can walk to the curb even while others alight.
+        this.gather(b);
+      }
       if(tick<b.nextDoor)continue;
       b.nextDoor=tick+doorInterval;
+      this.gather(b);
       const door=this.door(b);
       const exiting=b.passengers.find(r=>r.legs[r.leg].to===stop);
       if(exiting){
@@ -178,27 +190,63 @@ export class Transit {
         if(distance(this.pos(r.person),door)>1e-7)continue;
         if(!this.clearDoor(b,r.person,door)){this.blockedDoors++;continue;}
         let seat=0;while(b.passengers.some(p=>p.seat===seat))seat++;
-        r.seat=seat;r.bus=b.car;r.phase='riding';this.release(r);
+        r.seat=seat;r.bus=b.car;r.phase='riding';r.stage=undefined;this.release(r);
         b.passengers.push(r);this.crowd.task(r.person,[this.seat(b,r)],3);this.riding[this.id(r.person)-1]=1;
         this.boardings++;b.boarding=undefined;continue;
       }
       if(b.passengers.length>=busCapacity)continue;
-      const next=this.queue(b)[0];
+      // The first available rider at the curb gets the single door.
+      // Door order follows actual arrival instead of holding everyone
+      // at the bench until the previously selected person has boarded.
+      const next=b.gathering.filter(r=>r.phase==='queued at door')
+        .sort((a,c)=>distance(this.pos(a.person),door)-distance(this.pos(c.person),door)||a.since-c.since||a.person-c.person)[0];
       if(next){
-        next.phase='boarding';next.bus=b.car;next.goal=door;b.boarding=next;
-        // Join the door from the sidewalk, then cross the short gap to the hull.
+        b.gathering.splice(b.gathering.indexOf(next),1);
+        next.phase='boarding';next.goal=door;b.boarding=next;
         const site=this.sites.get(stop)!;
-        const pos=site.local(this.pos(next.person)), aisle=site.world(pos.x+.75,pos.z), walk=site.world(pos.x+.75,9.1);
-        const approach=site.world(site.local(door).x,8.7);
-        this.crowd.task(next.person,[{...aisle,passRadius:.1},{...walk,passRadius:.15},{...approach,passRadius:.2},door],1);
+        const pos=site.local(this.pos(next.person)), curb=site.local(door);
+        // Pass the waiting line on its sidewalk side. Leave the path
+        // immediately beside the door clear for exiting passengers.
+        const approach=site.world(curb.x,8.9);
+        this.crowd.task(next.person,[{...site.world(pos.x,8.9),passRadius:.15},{...approach,passRadius:.15},door],1);
       }
+    }
+  }
+
+  private gather(b:Service){
+    // Count seats released by passengers alighting here even before they
+    // reach the door. Only the group that can fit on this bus approaches;
+    // the overflow stays at the shelter for the next service. No seat is
+    // assigned until a passenger physically enters through the door.
+    const staying=b.passengers.filter(r=>r.legs[r.leg].to!==b.stop).length;
+    const available=busCapacity-staying-b.gathering.length-Number(!!b.boarding);
+    if(available<=0)return;
+    const site=this.sites.get(b.stop!)!,curb=site.local(this.door(b));
+    const used=new Set(b.gathering.map(r=>r.stage));
+    if(b.boarding)used.add(b.boarding.stage);
+    // Independent waiting points along the curb, downstream of the door.
+    // The continuous sidewalk and alighting corridor are still traversable
+    // by the ordinary collision solver; these aren't barriers.
+    const group=this.queue(b).slice(0,available);
+    for(const r of group){
+      let stage=0;while(used.has(stage))stage++;used.add(stage);
+      r.stage=stage;r.bus=b.car;r.phase='approaching bus';b.gathering.push(r);
+      const pos=site.local(this.pos(r.person)),aisleX=pos.x+.75;
+      const x=curb.x+1.35+stage*.85;
+      r.goal=site.world(x,8.1);
+      this.crowd.task(r.person,[
+        {...site.world(aisleX,pos.z),passRadius:.1},
+        {...site.world(aisleX,9.2),passRadius:.15},
+        {...site.world(x,9.2),passRadius:.15},
+        r.goal
+      ],1);
     }
   }
   private queue(b:Service){return [...this.riders.values()].filter(r=>r.phase==='waiting'&&r.legs[r.leg].from===b.stop&&r.legs[r.leg].route===b.route.id).sort((a,c)=>a.since-c.since||a.person-c.person);}
   ready(i:number){
     const b=this.services.find(s=>s.car===i)!;
     return b.stop!==undefined && this.fleet.tick>=b.nextDoor-doorInterval &&
-      !b.boarding && !b.passengers.some(r=>r.legs[r.leg].to===b.stop) &&
+      !b.boarding && !b.gathering.length && !b.passengers.some(r=>r.legs[r.leg].to===b.stop) &&
       (b.passengers.length===busCapacity||!this.queue(b).length);
   }
   sync(){
@@ -223,15 +271,15 @@ export class Transit {
     const b=this.services.find(b=>b.car===id-1);
     if(!b)return;
     const p=this.fleet.drivers[b.car].plan;
-    return {route:b.route.id,stop:p.journey!.target.stop!,phase:p.manoeuvre??'approach',capacity:busCapacity,driver:this.id(b.car),passengers:b.passengers.map(r=>this.id(r.person)),waiting:this.queue(b).length};
+    return {route:b.route.id,stop:p.journey!.target.stop!,phase:p.manoeuvre??'approach',capacity:busCapacity,driver:this.id(b.car),passengers:b.passengers.map(r=>this.id(r.person)),waiting:this.queue(b).length+b.gathering.length+Number(!!b.boarding)};
   }
   stats():TransitStats{
     const r=[...this.riders.values()];
-    return {buses:this.services.length,waiting:r.filter(r=>r.phase==='waiting').length,
-      walking:r.filter(r=>r.phase==='walking to stop'||r.phase==='walking onward'||r.phase==='transfer'||r.phase==='boarding').length,
+    return {buses:this.services.length,waiting:r.filter(r=>r.phase==='waiting'||r.phase==='queued at door').length,
+      walking:r.filter(r=>r.phase==='walking to stop'||r.phase==='walking onward'||r.phase==='transfer'||r.phase==='approaching bus'||r.phase==='boarding').length,
       aboard:this.services.reduce((n,b)=>n+b.passengers.length,0),boardings:this.boardings,alightings:this.alightings,transfers:this.transfers,completed:this.completed,
       fullDepartures:this.fullDepartures,blockedDoors:this.blockedDoors,arrivals:this.fleet.busBays!.arrivals,departures:this.fleet.busBays!.departures};
   }
   capture(){return {stats:this.stats(),vehicles:this.services.map(b=>this.vehicle(b.car+1)!),residents:[...this.riders.keys(),...this.services.map(b=>b.car)].map(i=>({id:this.id(i),state:this.person(this.id(i))!}))};}
-  hashInto(hash:Hash){hash.update(JSON.stringify([this.capture(),[...this.riders],this.services.map(b=>[b.car,b.stop,b.nextDoor,b.boarding?.person]),[...this.slots].map(([id,s])=>[id,[...s]])]));}
+  hashInto(hash:Hash){hash.update(JSON.stringify([this.capture(),[...this.riders],this.services.map(b=>[b.car,b.stop,b.nextDoor,b.gathering.map(r=>r.person),b.boarding?.person]),[...this.slots].map(([id,s])=>[id,[...s]])]));}
 }

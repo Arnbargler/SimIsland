@@ -46,9 +46,37 @@ test('transfers use a shared stop and disconnected services are not a journey',(
 
 test('two buses and through traffic: physical entry, full departure, onward walk, no impacts and deterministic replay',()=>{
   const run=new Session(structuredClone(generateArena(scenario()))), t=run.actors as Traffic;
-  let sawParked=false;
+  let sawParked=false, simultaneous=0, maxMovingGroup=0, approachDuringUnload=false, walkedDuringExit=false;
+  const phases=new Map<number,string>();
+  const lastBoarding=new Map<number,number>();
+  const previousPassengers=new Map<number,number[]>();
   for(let tick=0;tick<36000;tick++){
     run.step();
+    // Observe the real manager and walker state every tick, not just
+    // the eventual passenger count. A group must move in parallel while
+    // the door continues to admit people individually after unloading.
+    const residents=t.transit!.capture().residents;
+    for(const b of [1,2]){
+      const service=t.transit!.vehicle(b)!;
+      const approaching=residents.filter(r=>r.state.vehicle===b&&r.state.phase==='approaching bus');
+      simultaneous=Math.max(simultaneous,approaching.filter(r=>phases.get(r.id)!=='approaching bus').length);
+      const moving=approaching.filter(r=>{
+        const p=t.crowd.displacement(r.id-t.vehicleCount-1);
+        return Math.hypot(p.x,p.z)>0;
+      }).length;
+      maxMovingGroup=Math.max(maxMovingGroup,moving);
+      if(service.phase==='parked'&&approaching.length&&service.passengers.some(id=>t.transit!.person(id)!.to===service.stop))approachDuringUnload=true;
+      if(moving&&previousPassengers.get(b)?.some(id=>!service.passengers.includes(id)))walkedDuringExit=true;
+      previousPassengers.set(b,service.passengers);
+      const boarded=service.passengers.filter(id=>phases.get(id)!=='riding');
+      assert(boarded.length<=1,'one physical door per bus');
+      if(boarded.length){
+        assert(!service.passengers.some(id=>t.transit!.person(id)!.to===service.stop),'unload before boarding');
+        assert(tick-(lastBoarding.get(b)??-60)>=30,'one transfer per door service interval');
+        lastBoarding.set(b,tick);
+      }
+    }
+    for(const r of residents)phases.set(r.id,r.state.phase);
     if(tick%60!==0)continue;
     for(const [i,d] of t.fleet.drivers.entries()){
       const b=t.transit!.vehicle(i+1);
@@ -63,13 +91,13 @@ test('two buses and through traffic: physical entry, full departure, onward walk
     }
   }
   const s=t.transit!.stats();
-  assert(sawParked);assert(s.boardings>18);assert(s.alightings>10);assert(s.completed>0);assert(s.fullDepartures>0);assert(s.departures>=8);
+  assert(sawParked);assert(simultaneous>=2);assert(maxMovingGroup>=2);assert(approachDuringUnload);assert(walkedDuringExit);assert(s.boardings>18);assert(s.alightings>10);assert(s.completed>0);assert(s.fullDepartures>0);assert(s.departures>=8);
   assert.equal(t.stats().impacts,0);assert.equal(t.stats().overlaps,0);
   assert.equal(s.boardings-s.alightings,s.aboard);
   const capture=run.capture();assert.deepEqual(capture.transit,t.transit!.capture());
   // A short separate replay exercises the entire service roster and hash.
-  const short=new Session(generateArena(scenario()));for(let k=0;k<3600;k++)short.step();
-  assert.equal(verifyIncident(short.capture()).tick,3600);
+  const short=new Session(generateArena(scenario()));for(let k=0;k<7200;k++)short.step();
+  assert.equal(verifyIncident(short.capture()).tick,7200);
 });
 
 test('two services transfer residents at a shared stop alongside private owners',()=>{

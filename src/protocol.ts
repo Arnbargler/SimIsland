@@ -124,7 +124,7 @@ export interface OwnershipStats {
   blockedDoors: number;
 }
 export interface TransitRider {
-  phase: 'driving'|'walking to stop'|'waiting'|'boarding'|'riding'|'transfer'|'walking onward'|'visiting lot';
+  phase: 'driving'|'walking to stop'|'waiting'|'approaching bus'|'queued at door'|'boarding'|'riding'|'transfer'|'walking onward'|'visiting lot';
   route:number; from?:number; to?:number; vehicle?:number; seat?:number; lot?:number;
 }
 export interface TransitVehicle {
