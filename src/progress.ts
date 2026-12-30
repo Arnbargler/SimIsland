@@ -96,6 +96,8 @@ export class WalkProgress {
     const { tick, visits } = crowd;
     for (let i = 0; i < this.tracks.length; i++) {
       const t = this.tracks[i], x = crowd.x[i], z = crowd.z[i];
+      // Car errands have their own phases and wait diagnostics.
+      if (crowd.activity?.[i]) { this.stallTicks[i] = 0; continue; }
       // Count approaches independently of completed crossings. A walker
       // starting inside the zone must exit before another entry can count.
       if (tick % HZ === 0) {

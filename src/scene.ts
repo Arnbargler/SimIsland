@@ -5,7 +5,7 @@ import { districtBounds, districtMargin, lotGeometry, type IslandMap } from './m
 import { insetLot } from './lots.js';
 import { corners, expanded } from './geometry.js';
 import { compileNetwork } from './network.js';
-import { VISITING } from './poses.js';
+import { RIDING, VISITING } from './poses.js';
 import { liveries, vehicleLayer } from './vehicleView.js';
 import type { Point, Rect } from './world.js';
 
@@ -342,6 +342,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   resize.observe(host);
 
   let last: Float32Array | undefined;
+  let lastStatus: Int16Array | undefined;
   function ground(event: MouseEvent): Point {
     const rect = canvas.getBoundingClientRect();
     return {
@@ -358,6 +359,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     if (car?.distance === 0) return car.id;
     let best = Math.max(r, px * 5) ** 2, id = 0;
     for (let i = drivers; i < count; i++) {
+      if (lastStatus?.[i] === RIDING) continue;
       const dx = point.x - last[2 * i], dz = point.z - last[2 * i + 1];
       const distance = dx * dx + dz * dz;
       if (distance < best) { best = distance; id = i + 1; }
@@ -463,6 +465,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
     render(positions: Float32Array, blocked: Int16Array, selected: number, route: Point[],
            headings?: Float32Array, braking?: Uint8Array) {
       last = positions;
+      lastStatus = blocked;
       clearance.visible = showCollision && walls.length > 0;
       const sx = positions[2 * selected - 2], sz = positions[2 * selected - 1];
       if (fleet && headings) fleet.render(positions, headings, braking, blocked, selected, showCollision, px);
@@ -484,14 +487,16 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
         const i = drivers + k;
         const wx = positions[i * 2], wz = positions[i * 2 + 1];
         const visiting = blocked[i] === VISITING;
-        const obstructed = !visiting && blocked[i] !== 0;
+        const riding = blocked[i] === RIDING;
+        const obstructed = !visiting && !riding && blocked[i] !== 0;
         const color = visiting ? lilac : showCollision && obstructed ? coral : palette[k % palette.length];
-        mat.makeScale(scale, 1, scale);
-        bodies.setMatrixAt(k, mat.setPosition(wx, i === selected - 1 ? r * 2 : r, wz));
+        const dot = riding ? (px < .25 ? .5 : 0) : scale;
+        mat.makeScale(dot, 1, dot);
+        bodies.setMatrixAt(k, mat.setPosition(wx, riding ? 1.2 : i === selected - 1 ? r * 2 : r, wz));
         bodies.setColorAt(k, i === selected - 1 ? amber : color);
         outlines.setMatrixAt(k, mat.setPosition(wx, .022, wz));
         if (showCollision) {
-          radii.setMatrixAt(k, mat.makeTranslation(wx, .03, wz));
+          radii.setMatrixAt(k, mat.makeScale(riding ? 0 : 1, 1, riding ? 0 : 1).setPosition(wx, .03, wz));
           radii.setColorAt(k, obstructed ? coral : pale);
         }
       }

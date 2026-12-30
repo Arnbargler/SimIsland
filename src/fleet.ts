@@ -16,6 +16,8 @@ export interface FleetTraffic {
   sweep(i: number, body: Rect): number;
   yielding?(i: number, entity: number): void;
   creeping?(i: number): boolean;
+  readyToDepart?(i: number): boolean;
+  parkingDwell?(): number;
 }
 
 // Deposit each ID into the nine cells from which it can be seen. Queries
@@ -356,7 +358,10 @@ export class Fleet {
       }
       if (d.dwell) {
         if (--d.dwell === 0) {
-          if (d.plan.manoeuvre === 'parked') parkingChanges.push(i);
+          if (d.plan.manoeuvre === 'parked') {
+            if (traffic?.readyToDepart && !traffic.readyToDepart(i)) d.dwell = 1;
+            else parkingChanges.push(i);
+          }
           else if (d.plan.journey) departing.push(i);
           else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         }
@@ -364,7 +369,7 @@ export class Fleet {
         if (this.parking && d.plan.journey!.target.lot) {
           if (d.plan.manoeuvre !== 'entering') { parkingChanges.push(i); continue; }
           this.parking.parked(i);
-          d.dwell = 15 * HZ;
+          d.dwell = traffic?.parkingDwell?.() ?? 15 * HZ;
         } else if (d.plan.stops) d.dwell = 2 * HZ;
         else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         this.trips[i]++;

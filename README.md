@@ -1,6 +1,6 @@
 # SimIsland
 
-**[Stage 2.5](STAGE-2.5.md) adds driveways and parking.** Follow a driver across a busy sidewalk, into a bay and back into traffic. If someone else gets there first, the driver looks elsewhere. Existing maps can use parking without redrawing the lots.
+**[Stage 2.5.1](STAGE-2.5.1.md) adds vehicle ownership and occupants.** Follow a resident from their car into a lot and back to the same vehicle. Track owners, passengers and seats while retaining the parking engineering tests.
 
 **Functional before pretty.** Colossus runs the 1 km² island. Thinker draws it in 2D. The server still starts with 1,000 pedestrians. You can run walking, driving and mixed traffic separately on the same layout. See the [road editor guide](STAGE-2.1.5.md) and the [roadmap](PLAN.md#build-sequence-and-acceptance-checks).
 
@@ -24,10 +24,10 @@ The LAN command listens on all IPv4 interfaces by default. Use it on a trusted n
 
 ## Thinker checklist
 
-1. Save any draft. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.5**. Open **Mixed traffic → Course → Parking lab → Start new run**. Try 24 vehicles and 1,000 walkers. The course enables **Driveways & parking** and **Point-to-point driving**.
-2. Click a vehicle, enable **Follow** and **Shift-click a lot**. Watch the inspector as the driver finds a bay, parks for 15 simulated seconds, backs out and looks for a gap. Try sending two vehicles to one single driveway. A click on the road still requests a two-second roadside stop.
-3. For a saved island, use **E → Load map → Apply & restart** with a map or replay. Set the seed separately. Choose **Mixed traffic → Current island**, tick **Driveways & parking** and start the run. **E → Lot → Parking** sets the layout for new lots. [See sizes and placement rules](STAGE-2.5.md#lot-layouts).
-4. Press **B** for bay use, arrivals, departures, alternate lots, traffic and performance. **Export replay** captures the shared run. To revisit [road destinations and turnarounds](STAGE-2.4.3.md), choose **Dead ends** and clear **Driveways & parking**.
+1. Hard-refresh with **Ctrl+Shift+R** and check for **Stage 2.5.1**. Choose **Mixed traffic → Course → Parking lab**, enable **Vehicle ownership & occupants**, and start the run.
+2. Select a vehicle, enable **Follow**, and Shift-click a lot. Click an owner or passenger ID in the inspector to follow the resident. The vehicle waits for the party to finish its visit and return.
+3. For your map, load the map or replay through **E**, select **Mixed traffic → Current island**, enable **Driveways & parking** and **Vehicle ownership & occupants**, and set your seed. Clear occupants for the [Stage 2.5 parking tests](STAGE-2.5.md).
+4. Press **B** for occupants, boardings, parking and performance. **Export replay** includes the full roster. See [Stage 2.5.1](STAGE-2.5.1.md) for the test rules.
 
 ### Compare with circuit traffic
 
@@ -94,6 +94,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 | `npm run test:pedestrians` | Check 10.8 million pedestrian steps on Road lab, including body separation, solid walls, doorway entry, stationary visits, departure and replay. Stress two doors with 220 walkers and check ongoing throughput. |
 | `BENCH_LAYOUT=pedestrians npm run benchmark` | Measure delivery and replay with two and four observers of the new lot trips. |
 | `npm run test:mixed` | Run 1,000 walkers and 24 vehicles on Road lab for three simulated minutes. Check body separation and replay. |
+| `MIXED_OCCUPANTS=1 MIXED_SECONDS=240 npm run test:soak` | Check seat capacity, boarding, exiting, population accounting and parking departures. |
 | `MIXED_PARKING=1 MIXED_SECONDS=240 npm run test:soak` | Check entering, parking, reversing and merging among 1,000 walkers in [Parking lab](STAGE-2.5.md#repeatable-checks). |
 | `MIXED_DESTINATIONS=1 MIXED_SECONDS=240 npm run test:soak` | Exercise independent trips with 24 vehicles and 1,000 walkers on [Dead ends](STAGE-2.4.3.md#repeatable-checks). |
 | `MIXED_VEHICLES=48 npm run test:soak` | Run an hour of mixed traffic. Check waits, stops, detour targets, contacts and progress. [Reuse a replay map](STAGE-2.4.1.md#repeat-the-tests). |
@@ -114,6 +115,7 @@ The verifier reconstructs the run from tick zero. It works with the server stopp
 
 ## Project notes
 
+- [Stage 2.5.1 vehicle ownership and occupants](STAGE-2.5.1.md)
 - [Stage 2.5 driveways, bay choices and backing out](STAGE-2.5.md)
 - [Stage 2.4.3 vehicle destinations, dead ends and redirect tests](STAGE-2.4.3.md)
 - [Stage 2.4.1 pedestrian detours, the Crosswalk 4 incident and hour-long tests](STAGE-2.4.1.md)

@@ -73,6 +73,7 @@ export interface CongestionLocation {
 
 export interface PedestrianStats {
   walking: number;
+  riding?: number;
   visiting: number;
   arrivals: number;
   crossings: number; // completed on a marked crosswalk
@@ -95,7 +96,35 @@ export interface VehicleStats {
   safetyStops: number;
 }
 
+export interface RiderStatus {
+  vehicle: number;
+  seat: number;
+  owner: boolean;
+  phase: 'riding' | 'exiting' | 'walking to lot' | 'visiting' | 'returning' | 'boarding';
+  lot?: number;
+  door?: Point;
+}
+export interface OccupantStatus {
+  owner: number;
+  capacity: number;
+  occupants: number[];
+  party: number[];
+  waitingFor?: number[];
+}
+export interface OwnershipStats {
+  owners: number;
+  seats: number;
+  aboard: number;
+  walking: number;
+  visiting: number;
+  waitingVehicles: number;
+  boardings: number;
+  alightings: number;
+  passengerBoardings: number;
+  blockedDoors: number;
+}
 export interface VehicleStatus {
+  ownership?: OccupantStatus;
   parking?: { phase: 'approach' | 'entering' | 'parked' | 'reversing' | 'searching';
     lot: number; space?: number; reason?: string };
   destination?: { label: string; manual: boolean };
@@ -117,6 +146,7 @@ export interface VehicleStatus {
 }
 
 export interface TrafficStats {
+  ownership?: OwnershipStats;
   creeps?: number;
   vehiclesMoving: number;
   vehicleTrips: number;
@@ -210,6 +240,7 @@ export interface Incident extends Capture {
   };
   congestion?: CongestionLocation[];
   trafficEvents?: TrafficEvent[];
+  ownership?: { vehicles: OccupantStatus[]; residents: { id: number; state: RiderStatus }[] };
   performance: {
     server: { latest: Stats; samples: Stats[]; partial: Stats };
     client?: ClientReport;
@@ -217,6 +248,7 @@ export interface Incident extends Capture {
 }
 
 export interface VisitStatus {
+  rider?: RiderStatus;
   vehicle?: VehicleStatus;
   yieldingTo?: number;
   destinationLot?: number;

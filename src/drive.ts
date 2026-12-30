@@ -15,6 +15,7 @@ export interface DriveOptions {
   profile: number; // -1 cycles through the catalogue.
   speed: number; // km/h
   parking?: boolean;
+  occupants?: boolean;
   destinations?: boolean; // Independent lane-to-lane trips. Omitted by circuit replays.
   network?: boolean; // Use perimeter and block routes with junction priority.
   stops?: boolean; // Opt in to the brake test with scheduled two-second dwells.
@@ -143,7 +144,7 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
   const stops = legacyStops || s.drive?.stops === true;
-  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }), ...(parking && { parking }),
+  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }), ...(parking && { parking }), ...(s.drive?.occupants && { occupants: true }),
     ...((network || s.drive?.network !== undefined) && { network }) };
   const { count, seed } = s;
   const scenario: Scenario = { version: 2, layout: 'island', count, seed, travel: 'vehicles', drive, map };

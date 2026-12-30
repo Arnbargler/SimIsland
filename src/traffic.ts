@@ -1,3 +1,4 @@
+import { Occupants } from './occupants.js';
 import type { Hash } from 'node:crypto';
 import type { Arena } from './arena.js';
 import { Crowd, type RoadTraffic } from './crowd.js';
@@ -84,6 +85,7 @@ class CrossingStop {
   observe(crowd: Crowd) {
     this.occupant = 0;
     for (let j = 0; j < crowd.x.length; j++) {
+      if (crowd.aboard(j)) continue;
       const x = crowd.x[j], z = crowd.z[j];
       if (onCrossing(this.crossing, x, z, crowd.arena.radius)) {
         this.occupant ||= j + 1;
@@ -101,6 +103,7 @@ class CrossingStop {
 // A walker can always remain still, just as in pedestrian-pedestrian avoidance.
 export class Traffic implements FleetTraffic, RoadTraffic {
   readonly fleet: Fleet;
+  readonly occupants?: Occupants;
   readonly crowd: Crowd;
   readonly obstacles?: VehicleObstacles;
   readonly x: Float64Array;
@@ -134,6 +137,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.crowd = new Crowd(arena, routes);
     this.grid = new TrafficGrid(this.crowd.x, this.crowd.z);
     this.fleet = new Fleet(arena.fleet!);
+    if (arena.scenario.drive?.occupants) this.occupants = new Occupants(this.crowd, this.fleet);
     if (arena.vehicleDetours) this.obstacles = new VehicleObstacles(arena);
     const v = this.vehicleCount, count = this.crowd.x.length + v;
     this.radius = arena.radius;
@@ -159,14 +163,19 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   get completed() { return this.fleet.completed + this.crowd.completed; }
 
   goal(id: number) {
+    const rider = this.occupants?.person(id);
+    if (rider && this.crowd.aboard(id - this.vehicleCount - 1)) return this.fleet.goal(rider.vehicle);
     return id <= this.vehicleCount ? this.fleet.goal(id) : this.crowd.goal(id - this.vehicleCount);
   }
   route(id: number) {
+    const rider = this.occupants?.person(id);
+    if (rider && this.crowd.aboard(id - this.vehicleCount - 1)) return this.fleet.route(rider.vehicle);
     return id <= this.vehicleCount ? this.fleet.route(id) : this.crowd.route(id - this.vehicleCount);
   }
 
   vehicleStatus(id: number) {
     const status = this.fleet.status(id), stop = this.stops?.[id - 1];
+    if (this.occupants) status.ownership = this.occupants.vehicle(id);
     if (stop) status.crossing = { passed: stop.passed.size, target: stop.target, creeping: stop.started };
     return status;
   }
@@ -221,6 +230,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       const gap = distance <= stopBuffer + 1e-6 ? 0 : distance - stopBuffer;
       if (limit && limit.gap <= gap) continue;
       for (let j = 0; j < this.crowd.x.length; j++) {
+        if (this.crowd.aboard(j)) continue;
         if (!onCrossing(crossing, this.crowd.x[j], this.crowd.z[j], this.radius)) continue;
         limit = { gap, entity: this.vehicleCount + j + 1, crossing };
         break;
@@ -370,6 +380,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     const reach = plan.journey ? Math.min(previewDistance, plan.course.stops[0] - pose.distance) : previewDistance;
     const range = (reach + 13) ** 2;
     for (const j of this.grid.near(pose.x, pose.z, reach + 13)) {
+      if (c.aboard(j)) continue;
       if ((c.x[j] - pose.x) ** 2 + (c.z[j] - pose.z) ** 2 < range) near.push(j);
     }
     this.limits[i] = this.crossingLimit(i, stopping);
@@ -493,7 +504,11 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     return 0;
   }
 
+  parkingDwell() { return this.occupants ? 1 : 15 * HZ; }
+  readyToDepart(i: number) { return this.occupants?.ready(i) ?? true; }
+
   step() {
+    this.occupants?.update();
     for (const list of this.approaches) list.length = 0;
     this.brakingFor.fill(0);
     this.grid.update();
@@ -502,6 +517,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.obstacles?.update(this.fleet);
     this.passingVehicles();
     this.crowd.step(undefined, this);
+    this.occupants?.sync();
     this.snapshot();
     for (let i = 0; i < this.vehicleCount; i++) {
       const d = this.fleet.drivers[i], box = body(d.pose, d.plan.profile);
@@ -535,12 +551,14 @@ export class Traffic implements FleetTraffic, RoadTraffic {
       else waitingWalkers++;
     }
     return { vehiclesMoving: this.fleet.moving, vehicleTrips: this.fleet.completed,
+      ...(this.occupants && { ownership: this.occupants.stats() }),
       ...(this.stops && { creeps: this.creeps }),
       yieldingVehicles, waitingWalkers, yields: this.yields, resumes: this.resumes,
       closest: Number.isFinite(this.closest) ? this.closest : null, impacts: this.impacts, overlaps: this.overlaps };
   }
 
   hashInto(hash: Hash) {
+    this.occupants?.hashInto(hash);
     this.crowd.hashInto(hash);
     this.fleet.hashInto(hash);
     hash.update(this.yieldingTo).update(JSON.stringify(this.stats()));

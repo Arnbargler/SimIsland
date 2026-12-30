@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { Traffic } from './traffic.js';
 import { Fleet } from './fleet.js';
@@ -73,6 +74,7 @@ export class Session {
     return {
       version: 2 as const, scenario: this.world.scenario, revision: this.world.revision, hz: HZ,
       stopTick: this.tick, commands: this.commands.slice(), checks,
+      ...(this.actors instanceof Traffic && this.actors.occupants && { ownership: this.actors.occupants.capture() }),
     };
   }
 }
@@ -119,6 +121,10 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   if (run.checks.at(-1)!.tick !== stopTick) compare(end);
   if (run.commands.length !== commands.length || next !== checks.length) {
     throw new Error('Unexpected commands or checkpoints after playback');
+  }
+  if (incident.ownership && (!(run.actors instanceof Traffic) ||
+      !isDeepStrictEqual(incident.ownership, run.actors.occupants?.capture()))) {
+    throw new Error('Replay occupant roster mismatch');
   }
   return { tick: run.tick, commands: commands.length, checkpoints: next, digest: end.digest,
     completed: run.actors.completed };

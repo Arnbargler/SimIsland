@@ -4,11 +4,12 @@ const HEADER = 12;
 // Wire status only. A visitor still has a pose and never counts as a blocker
 // in its own inspection or wait statistics.
 export const VISITING = -2;
+export const RIDING = -3;
 
 interface DriveFrame { headings: Float64Array; braking: Uint8Array }
 
 export function encodePose(runId: number, tick: number, x: Float64Array, z: Float64Array,
-                           blocked: Int32Array, visitingTicks?: Uint32Array, drive?: DriveFrame) {
+                           blocked: Int32Array, visitingTicks?: Uint32Array, drive?: DriveFrame, riding?: Uint8Array) {
   const n = x.length;
   const v = drive?.headings.length ?? 0;
   const data = new ArrayBuffer(HEADER + 10 * n + 5 * v);
@@ -20,7 +21,7 @@ export function encodePose(runId: number, tick: number, x: Float64Array, z: Floa
   for (let i = 0; i < n; i++) {
     header.setFloat32(HEADER + i * 8, x[i], true);
     header.setFloat32(HEADER + i * 8 + 4, z[i], true);
-    header.setInt16(status + i * 2, visitingTicks?.[i] ? VISITING : blocked[i], true);
+    header.setInt16(status + i * 2, riding?.[i] ? RIDING : visitingTicks?.[i] ? VISITING : blocked[i], true);
     if (drive && i < v) {
       header.setFloat32(HEADER + n * 8 + i * 4, drive.headings[i], true);
       header.setUint8(status + n * 2 + i, drive.braking[i]);

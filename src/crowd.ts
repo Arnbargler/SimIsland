@@ -38,6 +38,23 @@ export interface RoadTraffic {
 
 export class Crowd {
   private traffic?: RoadTraffic;
+  // Managed residents use the same walker solver while outside a vehicle.
+  // 0 = ordinary trip, 1 = walking to a task, 2 = visiting, 3 = aboard.
+  readonly activity?: Uint8Array;
+  aboard(i: number) { return this.activity?.[i] === 3; }
+  private idle(i: number) { return (this.activity?.[i] ?? 0) >= 2; }
+
+  task(i: number, route: Waypoint[], activity: 1 | 2 | 3) {
+    this.activity![i] = activity;
+    this.paths[i] = route;
+    this.best[i] = Infinity;
+    this.dx[i] = this.dz[i] = this.lastX[i] = this.lastZ[i] = 0;
+    this.waitTicks[i] = this.blockedBy[i] = 0;
+    if (this.visits) {
+      this.visits.remaining[i] = 0;
+      this.visits.crossing[i] = null;
+    }
+  }
   displacement(i: number) { return { x: this.dx[i], z: this.dz[i] }; }
 
   tick = 0;
@@ -77,6 +94,7 @@ export class Crowd {
     this.x = Float64Array.from(arena.starts, p => p.x);
     this.z = Float64Array.from(arena.starts, p => p.z);
     this.paths = routes.slice();
+    if (arena.scenario.drive?.occupants) this.activity = new Uint8Array(n);
     this.lotSteering = !!arena.walks && !arena.legacyLotReplay;
     if (arena.walks) {
       if (this.lotSteering) this.progress = new WalkProgress(arena);
@@ -110,11 +128,15 @@ export class Crowd {
 
   pedestrianStats(): PedestrianStats | undefined {
     if (!this.visits) return;
-    let visiting = 0, offPavement = 0;
+    let visiting = 0, offPavement = 0, riding = 0;
     const { preferred } = this.arena.ground!;
-    for (let i = 0; i < this.x.length; i++) if (!inside(preferred, this.x[i], this.z[i])) offPavement++;
+    for (let i = 0; i < this.x.length; i++) {
+      if (this.aboard(i)) { riding++; continue; }
+      if (this.activity?.[i] === 2) visiting++;
+      if (!inside(preferred, this.x[i], this.z[i])) offPavement++;
+    }
     for (const ticks of this.visits.remaining) if (ticks) visiting++;
-    return { walking: this.x.length - visiting, visiting, offPavement, crossings: this.visits.crossings, unmarkedCrossings: this.visits.unmarkedCrossings,
+    return { walking: this.x.length - visiting - riding, visiting, ...(this.activity && { riding }), offPavement, crossings: this.visits.crossings, unmarkedCrossings: this.visits.unmarkedCrossings,
       arrivals: this.completed, unreachableLots: this.arena.walks!.unreachableLots,
       ...(this.progress && { progress: this.progress.summary() }) };
   }
@@ -492,6 +514,7 @@ export class Crowd {
     this.dz.fill(0);
     this.moving = 0;
     for (let i = 0; i < n; i++) {
+      if (this.aboard(i)) continue;
       // Freeze everyone's route direction before any neighbour reads it.
       if (this.visits?.remaining[i]) {
         this.visits.remaining[i]--;
@@ -501,18 +524,18 @@ export class Crowd {
       this.next[i] = this.cells[cell];
       this.cells[cell] = i;
     }
-    for (let i = 0; i < n; i++) this.aim(i);
-    if (this.arena.ground && this.tick) for (let i = 0; i < n; i++) this.skirtGroup(i);
+    for (let i = 0; i < n; i++) if (!this.aboard(i)) this.aim(i);
+    if (this.arena.ground && this.tick) for (let i = 0; i < n; i++) if (!this.idle(i)) this.skirtGroup(i);
     // Rotate priority deterministically. Earlier movers must be safe
     // even if later ones stand still. Later movers sweep against the
     // earlier accepted velocities. A zero step is always safe.
     for (let k = 0; k < n; k++) {
       const i = (k + this.tick) % n;
-      if (!this.visits?.remaining[i]) this.propose(i);
+      if (!this.idle(i) && !this.visits?.remaining[i]) this.propose(i);
     }
     for (let i = 0; i < n; i++) {
       // Visitors keep their position, identity and collision body.
-      if (this.visits?.remaining[i]) continue;
+      if (this.idle(i) || this.visits?.remaining[i]) continue;
       const x = this.x[i], z = this.z[i];
       const tx = x + this.dx[i], tz = z + this.dz[i];
       this.x[i] = tx;
@@ -548,6 +571,9 @@ export class Crowd {
       this.best[i] = Infinity;
       if (path.length > 1) {
         this.paths[i] = path.slice(1);
+      } else if (this.activity?.[i]) {
+        // The transport controller handles the reached door or visit goal.
+        this.blockedBy[i] = this.waitTicks[i] = 0;
       } else if (this.visits) {
         this.completed++;
         const trip = ++this.trips[i];
@@ -564,6 +590,7 @@ export class Crowd {
   }
 
   hashInto(hash: Hash) {
+    if (this.activity) hash.update(this.activity);
     hash.update(JSON.stringify([this.arena.revision, this.tick, this.completed, this.moving]));
     // dx/dz are the only velocity history carried into the next tick.
     for (const values of [this.x, this.z, this.blockedBy, this.waitTicks, this.trips, this.best, this.dx, this.dz]) {

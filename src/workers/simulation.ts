@@ -61,7 +61,7 @@ function publish(id: number | null = null) {
   const actors = session.actors;
   const { tick, x, z, blockedBy } = actors;
   const body = actors instanceof Fleet ? encodePose(runId, tick, x, z, blockedBy, undefined, actors)
-    : actors instanceof Traffic ? encodePose(runId, tick, x, z, blockedBy, actors.visitingTicks, actors.fleet)
+    : actors instanceof Traffic ? encodePose(runId, tick, x, z, blockedBy, actors.visitingTicks, actors.fleet, actors.occupants?.riding)
     : encodePose(runId, tick, x, z, blockedBy, actors.visits?.remaining);
   net.postMessage({ id, body, replaceable: !paused }, [body]);
   if (id !== null) focus(id, observers.get(id)!);

@@ -83,6 +83,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           const { arrivals, redirects, excludedEnds } = v.destinations;
           console.log(`Destinations  arrivals ${arrivals}  redirects ${redirects}  excluded road ends ${excludedEnds}`);
         }
+        const ownership = recording.performance?.server?.latest?.traffic?.ownership;
+        if (ownership) console.log(`Occupants  ${ownership.aboard} aboard  ${ownership.waitingVehicles} vehicles waiting  ${ownership.boardings} boarded  ${ownership.alightings} exited`);
         if (v.parking) {
           const p = v.parking;
           console.log(`Parking  ${p.occupied}/${p.spaces} occupied  ${p.parking} entering  ${p.reversing} reversing`);

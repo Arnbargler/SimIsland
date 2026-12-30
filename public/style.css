@@ -317,3 +317,7 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   #export svg { display: none }
   #export span { display: initial }
 }
+
+#ownership-info { margin-top: 9px; }
+.rider-links { display: flex; flex-wrap: wrap; gap: 4px 7px; margin: 4px 0; }
+#rider-note { color: var(--muted); font-size: 12px; }
