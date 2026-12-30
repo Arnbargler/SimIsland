@@ -1,3 +1,4 @@
+import { busLabMap, busLayout, busLayouts, busNetwork } from './busLayout.js';
 import {
   bounds, crossingTestMap, crossingWidth, districtBounds, engineeringMap, halfStreet, laneWidth,
   editableMap, lotGeometry, MAX_LOTS, networkMap, starterMap, streetPoint, twoLotMap, validateMap,
@@ -16,6 +17,8 @@ const guides = {
   pan: 'Drag to pan. Choose a tool to change the map.',
   roads: 'Snap to a blue end or a gold junction, or start on open ground.',
   lot: `Click near the lot centre. A walkway connects to the sidewalk automatically. Up to ${MAX_LOTS} lots.`,
+  'bus-stop': 'Click the desired side of a straight road to place a recessed bay.',
+  'bus-route': 'Click stops in travel order, then Finish route. The last stop loops back to the first.',
   crossing: 'Click a road to add a crosswalk. Click existing stripes to remove them.',
   erase: 'Remove a crosswalk, lot or road. Removing a road also removes its lots.',
 };
@@ -33,7 +36,7 @@ export function mapSummary(map: IslandMap, network = compileNetwork(map.roads)) 
   return ['1 km²', plural(map.roads.length, 'road'),
     plural(network.nodes.filter(j => j.kind !== 'continuation').length, 'junction'),
     plural(network.crossings.length, 'crosswalk'),
-    plural(map.lots.length, 'lot')].join(' · ');
+    plural(map.lots.length, 'lot'), ...(map.busStops?.length ? [plural(map.busStops.length,'bus stop'),plural(map.busRoutes?.length??0,'route')] : [])].join(' · ');
 }
 
 function nextId(items: { id: number }[]) {
@@ -129,7 +132,7 @@ function pickPreview(map: IslandMap, network: Network, p: Point, erase: boolean)
       }
       if (contains(area, p)) return { erase, area,
         label: `Remove road ${road.id} and ${lots.length} attached lot${lots.length === 1 ? '' : 's'}`,
-        map: { ...map, roads: map.roads.filter(r => r !== road), lots: map.lots.filter(l => l.road !== road.id) } };
+        map: { ...map, roads: map.roads.filter(r => r !== road), lots: map.lots.filter(l => l.road !== road.id), ...(map.busStops && {busStops:map.busStops.filter(s=>s.road!==road.id),busRoutes:(map.busRoutes??[]).flatMap(r=>{const stops=r.stops.filter(id=>map.busStops!.some(s=>s.id===id&&s.road!==road.id));return stops.length>=2?[{...r,stops}]:[];})}) } };
     }
   }
 }
@@ -154,6 +157,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
     <div class="map-head">
       <div class="map-summary"><h2 id="map-title">Map editor</h2><small id="map-count"></small></div>
       <button data-action="two-lots" title="Two lots on opposite sides of one marked crosswalk">Two lots</button>
+      <button data-action="bus-lab">Bus lab</button>
       <button data-action="engineering">Road lab</button>
       <button data-action="network">Road network</button>
       <button data-action="crossing-test">Crossing test</button>
@@ -168,6 +172,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <button data-tool="roads">${icon('M7 2L3 22M17 2l4 20M12 2v4m0 4v4m0 4v4')}Roads</button>
       <button data-tool="lot">${icon('M3 3h18v18H3zM7 7h10v9H7zM12 16v5')}Lot</button>
       <button data-tool="crossing">${icon('M2 4h20M2 20h20M4 7v10M8 7v10M12 7v10M16 7v10M20 7v10')}Crosswalk</button>
+      <button data-tool="bus-stop">Bus stop</button>
+      <button data-tool="bus-route">Bus route</button>
+      <button data-action="finish-route" hidden>Finish route</button>
+      <label id="route-list" hidden>Existing <select id="route-select"><option value="">New route</option></select></label>
+      <button data-action="erase-route" hidden>Delete route</button>
+      <label id="route-count" hidden>Buses <input id="route-buses" type="number" min="1" max="20" value="1" style="width:3.5em"></label>
       <button data-tool="erase">${icon('M3 14L14 3l7 7-11 11H8l-5-5zM8 9l7 7M10 21h12')}Erase</button>
       <div class="map-history">
         <button data-action="undo" title="Undo (Ctrl+Z)">${icon('M9 4L3 10l6 6M3 10h12a6 6 0 0 1 0 12')}Undo</button>
@@ -237,6 +247,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   let draft: IslandMap, network: Network;
   let parkingMode = false, draftLayouts: Layouts | undefined;
   let tool: Tool = 'pan';
+  let routeStops:number[]=[];
   let hover: Point | undefined;
   let anchor: Target | undefined, apex: Point | undefined;
   let piece: Piece = 'straight';
@@ -284,6 +295,23 @@ export function createEditor(apply: (map: IslandMap) => void) {
     if (tool === 'lot' && lotFields.every(f => f.validity.valid)) {
       return lotPreview(draft, p, widthField.valueAsNumber, depthField.valueAsNumber,
         setbackField.valueAsNumber, drivewayField.checked, parkingChoice());
+    }
+    if (tool === 'bus-stop') {
+      let best=Infinity, result:Preview|undefined;
+      for(const road of draft.roads){
+        const offset=halfMetre(roadStation(road,p)), c=streetPoint(road,offset,0), n=streetPoint(road,offset,1);
+        const d=separation(c,p);if(d>=best||d>20)continue;best=d;
+        const side=(p.x-c.x)*(n.x-c.x)+(p.z-c.z)*(n.z-c.z)<0?-1:1;
+        const stop={id:nextId(draft.busStops??[]),road:road.id,side:side as 1|-1,offset};
+        result={map:{...draft,busStops:[...(draft.busStops??[]),stop]},area:busLayout(road,stop).area,label:'Bus stop '+stop.id};
+      }
+      return result;
+    }
+    if(tool==='erase'){
+      const site=busLayouts(draft).find(s=>contains(s.area,p));
+      if(site){const id=site.stop.id;
+        return {map:{...draft,busStops:draft.busStops!.filter(s=>s.id!==id),busRoutes:(draft.busRoutes??[]).flatMap(r=>{
+          const stops=r.stops.filter(s=>s!==id);return stops.length>=2?[{...r,stops}]:[];})},label:'Remove bus stop '+id,area:site.area,erase:true};}
     }
     if (tool === 'crossing' || tool === 'erase') return pickPreview(draft, network, p, tool === 'erase');
   }
@@ -348,6 +376,11 @@ export function createEditor(apply: (map: IslandMap) => void) {
     ctx.scale(zoom, zoom);
     const layouts = show ? visibleLayouts(show.map, show.network ?? network) : draftLayouts;
     paint(ctx, show?.map ?? draft, show?.network ?? network, zoom, layouts);
+    if(tool==='bus-route'&&routeStops.length){
+      const sites=busLayouts(draft);
+      ctx.strokeStyle='#f7d16c';ctx.lineWidth=2/zoom;ctx.beginPath();
+      routeStops.forEach((id,i)=>{const p=sites.find(s=>s.stop.id===id)!.anchor;i?ctx.lineTo(p.x,p.z):ctx.moveTo(p.x,p.z);});ctx.stroke();
+    }
     if (show?.lot && (parkingMode || show.lot.parking)) {
       const site = layouts?.get(show.lot.id);
       show.label += site ? ` · ${site.kind} · ${plural(site.bays.length, 'space')}` : ' · No parking';
@@ -432,7 +465,9 @@ export function createEditor(apply: (map: IslandMap) => void) {
   parkingField.onchange = draw;
 
   function choose(value: Tool) {
+    if(tool!==value)routeStops=[];
     tool = value;
+    action("finish-route").hidden=action("erase-route").hidden=dialog.querySelector<HTMLElement>("#route-count")!.hidden=dialog.querySelector<HTMLElement>("#route-list")!.hidden=value!=="bus-route";
     resetStreet();
     hover = undefined;
     canvas.style.cursor = value === 'pan' ? 'grab' : 'crosshair';
@@ -447,6 +482,9 @@ export function createEditor(apply: (map: IslandMap) => void) {
     draft = map;
     network = compileNetwork(draft.roads);
     draftLayouts = visibleLayouts(draft, network);
+    const routes=dialog.querySelector<HTMLSelectElement>('#route-select')!;
+    routes.replaceChildren(new Option('New route',''),...(draft.busRoutes??[]).map(r=>new Option('Route '+r.id+' · '+r.stops.length+' stops · '+r.buses+' buses',String(r.id))));
+    routeStops=[];
     dialog.querySelector('#map-count')!.textContent = mapSummary(map, network);
     action('save').disabled = !draft.roads.length;
     updateApply();
@@ -481,6 +519,26 @@ export function createEditor(apply: (map: IslandMap) => void) {
   action('two-lots').onclick = () => {
     preset(twoLotMap());
     hint('Apply keeps your population. For a quieter test, set 24 walkers in Scenario (G).');
+  };
+  action('bus-lab').onclick=()=>preset(busLabMap());
+  const routeSelect=dialog.querySelector<HTMLSelectElement>('#route-select')!;
+  routeSelect.onchange=()=>{
+    const route=draft.busRoutes?.find(r=>String(r.id)===routeSelect.value);
+    routeStops=route?[...route.stops]:[];
+    if(route)dialog.querySelector<HTMLInputElement>('#route-buses')!.value=String(route.buses);
+    draw();
+  };
+  action('finish-route').onclick=()=>{
+    if(routeStops.length<2)return hint('Choose at least two distinct stops.',true);
+    const buses=dialog.querySelector<HTMLInputElement>('#route-buses')!;
+    if(!buses.reportValidity())return;
+    try{const id=Number(routeSelect.value)||nextId(draft.busRoutes??[]);const map=validateMap({...draft,busRoutes:[...(draft.busRoutes??[]).filter(r=>r.id!==id),{id,stops:[...routeStops],buses:buses.valueAsNumber}]});routeStops=[];commit(map);}
+    catch(e){hint(reason(e),true);}
+  };
+  action('erase-route').onclick=()=>{
+    const route=draft.busRoutes?.find(r=>String(r.id)===routeSelect.value);
+    if(!route)return hint('Select an existing route to delete.',true);
+    routeStops=[];commit({...draft,busRoutes:draft.busRoutes!.filter(r=>r!==route)});
   };
   action('starter').onclick = () => preset(starterMap());
   action('crossing-test').onclick = () => preset(crossingTestMap());
@@ -545,6 +603,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
   }
   function place(p: Point) {
     if (dialog.inert || tool === 'pan') return;
+    if(tool==='bus-route'){
+      const site=busLayouts(draft).find(s=>contains(s.area,p));
+      if(!site)return hint('Click a bus bay or shelter.',true);
+      const id=site.stop.id;if(routeStops.includes(id))routeStops=routeStops.filter(s=>s!==id);else routeStops.push(id);
+      draw();return hint('Route stops: '+routeStops.join(' → ')+' · Finish route to save.');
+    }
     if (tool === 'roads') {
       if (!anchor) {
         if (!contains(bounds, p)) return hint('Choose a point inside the island.', true);
@@ -703,12 +767,17 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, 
     ctx.moveTo(i, -500); ctx.lineTo(i, 500);
     ctx.stroke();
   }
+  if(map.busStops?.length)network=busNetwork(map,{...network,sidewalks:[...network.sidewalks],kerbs:[...network.kerbs],surfaces:[...network.surfaces]});
   band(network.sidewalks, '#70858d');
   band(network.surfaces, '#152531');
   band(network.kerbs, '#b0bfc2');
   band(network.dashes, '#edc177');
   band(network.stopLines, '#d7e5e5');
   for (const crossing of network.crossings) band(crossing.stripes, '#d7e5e5');
+  for(const site of busLayouts(map)){
+    box(site.shelter,'#3e7779','#73e7d2');for(const b of site.benches)box(b,'#d2b88c');
+    ctx.fillStyle='#e8f9ef';ctx.font=`bold ${Math.max(11/zoom,2)}px monospace`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('B'+site.stop.id,site.anchor.x,site.anchor.z);
+  }
   for (const road of map.roads) {
     for (const lot of map.lots.filter(l => l.road === road.id)) {
       const site = layouts?.get(lot.id);

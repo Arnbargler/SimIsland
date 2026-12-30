@@ -1,3 +1,4 @@
+import { busLayouts, busNetwork } from './busLayout.js';
 import { parkingLayouts } from './parkingLayout.js';
 import { addTurnarounds } from './turnaround.js';
 import * as THREE from 'three';
@@ -44,6 +45,7 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
     for (let k = 0; k < points.length; k++) colors.push(tint.r, tint.g, tint.b);
   }
   const roads = new Map(map.roads.map(road => [road.id, road]));
+  busNetwork(map,network);
   for (const path of network.sidewalks) fill(path, 0x70858d);
   for (const surface of network.surfaces) fill(surface, 0x152531);
   for (const kerb of network.kerbs) fill(kerb, 0xb0bfc2);
@@ -55,13 +57,15 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
 
   // The simulation uses this same layout for entrances and collision
   // walls. Share each local bay number across all lots in the text atlas.
+  for(const site of busLayouts(map)){fill(site.shelter,0x3e7779);for(const bench of site.benches)fill(bench,0xd2b88c);}
   const layouts = parking ? parkingLayouts(map) : undefined;
   const badges = new Map<number, number>();
   if (layouts) for (const site of layouts.values()) for (const { id } of site.bays) {
     if (!badges.has(id)) badges.set(id, map.lots.length + badges.size);
   }
   const atlas = document.createElement('canvas');
-  const count = map.lots.length + badges.size;
+  const stops=busLayouts(map);
+  const count = map.lots.length + badges.size+stops.length;
   const cols = Math.max(8, Math.ceil(count / 64)), rows = Math.max(1, Math.ceil(count / cols));
   atlas.width = cols * 192;
   atlas.height = rows * 64;
@@ -114,6 +118,11 @@ function drawDistrict(scene: THREE.Scene, map: IslandMap, network: ReturnType<ty
   ink.fillStyle = '#89d6e9';
   for (const [id, i] of badges) ink.fillText('P' + id, i % cols * 192 + 96, Math.floor(i / cols) * 64 + 32, 178);
 
+  for(const [k,site] of stops.entries()){
+    const i=map.lots.length+badges.size+k;
+    ink.fillText('B'+site.stop.id,i%cols*192+96,Math.floor(i/cols)*64+32,178);
+    label(i,site.shelter,2);
+  }
   const mesh = new THREE.BufferGeometry();
   mesh.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   mesh.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));

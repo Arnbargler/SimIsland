@@ -1,3 +1,4 @@
+import { busNetwork } from './busLayout.js';
 import { parkingLayouts } from './parkingLayout.js';
 import { addTurnarounds } from './turnaround.js';
 import { compileWalks, compileGround, pedestrianRadius } from './walking.js';
@@ -73,6 +74,7 @@ export function compileIsland(s: Scenario, sample: Sample, legacyLotReplay = fal
   if (s.travel) map = editableMap(map); // Freeze the stripes in historical presets.
   const network = compileNetwork(map.roads);
   if (s.drive?.destinations) addTurnarounds(map, network);
+  busNetwork(map, network);
   const { barriers, passages, surfaces, guides } = network;
   const parking = s.drive?.parking ? parkingLayouts(map) : undefined;
   const lots = map.lots.map(l => parking?.get(l.id)?.frontage ?? lotGeometry(map.roads.find(r => r.id === l.road)!, l));

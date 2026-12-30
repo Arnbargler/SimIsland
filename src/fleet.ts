@@ -1,3 +1,4 @@
+import { BusBays } from './busBays.js';
 import type { Hash } from 'node:crypto';
 import { ahead, footprint, type TripPlan } from './drive.js';
 import { nextJourney, redirectJourney } from './destinations.js';
@@ -159,11 +160,13 @@ export class Fleet {
   private redirects = 0;
   private readonly junctions?: Junctions;
   private readonly parking?: Parking;
+  readonly busBays?: BusBays;
   private readonly grid: TrafficGrid;
 
   constructor(plans: TripPlan[]) {
     this.drivers = plans.map(driver);
-    if (plans[0].journey?.graph.parking) this.parking = new Parking(this.drivers);
+    if (plans.some(p=>p.journey?.graph.parking)) this.parking = new Parking(this.drivers);
+    if (plans.some(p=>p.journey?.service)) this.busBays=new BusBays(this.drivers);
     if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers);
     this.x = Float64Array.from(this.drivers, d => d.pose.x);
     this.z = Float64Array.from(this.drivers, d => d.pose.z);
@@ -203,6 +206,7 @@ export class Fleet {
   redirect(entity: number, point: Point) {
     const d = this.drivers[entity - 1];
     if (!d?.plan.journey) throw new Error('Select a vehicle in point-to-point mode.');
+    if (d.plan.journey.service) throw new Error("A service bus follows its published route.");
     if (d.plan.manoeuvre) throw new Error('Wait until the vehicle has returned to the road.');
     const trip = redirectJourney(d.plan, d.pose.distance, stopping(d.speed, d.plan.deceleration), point, this.queues());
     this.install(entity - 1, trip);
@@ -293,6 +297,7 @@ export class Fleet {
   step(traffic?: FleetTraffic) {
     this.grid.update();
     this.parking?.prepare();
+    this.busBays?.prepare();
     this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
     // Include the whole sweep, even for a long vehicle turning at speed.
@@ -347,7 +352,7 @@ export class Fleet {
       this.blockedBy[i] = !p.speed && !p.arrived ? p.blocker : 0;
       // Admission and aisle conflicts resolve after all drivers move.
       // Carry a gate wait across ticks until that decision is known.
-      const atGate = d.plan.journey?.target.lot &&
+      const atGate = (d.plan.journey?.target.lot || d.plan.journey?.target.stop) &&
         ((!d.plan.manoeuvre && p.arrived) || (d.plan.manoeuvre === 'parked' && d.dwell === 1));
       if (!atGate) this.waitTicks[i] = this.blockedBy[i] ? this.waitTicks[i] + 1 : 0;
       this.minClearance = Math.min(this.minClearance, p.clearance);
@@ -366,7 +371,10 @@ export class Fleet {
           else d.destination = (d.destination + 1) % d.plan.course.stops.length;
         }
       } else if (p.arrived) {
-        if (this.parking && d.plan.journey!.target.lot) {
+        if (d.plan.journey?.service) {
+          if (d.plan.manoeuvre !== 'entering') { parkingChanges.push(i); continue; }
+          this.busBays!.parked(i);d.dwell = 60;
+        } else if (this.parking && d.plan.journey!.target.lot) {
           if (d.plan.manoeuvre !== 'entering') { parkingChanges.push(i); continue; }
           this.parking.parked(i);
           d.dwell = traffic?.parkingDwell?.() ?? 15 * HZ;
@@ -380,7 +388,7 @@ export class Fleet {
       const queues = this.queues();
       for (const i of parkingChanges) {
         const d = this.drivers[i], state = d.plan.manoeuvre;
-        const action = state === 'parked' ? this.parking!.reverse(i) :
+        const action = d.plan.journey?.service ? (state === 'parked' ? this.busBays!.exit(i) : state === 'leaving' ? this.busBays!.leave(i,queues) : this.busBays!.enter(i)) : state === 'parked' ? this.parking!.reverse(i) :
           state === 'reversing' ? this.parking!.leave(i, this.trips[i], queues) : this.parking!.enter(i, queues);
         if (typeof action === 'number') {
           this.blockedBy[i] = action;
@@ -438,6 +446,7 @@ export class Fleet {
   }
 
   hashInto(hash: Hash) {
+    if (this.busBays) hash.update(JSON.stringify(this.busBays.decisions()));
     if (this.parking) hash.update(JSON.stringify([this.parking.decisions(),
       this.drivers.map(d => d.plan.journey!.alternative)]));
     if (this.drivers[0].plan.journey) hash.update(JSON.stringify(this.drivers.map(({ plan }) =>

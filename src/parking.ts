@@ -29,7 +29,7 @@ export class Parking {
     const spaces = new Set<string>();
     const graphs = new Set(drivers.map(d => d.plan.journey!.graph));
     for (const graph of graphs) for (const targets of graph.targets) for (const target of targets) {
-      for (const bay of graph.parking!.get(target.lot!)!.bays) spaces.add(target.lot + '/' + bay.id);
+      for (const bay of graph.parking?.get(target.lot!)?.bays ?? []) spaces.add(target.lot + '/' + bay.id);
     }
     this.spaces = spaces.size;
   }
@@ -73,7 +73,7 @@ export class Parking {
         const active = this.visits.get(j)!;
         if (!plan.merge.holding || merge.link.id !== plan.merge.link.id) continue;
         const offset = (plan.merge.fraction - merge.fraction) * (merge.link.end - merge.link.start);
-        if (offset < path.forwardRoom + other.rear + 2 && offset + active.path.forwardRoom > -rear - 2) return j + 1;
+        if (offset < path.forwardRoom + other.rear + 2 && offset + (active?.path.forwardRoom ?? 28) > -rear - 2) return j + 1;
         continue;
       }
       for (const link of plan.course.links!) {
@@ -158,7 +158,7 @@ export class Parking {
     const lot = journey!.target.lot;
     if (!lot) return;
     const visit = this.visits.get(i);
-    if (visit) return { lot, phase: manoeuvre!, space: visit.path.bay.id,
+    if (visit) return { lot, phase: manoeuvre === 'leaving' ? 'reversing' : manoeuvre!, space: visit.path.bay.id,
       ...(visit.blocker && { reason: 'Waiting for a gap' }) };
     return journey!.alternative ? { lot, phase: 'searching', reason: 'Lot ' + journey!.alternative + ' unavailable' }
       : { lot, phase: 'approach' };

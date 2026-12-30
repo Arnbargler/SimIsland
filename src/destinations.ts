@@ -1,3 +1,5 @@
+import { busLayouts, type BusRoute } from './busLayout.js';
+import { busModel, busPath, type BusPath } from './busPath.js';
 import type { TripPlan } from './drive.js';
 import { driveCrossings, footprint, startingSpace, type DriveCrossing } from './roadSpace.js';
 import { concatenate, lanePiece, roadGraph, sampleCourse, turnPiece, type DriveCourse } from './driveCourse.js';
@@ -23,9 +25,10 @@ interface Lane {
   exits: Map<string, Piece & { movement: Movement }>;
   group: number;
 }
-interface Target { lot?: number; lane: string; station: number; label: string }
+interface Target { stop?: number; lot?: number; lane: string; station: number; label: string }
 interface Graph {
   parking?: Map<number, ParkingLayout>;
+  busPaths?: Map<number, BusPath>[];
   lanes: Map<string, Lane>;
   seed: number;
   profile: number;
@@ -40,6 +43,7 @@ export interface Journey {
   target: Target;
   manual: boolean;
   alternative?: number;
+  service?: { route: BusRoute; index: number; targets: Target[] };
 }
 
 // Partition by mutual reachability. An apparently legal turn into a road
@@ -338,19 +342,51 @@ export function redirectJourney(plan: TripPlan, at: number, braking: number, poi
   return { ...assemble(graph, variant, [...prefix, ...rest], target, true, plan), start: at };
 }
 
-export function buildJourneys(map: IslandMap, network: Network, seed: number, count: number, profile: number, enableParking?: boolean) {
+export function busNext(plan: TripPlan, queues: Map<string,number>) {
+  const {graph,variant,target,service}=plan.journey!;
+  const index=(service!.index+1)%service!.targets.length;
+  const next=service!.targets[index], start=graph.busPaths![variant].get(target.stop!)!.departure;
+  const trip=assemble(graph,variant,shortest(graph,variant,target.lane,start,next,queues),next,false);
+  return {...trip,start,journey:{...trip.journey,service:{...service!,index}}};
+}
+
+export function buildJourneys(map: IslandMap, network: Network, seed: number, count: number, profile: number, enableParking?: boolean, enableTransit?: boolean) {
   const ends = addTurnarounds(map, network);
   const parking = enableParking ? parkingLayouts(map) : undefined;
+  const services = enableTransit ? (map.busRoutes ?? []).flatMap(route => Array.from({length:route.buses},()=>route)) : [];
+  if (enableTransit && (!services.length || services.length > count)) throw new Error('Transit needs bus routes and enough vehicles for every scheduled bus.');
+  const serviceGraph = services.length ? buildGraph(map,network,busModel,seed,ends,1) : undefined;
+  const busTargets = new Map<number,Target>();
+  if(serviceGraph) {
+    const paths = new Map<number,BusPath>();
+    for(const site of busLayouts(map)) for(const lane of serviceGraph.lanes.values()){
+      if(lane.road!==site.stop.road || lane.sign!==site.sign || !lane.exits.size) continue;
+      const path=busPath(site,lane.paths[0].course);
+      if(!path) continue;
+      paths.set(site.stop.id,path);
+      busTargets.set(site.stop.id,{stop:site.stop.id,lane:lane.id,station:path.station,label:'Bus stop ' + site.stop.id});
+      break;
+    }
+    serviceGraph.busPaths=[paths];
+    for(const route of map.busRoutes!) {
+      const targets=route.stops.map(id=>busTargets.get(id));
+      if(targets.some(t=>!t)) throw new Error('Route '+route.id+' has a bus stop without a safe minibus approach.');
+      const ts=targets as Target[];
+      for(let i=0;i<ts.length;i++) shortest(serviceGraph,0,ts[i].lane,paths.get(ts[i].stop!)!.departure,ts[(i+1)%ts.length],new Map());
+    }
+  }
   const graphs = new Map<number, Graph>();
   const space = startingSpace(), starts: Rect[] = [];
   const result = [];
   for (let i = 0; i < count; i++) {
-    const model = profile === -1 ? i % vehicles.length : profile;
-    if (!graphs.has(model)) graphs.set(model, buildGraph(map, network, model, seed, ends, count > 1 ? 2 : 1, parking));
-    const graph = graphs.get(model)!;
+    const service=services[i];
+    const model = service ? busModel : profile === -1 ? i % vehicles.length : profile;
+    if (!service && !graphs.has(model)) graphs.set(model, buildGraph(map, network, model, seed, ends, count > 1 ? 2 : 1, parking));
+    const graph = service ? serviceGraph! : graphs.get(model)!;
     const variant = i % graph.targets.length;
+    const targets = service?.stops.map(id=>busTargets.get(id)!);
     const candidates = [...graph.lanes.values()].filter(lane => lane.exits.size &&
-      graph.targets[variant].some(t => graph.lanes.get(t.lane)!.group === lane.group));
+      (targets ?? graph.targets[variant]).some(t => graph.lanes.get(t.lane)!.group === lane.group));
     const first = Math.floor(sample(seed, i + 1, 0, 20) * candidates.length);
     let placed = false;
     for (let k = 0; k < candidates.length; k++) {
@@ -360,9 +396,12 @@ export function buildJourneys(map: IslandMap, network: Network, seed: number, co
       if (start === undefined) continue;
       const body = footprint(sampleCourse(path.course, start), model);
       if (starts.some(other => overlaps(body, other, .2))) continue;
-      const route = automatic(graph, variant, lane.id, start, i + 1, 0, new Map());
+      const index = service ? i % targets!.length : 0;
+      const route = service ? assemble(graph,variant,shortest(graph,variant,lane.id,start,targets![index],new Map()),targets![index],false)
+        : automatic(graph, variant, lane.id, start, i + 1, 0, new Map());
+      const journey: Journey = service ? {...route.journey,service:{route:service,index,targets:targets!}} : route.journey;
       starts.push(body);
-      result.push({ model, start, ...route });
+      result.push({ model, start, ...route, journey });
       placed = true;
       break;
     }

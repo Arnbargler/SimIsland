@@ -90,6 +90,8 @@ export function visitStatus(crowd: Session['actors'], entity: number): VisitStat
   if (crowd instanceof Traffic) {
     const n = crowd.vehicleCount, yieldingTo = crowd.yieldingTo[entity - 1];
     const rider = crowd.occupants?.person(entity);
+    const transitRider=crowd.transit?.person(entity);
+    if(transitRider)return {transitRider,...(yieldingTo && {yieldingTo})};
     if (rider) return { rider, ...(yieldingTo && { yieldingTo }) };
     return { ...(entity <= n ? { vehicle: crowd.vehicleStatus(entity) } : visitStatus(crowd.crowd, entity - n)),
       ...(yieldingTo && { yieldingTo }) };

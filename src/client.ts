@@ -1,3 +1,4 @@
+import { busLabMap } from './busLayout.js';
 import { createEditor, mapSummary } from './editor.js';
 import { deadEndMap, district500, engineeringMap, fourWayMap, networkMap } from './map.js';
 import { parkingLabMap } from './parkingLayout.js';
@@ -6,7 +7,7 @@ import type { DriveOptions } from './drive.js';
 import { createScene } from './scene.js';
 import { RIDING, decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
-import { HZ, MAX_VEHICLES, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats, type VehicleStatus, type RiderStatus } from './protocol.js';
+import { HZ, MAX_VEHICLES, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats, type VehicleStatus, type RiderStatus, type TransitRider } from './protocol.js';
 import type { Point } from './world.js';
 
 const el = (id: string) => document.getElementById(id)!;
@@ -19,6 +20,7 @@ const course = el('course') as HTMLSelectElement;
 const destinations = input('destinations');
 const parking = input('parking');
 const occupants = input('occupants');
+const transit=input('transit');
 const profile = el('profile') as HTMLSelectElement;
 const direction = el('direction') as HTMLSelectElement;
 const driveSettings = el('drive-settings') as HTMLFieldSetElement;
@@ -43,6 +45,7 @@ let yieldingTo = 0;
 const selectedVehicle = () => selected <= activeVehicles;
 let vehicle: VehicleStatus | undefined;
 let rider: RiderStatus | undefined;
+let transitRider:TransitRider|undefined;
 let current: ReturnType<typeof decodePose> | undefined;
 let previous: typeof current;
 let display: Float32Array = new Float32Array(0);
@@ -116,7 +119,7 @@ function status() {
   el('status').classList.toggle('visiting', visiting > 0 || phase === 'parked');
   el('status').classList.toggle('stalled', stalled > 0);
   el('status').classList.toggle('braking', !!vehicle?.braking);
-  show('status', rider ? rider.phase[0].toUpperCase() + rider.phase.slice(1) : visiting ? 'Visiting ' + wait(visiting) :
+  show('status', transitRider ? transitRider.phase : vehicle?.transit ? vehicle.transit.phase === 'parked' ? 'At bus stop' : vehicle.transit.phase : rider ? rider.phase[0].toUpperCase() + rider.phase.slice(1) : visiting ? 'Visiting ' + wait(visiting) :
     stalled ? 'Stalled ' + wait(stalled) :
     paused ? 'Paused' : waiting ? 'Waiting ' + wait(waiting) + waitingFor :
     crossing?.creeping && vehicle?.speed ? 'Inching' :
@@ -169,7 +172,7 @@ function courseHelp() {
     : input('network-routes').checked
     ? 'Drivers use different loops where possible and give way at junctions.'
     : 'Everyone follows one closed loop for comparison.';
-  show('course-help', routes + (course.value === 'current' ? '' :
+  show('course-help', (!transit.disabled&&transit.checked ? 'Public buses follow authored loops. Full buses leave riders waiting. ' : '') + routes + (course.value === 'current' ? '' :
     ' This preset replaces the current map. Save custom maps first.'));
 }
 
@@ -192,10 +195,13 @@ function travelOptions() {
   driveSettings.hidden = driveSettings.disabled = !(carsOnly || together);
   // The parking lab always exercises parking. All parking trips need
   // point-to-point travel. Preserve the last circuit settings underneath.
+  transit.disabled=!together || (course.value!=='bus-lab' && (course.value!=='current'||!islandMap.busRoutes?.length));
+  el('transit-field').hidden=transit.disabled;
+  if(course.value==='bus-lab'&&together) transit.checked=true;
   parking.disabled = course.value === 'parking';
   if (parking.disabled) parking.checked = true;
   el('occupants-field').hidden = occupants.disabled = !together || !parking.checked;
-  destinations.disabled = course.value === 'dead-ends' || parking.checked;
+  destinations.disabled = course.value === 'dead-ends' || parking.checked || (!transit.disabled && transit.checked);
   if (destinations.disabled) destinations.checked = true;
   el('direction-field').hidden = direction.disabled = destinations.checked;
   el('network-routes-field').hidden = input('network-routes').disabled = destinations.checked;
@@ -206,7 +212,7 @@ function travelOptions() {
   input('population').max = carsOnly ? String(MAX_VEHICLES) : '1000';
   courseHelp();
 }
-layout.onchange = travel.onchange = course.onchange = destinations.onchange = parking.onchange = occupants.onchange = travelOptions;
+layout.onchange = travel.onchange = course.onchange = destinations.onchange = parking.onchange = occupants.onchange = transit.onchange = travelOptions;
 input('network-routes').onchange = courseHelp;
 function starting(pending: boolean) {
   button('restart').disabled = button('cancel').disabled = pending;
@@ -222,6 +228,7 @@ function settings(mode?: 'vehicles' | 'mixed') {
   destinations.checked = !!drive?.destinations;
   parking.checked = !!drive?.parking;
   occupants.checked = !!drive?.occupants;
+  transit.checked=!!drive?.transit;
   profile.value = String(drive?.profile ?? -1);
   direction.value = String(drive?.direction ?? 0);
   input('cruise').value = String(drive?.speed ?? 40);
@@ -246,12 +253,12 @@ el('configure').onsubmit = event => {
   event.preventDefault();
   const driving = !driveSettings.disabled;
   const routing = destinations.checked
-    ? { destinations: true, direction: 0, network: true, stops: false, ...(parking.checked && { parking: true }), ...(!occupants.disabled && occupants.checked && { occupants: true }) }
+    ? { destinations: true, direction: 0, network: true, stops: false, ...(parking.checked && { parking: true }), ...(!occupants.disabled && occupants.checked && { occupants: true }), ...(!transit.disabled && transit.checked && {transit:true}) }
     : { direction: Number(direction.value), network: input('network-routes').checked,
       stops: travel.value === 'vehicles' && input('test-stops').checked };
   const map = !driving || course.value === 'current' ? islandMap :
     course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() :
-    course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
+    course.value === 'bus-lab' ? busLabMap() : course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
     course.value === 'district-500' ? district500() : networkMap();
   starting(true);
   el('settings-error').hidden = true;
@@ -317,8 +324,8 @@ function resetInspector() {
   el('instruments').hidden = el('vehicle-details').hidden = !driving;
   junctionStatus();
   parkingStatus();
-  rider = undefined;
-  ownershipInfo();
+  rider = undefined;transitRider=undefined;
+  ownershipInfo();transitInfo();
   el('last-stop-row').hidden = !drive?.stops;
   for (const id of ['speed', 'steering', 'offset', 'heading', 'remaining', 'clearance', 'stop-distance', 'last-stop']) show(id, '—');
 }
@@ -369,10 +376,22 @@ function ownershipInfo() {
   }));
 }
 
+function transitInfo(){
+  const bus=vehicle?.transit,r=transitRider;
+  el('transit-info').hidden=!bus&&!r;
+  const links=el('bus-links');
+  if(!bus&&!r){links.replaceChildren();links.dataset.key='';return;}
+  show('bus-route','#'+(bus?.route??r!.route));
+  show('bus-phase',bus ? 'Stop '+bus.stop+' · '+bus.passengers.length+'/'+bus.capacity+' riders · '+bus.waiting+' waiting' :
+    r!.phase+(r!.to?' · Stop '+r!.to:''));
+  const ids=bus?[bus.driver,...bus.passengers]:r?.vehicle?[r.vehicle]:[];
+  const key=ids.join(',');if(key===links.dataset.key)return;links.dataset.key=key;
+  links.replaceChildren(...ids.map(id=>{const b=document.createElement('button');b.className='locate';b.textContent='#'+id;b.onclick=()=>select(id,true);return b;}));
+}
 function instruments(v: VehicleStatus) {
   const model = vehicles[v.profile];
   const length = model.rear + model.wheelbase + model.front;
-  show('inspector', model.name);
+  show('inspector', v.transit ? 'Route '+v.transit.route+' minibus' : model.name);
   el('inspector').title = `${length.toFixed(2)} × ${model.width.toFixed(2)} m · ${model.wheelbase.toFixed(2)} m wheelbase`;
   show('speed', v.speed.toFixed(1) + ' km/h');
   show('steering', v.steering.toFixed(1) + '°');
@@ -414,6 +433,13 @@ function stats(s: Stats) {
     show('crossings', fmt.format(p.crossings));
     show('unmarked', fmt.format(p.unmarkedCrossings));
     show('unreachable', fmt.format(p.unreachableLots));
+  }
+  const t=traffic?.transit;
+  el('transit-summary').hidden=!t;
+  if(t){
+    show('bus-waiting',t.buses+' / '+t.waiting);show('bus-aboard',t.aboard);
+    show('bus-boardings',t.boardings+' / '+t.alightings);show('bus-arrivals',t.arrivals+' / '+t.departures);
+    show('bus-full',t.fullDepartures+' / '+t.transfers);show('bus-completed',t.completed);show('bus-doors',t.blockedDoors);
   }
   const o = s.traffic?.ownership;
   if (o) {
@@ -684,11 +710,11 @@ function receive(message: ServerMessage) {
       const point = coords(message.goal.x, message.goal.z);
       yieldingTo = message.yieldingTo ?? 0;
       vehicle = message.vehicle;
-      rider = message.rider;
-      ownershipInfo();
+      rider = message.rider;transitRider=message.transitRider;
+      ownershipInfo();transitInfo();
       if (current) updateBlocker(current.blocked[selected - 1]);
       if (vehicle) instruments(vehicle);
-      else show('goal', rider ? (rider.phase === 'riding' || rider.phase === 'exiting' ? 'Vehicle #' + rider.vehicle : rider.phase === 'returning' || rider.phase === 'boarding' ? 'Vehicle door' : 'Lot ' + rider.lot) : message.destinationLot ? 'Lot ' + String(message.destinationLot).padStart(2, '0') : point);
+      else show('goal', transitRider ? transitRider.lot ? 'Lot '+transitRider.lot : transitRider.vehicle ? 'Bus #'+transitRider.vehicle : 'Stop '+transitRider.from+' → '+transitRider.to : rider ? (rider.phase === 'riding' || rider.phase === 'exiting' ? 'Vehicle #' + rider.vehicle : rider.phase === 'returning' || rider.phase === 'boarding' ? 'Vehicle door' : 'Lot ' + rider.lot) : message.destinationLot ? 'Lot ' + String(message.destinationLot).padStart(2, '0') : point);
       el('goal').title = vehicle || message.destinationLot ? point : '';
       show('trips', message.trips);
       status();

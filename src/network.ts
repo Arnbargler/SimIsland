@@ -501,3 +501,10 @@ export function compileNetwork(input: Road[]) {
   for (const join of pathJoins) pavePathJoin(join, surfaces, barriers, sidewalks, kerbs, cornerTiles, guides);
   return { junctions, continuations, pathJoins, nodes, links, passages, surfaces, sidewalks, barriers, crossings, kerbs, dashes, stopLines, guides, cornerTiles };
 }
+
+// A seam needs no trim. Forks share a stop line even when going straight.
+export function laneTrim(network: ReturnType<typeof compileNetwork>, node: string) {
+  if (network.junctions.some(j => j.id === node)) return stopDistance;
+  const join = network.pathJoins.find(j => j.id === node);
+  return join && join.reach ? Math.max(22, join.reach) : 0;
+}

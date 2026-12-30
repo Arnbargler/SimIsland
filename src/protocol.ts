@@ -123,7 +123,20 @@ export interface OwnershipStats {
   passengerBoardings: number;
   blockedDoors: number;
 }
+export interface TransitRider {
+  phase: 'driving'|'walking to stop'|'waiting'|'boarding'|'riding'|'transfer'|'walking onward'|'visiting lot';
+  route:number; from?:number; to?:number; vehicle?:number; seat?:number; lot?:number;
+}
+export interface TransitVehicle {
+  route:number; stop:number; phase:'approach'|'entering'|'parked'|'leaving'|'reversing'; capacity:number;
+  driver:number; passengers:number[]; waiting:number;
+}
+export interface TransitStats {
+  buses:number; waiting:number; walking:number; aboard:number; boardings:number; alightings:number;
+  transfers:number; completed:number; fullDepartures:number; blockedDoors:number; arrivals:number; departures:number;
+}
 export interface VehicleStatus {
+  transit?: TransitVehicle;
   ownership?: OccupantStatus;
   parking?: { phase: 'approach' | 'entering' | 'parked' | 'reversing' | 'searching';
     lot: number; space?: number; reason?: string };
@@ -146,6 +159,7 @@ export interface VehicleStatus {
 }
 
 export interface TrafficStats {
+  transit?: TransitStats;
   ownership?: OwnershipStats;
   creeps?: number;
   vehiclesMoving: number;
@@ -240,6 +254,7 @@ export interface Incident extends Capture {
   };
   congestion?: CongestionLocation[];
   trafficEvents?: TrafficEvent[];
+  transit?: {stats:TransitStats;vehicles:TransitVehicle[];residents:{id:number;state:TransitRider}[]};
   ownership?: { vehicles: OccupantStatus[]; residents: { id: number; state: RiderStatus }[] };
   performance: {
     server: { latest: Stats; samples: Stats[]; partial: Stats };
@@ -249,6 +264,7 @@ export interface Incident extends Capture {
 
 export interface VisitStatus {
   rider?: RiderStatus;
+  transitRider?: TransitRider;
   vehicle?: VehicleStatus;
   yieldingTo?: number;
   destinationLot?: number;

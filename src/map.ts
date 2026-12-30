@@ -1,3 +1,4 @@
+import { busLayouts, validateBusLayouts, type BusStop, type BusRoute } from './busLayout.js';
 import type { Rect } from './world.js';
 import { parkingLayouts, parkingSize, type ParkingKind } from './parkingLayout.js';
 import { readPath } from './roadPath.js';
@@ -6,7 +7,7 @@ import { lotGeometry, validateLots, type Lot } from './lots.js';
 export { lotGeometry, type Lot } from './lots.js';
 export { crossingWidth, halfStreet, laneWidth, roadGeometry, sidewalkWidth, streetPoint, type Road } from './network.js';
 
-export interface IslandMap { version: 1; roads: Road[]; lots: Lot[] }
+export interface IslandMap { version: 1; roads: Road[]; lots: Lot[]; busStops?: BusStop[]; busRoutes?: BusRoute[] }
 
 export const bounds: Rect = { minX: -500, minZ: -500, maxX: 500, maxZ: 500 };
 export const districtMargin = 40;
@@ -131,6 +132,7 @@ export function districtBounds(map: IslandMap): Rect {
     const road = map.roads.find(r => r.id === lot.road);
     if (road) boxes.push(lotGeometry(road, lot).footprint);
   }
+  boxes.push(...busLayouts(map).map(s => s.area));
   return {
     minX: Math.min(...boxes.map(b => b.minX)), minZ: Math.min(...boxes.map(b => b.minZ)),
     maxX: Math.max(...boxes.map(b => b.maxX)), maxZ: Math.max(...boxes.map(b => b.maxZ)),
@@ -246,7 +248,29 @@ export function validateMap(input: unknown): IslandMap {
       throw new Error('Lot ' + l.id + ' needs clear access for its parking entrance. Move it away from crossings or obstructions.');
     }
   }
-  return { version: 1, roads, lots };
+  const map: IslandMap = { version: 1, roads, lots };
+  if (data.busStops !== undefined) {
+    if (!Array.isArray(data.busStops)) throw new Error('Expected a list of bus stops.');
+    map.busStops = data.busStops.map(item => {
+      const s = record(item);
+      const id = integer(s.id, 'Stop ID', 1, 2147483647);
+      if (s.side !== 1 && s.side !== -1) throw new Error('Choose a side for the bus stop.');
+      return { id, road: integer(s.road,'Stop road',1,2147483647), side: s.side, offset: metres(s.offset,'Stop offset',-1200,1200) } as BusStop;
+    }).sort((a,b)=>a.id-b.id);
+    if (new Set(map.busStops.map(s=>s.id)).size !== map.busStops.length) throw new Error('Duplicate bus stop ID.');
+    validateBusLayouts(map,network);
+  }
+  if (data.busRoutes !== undefined) {
+    if (!Array.isArray(data.busRoutes)) throw new Error('Expected a list of bus routes.');
+    map.busRoutes = data.busRoutes.map(item => {
+      const r=record(item);
+      if (!Array.isArray(r.stops) || r.stops.length < 2 || new Set(r.stops).size !== r.stops.length ||
+        r.stops.some(id=>!map.busStops?.some(s=>s.id===id))) throw new Error('A bus route needs at least two distinct existing stops.');
+      return {id:integer(r.id,'Route ID',1,2147483647),stops:r.stops as number[],buses:integer(r.buses,'Buses per route',1,20)};
+    }).sort((a,b)=>a.id-b.id);
+    if (new Set(map.busRoutes.map(r=>r.id)).size !== map.busRoutes.length) throw new Error('Duplicate bus route ID.');
+  }
+  return map;
 }
 
 // Freeze historical preset and file crossings once when entering the

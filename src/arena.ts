@@ -75,6 +75,7 @@ export function generateArena(s: Scenario, legacy?: typeof legacyRevisions[numbe
       (s.drive.occupants && (s.travel !== 'mixed' || !s.drive.parking || s.count < (s.vehicleCount ?? 0))))) {
     throw new Error('Vehicle occupants require mixed traffic, parking and at least one resident per vehicle.');
   }
+  if (s.drive?.transit && (s.travel !== 'mixed' || !s.drive.destinations || s.count < (s.map?.busRoutes ?? []).reduce((n,r)=>n+r.buses,0))) throw new Error('Bus service requires mixed point-to-point traffic, routes and enough residents.');
   if (s.travel === 'mixed') {
     const n = s.vehicleCount;
     if (s.layout !== 'island' || !n || !Number.isInteger(n) || n < 1 || n > MAX_VEHICLES || s.drive?.stops) {
@@ -82,7 +83,7 @@ export function generateArena(s: Scenario, legacy?: typeof legacyRevisions[numbe
     }
     const road = compileDrive({ ...s, travel: 'vehicles', count: n });
     const arena = compileIsland({ ...s, map: road.scenario.map }, sample);
-    if (s.drive?.occupants && !arena.walks) throw new Error('Vehicle occupants need at least two reachable lots.');
+    if ((s.drive?.occupants || s.drive?.transit) && !arena.walks) throw new Error('Vehicle occupants need at least two reachable lots.');
     if (!arena.walks) arena.goals = arena.starts.map((from, i) => nextGoal(arena, i + 1, 0, from));
     arena.scenario = { ...arena.scenario, travel: 'mixed', vehicleCount: n, drive: road.scenario.drive };
     const movement = legacy === 'mixed' || legacy === 'mixed2' || legacy === 'mixed3' ? legacy : 'mixed4';

@@ -166,3 +166,7 @@ Build tools alongside the systems they inspect. In Stage 2.4, **J** cycles throu
 Add timing graphs, controls for both clocks, object inspection, replay playback, a controlled scenario creator and test edits for needs and personality as those systems arrive. **V** will follow vehicle wait dependencies. **N** will explain a resident's decision history, alternatives, actions, blockers and failures. Keep all mutations on the recorded command path. Read-only inspection must leave replay results unchanged.
 
 [Development plan and acceptance tests](PLAN.md) · [All design decisions](DECISIONS.md)
+
+### Public transport (Stage 2.6)
+
+Authored stop IDs, stop side/station and ordered cyclic route IDs are part of the world map. The bus bay compiler displaces the sidewalk around its asphalt apron and adds a shelter. Bus-specific lane-to-bay curves and the forward merge are separate from through-lane routing. A bus retains one vehicle identity and its driver; each resident has at most one current seat. The transport controller resolves physical door transfers before movement, then the shared swept-body solver moves pedestrians and vehicles. Rider itineraries, routes, stop occupancy, waiting positions, counters and boarding state are checkpointed and exported. The traffic rules still allow a real congestion event to persist. See [Stage 2.6](STAGE-2.6.md).

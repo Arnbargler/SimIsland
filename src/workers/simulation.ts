@@ -61,7 +61,7 @@ function publish(id: number | null = null) {
   const actors = session.actors;
   const { tick, x, z, blockedBy } = actors;
   const body = actors instanceof Fleet ? encodePose(runId, tick, x, z, blockedBy, undefined, actors)
-    : actors instanceof Traffic ? encodePose(runId, tick, x, z, blockedBy, actors.visitingTicks, actors.fleet, actors.occupants?.riding)
+    : actors instanceof Traffic ? encodePose(runId, tick, x, z, blockedBy, actors.visitingTicks, actors.fleet, actors.riding)
     : encodePose(runId, tick, x, z, blockedBy, actors.visits?.remaining);
   net.postMessage({ id, body, replaceable: !paused }, [body]);
   if (id !== null) focus(id, observers.get(id)!);
@@ -155,8 +155,9 @@ async function control(event: NetworkEvent) {
   // Apply in queue order using the active settings, even if another
   // browser restarted the simulation while this draft was being edited.
   if (event.type === 'applyMap') {
-    const { seed, count, drive, vehicleCount } = session.world.scenario;
+    const { seed, count, drive: oldDrive, vehicleCount } = session.world.scenario;
     const { map } = event;
+    const drive=oldDrive?.transit&&!map.busRoutes?.length?{...oldDrive,transit:false}:oldDrive;
     const error = await reset({ version: 2, layout: 'island', seed, count, map,
       ...(vehicleCount ? { travel: 'mixed', drive, vehicleCount }
         : drive ? { travel: 'vehicles', drive } : { travel: map.lots.length >= 2 ? 'lots' : 'free' }) }, id);

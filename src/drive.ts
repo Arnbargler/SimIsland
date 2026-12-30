@@ -16,6 +16,7 @@ export interface DriveOptions {
   speed: number; // km/h
   parking?: boolean;
   occupants?: boolean;
+  transit?: boolean;
   destinations?: boolean; // Independent lane-to-lane trips. Omitted by circuit replays.
   network?: boolean; // Use perimeter and block routes with junction priority.
   stops?: boolean; // Opt in to the brake test with scheduled two-second dwells.
@@ -27,7 +28,7 @@ interface Conflict { other: number; here: Turn; there: Turn }
 
 export interface TripPlan {
   journey?: Journey;
-  manoeuvre?: 'entering' | 'parked' | 'reversing';
+  manoeuvre?: 'entering' | 'parked' | 'reversing' | 'leaving';
   // A vehicle turning across the kerb occupies the approach until clear.
   merge?: { link: NonNullable<DriveCourse['links']>[number]; fraction: number; holding: boolean };
   profile: number;
@@ -144,7 +145,7 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
   const stops = legacyStops || s.drive?.stops === true;
-  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }), ...(parking && { parking }), ...(s.drive?.occupants && { occupants: true }),
+  const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }), ...(parking && { parking }), ...(s.drive?.occupants && { occupants: true }), ...(s.drive?.transit && {transit:true}),
     ...((network || s.drive?.network !== undefined) && { network }) };
   const { count, seed } = s;
   const scenario: Scenario = { version: 2, layout: 'island', count, seed, travel: 'vehicles', drive, map };
@@ -153,7 +154,7 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
   const space = startingSpace();
   const roads = compileNetwork(map.roads);
   if (destinations) {
-    const journeys = buildJourneys(map, roads, seed, count, profile, parking);
+    const journeys = buildJourneys(map, roads, seed, count, profile, parking,s.drive?.transit);
     const starts = [], goals = [];
     for (const { model, course, start, journey, crossings } of journeys) {
       const [acceleration, deceleration, lateral] = dynamics[model];

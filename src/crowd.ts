@@ -44,7 +44,7 @@ export class Crowd {
   aboard(i: number) { return this.activity?.[i] === 3; }
   private idle(i: number) { return (this.activity?.[i] ?? 0) >= 2; }
 
-  task(i: number, route: Waypoint[], activity: 1 | 2 | 3) {
+  task(i: number, route: Waypoint[], activity: 0 | 1 | 2 | 3) {
     this.activity![i] = activity;
     this.paths[i] = route;
     this.best[i] = Infinity;
@@ -94,7 +94,7 @@ export class Crowd {
     this.x = Float64Array.from(arena.starts, p => p.x);
     this.z = Float64Array.from(arena.starts, p => p.z);
     this.paths = routes.slice();
-    if (arena.scenario.drive?.occupants) this.activity = new Uint8Array(n);
+    if (arena.scenario.drive?.occupants || arena.scenario.drive?.transit) this.activity = new Uint8Array(n);
     this.lotSteering = !!arena.walks && !arena.legacyLotReplay;
     if (arena.walks) {
       if (this.lotSteering) this.progress = new WalkProgress(arena);

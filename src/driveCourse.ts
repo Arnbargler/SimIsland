@@ -1,7 +1,7 @@
 import type { IslandMap } from './map.js';
 import { corners, planes } from './geometry.js';
 import {
-  compileNetwork, cornerRadius, crossingWidth, junctionReach, laneWidth, roadSections,
+  compileNetwork, cornerRadius, crossingWidth, junctionReach, laneWidth, laneTrim, roadSections,
   stopDistance, streetPoint, type Road,
 } from './network.js';
 import { directedLanes, movements, sweep, vehicles, biasLimit } from './turns.js';
@@ -402,12 +402,7 @@ function connect(network: Network, vehicle: Vehicle, leg: Leg, next: Leg, trim: 
 }
 
 // Every movement from the same approach starts at the same station.
-// A seam needs no trim. Forks share a stop line even when going straight.
-export function laneTrim(network: Network, node: string) {
-  if (network.junctions.some(j => j.id === node)) return stopDistance;
-  const join = network.pathJoins.find(j => j.id === node);
-  return join && join.reach ? Math.max(22, join.reach) : 0;
-}
+export { laneTrim } from './network.js';
 
 function opposing(leg: Leg, start: number, end: number) {
   const { road, sign } = leg;

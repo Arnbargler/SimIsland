@@ -50,11 +50,12 @@ export class Occupants {
       this.residents[person] = rider;
       this.board(rider, false);
     };
-    for (let car = 0; car < fleet.x.length; car++) assign(car, car);
+    for (let car = 0; car < fleet.x.length; car++) if (!fleet.drivers[car].plan.journey?.service) assign(car, car);
     let person = fleet.x.length;
     // Seeded parties include solo drivers, one passenger and some full
     // vehicles. Fill only available seats using distinct existing residents.
     for (let car = 0; car < fleet.x.length && person < crowd.x.length; car++) {
+      if (fleet.drivers[car].plan.journey?.service) continue;
       const size = sample(crowd.arena.scenario.seed, car + 1, 0, 41);
       const capacity = capacities[fleet.drivers[car].plan.profile];
       const passengers = size < .12 ? capacity - 1 : size < .45 ? 1 : 0;
@@ -180,6 +181,7 @@ export class Occupants {
     const tick = this.fleet.tick;
     for (const [car, party] of this.parties.entries()) {
       const d = this.fleet.drivers[car];
+      if (!party.people.length) continue;
       if (d.plan.manoeuvre !== 'parked') {
         party.visiting = false; party.blocked = false;
         for (const r of party.people) if (r.phase === 'riding') r.lot = undefined;
@@ -287,6 +289,7 @@ export class Occupants {
   stats(): OwnershipStats {
     let walking = 0, visiting = 0, aboard = 0, waitingVehicles = 0, seats = 0;
     for (const [i, p] of this.parties.entries()) {
+      if (!p.people.length) continue;
       seats += capacities[this.fleet.drivers[i].plan.profile];
       if (p.visiting && !this.ready(i)) waitingVehicles++;
       for (const r of p.people) {
@@ -295,12 +298,12 @@ export class Occupants {
         else walking++;
       }
     }
-    return { owners: this.parties.length, seats, aboard, walking, visiting, waitingVehicles,
+    return { owners: this.parties.filter(p=>p.people.length).length, seats, aboard, walking, visiting, waitingVehicles,
       boardings: this.boardings, alightings: this.alightings, passengerBoardings: this.passengerBoardings, blockedDoors: this.blockedDoors };
   }
 
   capture() {
-    return { vehicles: this.parties.map((_, i) => this.vehicle(i + 1)),
+    return { vehicles: this.parties.flatMap((p, i) => p.people.length ? [this.vehicle(i + 1)] : []),
       residents: this.residents.flatMap((r, i) => r ? [{ id: this.id(i), state: this.person(this.id(i))! }] : []) };
   }
 

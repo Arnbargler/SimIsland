@@ -74,6 +74,7 @@ export class Session {
     return {
       version: 2 as const, scenario: this.world.scenario, revision: this.world.revision, hz: HZ,
       stopTick: this.tick, commands: this.commands.slice(), checks,
+      ...(this.actors instanceof Traffic && this.actors.transit && { transit:this.actors.transit.capture() }),
       ...(this.actors instanceof Traffic && this.actors.occupants && { ownership: this.actors.occupants.capture() }),
     };
   }
@@ -122,6 +123,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   if (run.commands.length !== commands.length || next !== checks.length) {
     throw new Error('Unexpected commands or checkpoints after playback');
   }
+  if (incident.transit && (!(run.actors instanceof Traffic) || !isDeepStrictEqual(incident.transit,run.actors.transit?.capture()))) throw new Error("Transit replay roster mismatch");
   if (incident.ownership && (!(run.actors instanceof Traffic) ||
       !isDeepStrictEqual(incident.ownership, run.actors.occupants?.capture()))) {
     throw new Error('Replay occupant roster mismatch');

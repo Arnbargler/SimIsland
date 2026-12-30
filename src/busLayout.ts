@@ -1,0 +1,101 @@
+import { corners, overlaps, planes, polygon } from './geometry.js';
+import { compileNetwork, laneTrim, streetPoint, type Road } from './network.js';
+import { lotGeometry } from './lots.js';
+import type { IslandMap } from './map.js';
+import type { Point, Rect } from './world.js';
+
+export interface BusStop { id: number; road: number; side: 1 | -1; offset: number }
+export interface BusRoute { id: number; stops: number[]; buses: number }
+export const busCapacity = 9;
+export const bayHalf = 22;
+export const bayWidth = 3.5;
+export function busLayout(road: Road, stop: BusStop) {
+  const origin = streetPoint(road, stop.offset, 0), right = streetPoint(road, stop.offset, stop.side);
+  const nx = right.x - origin.x, nz = right.z - origin.z, tx = nz, tz = -nx;
+  const world = (x: number, z: number) => ({ x: origin.x + tx*x + nx*z, z: origin.z + tz*x + nz*z });
+  const local = (p: Point) => ({ x: (p.x-origin.x)*tx+(p.z-origin.z)*tz, z: (p.x-origin.x)*nx+(p.z-origin.z)*nz });
+  const tile = (a:number,b:number,c:number,d:number,e:number,f:number) =>
+    polygon([world(a,b),world(c,d),world(c,f),world(a,e)].filter((p,i,arr)=>!arr.slice(0,i).some(q=>Math.hypot(q.x-p.x,q.z-p.z)<1e-8)));
+  const asphalt = [tile(-22,4,-10,4,4,7.5),tile(-10,4,10,4,7.5,7.5),tile(10,4,22,4,7.5,4)];
+  const sidewalk = [tile(-22,4,-10,7.5,7,10.5),tile(-10,7.5,10,7.5,10.5,10.5),tile(10,7.5,22,4,10.5,7)];
+  const shelter = tile(-7,10.5,7,10.5,15.4,15.4);
+  return { stop, origin, heading: Math.atan2(tz,tx), world, local, asphalt, sidewalk, shelter,
+    area: tile(-22,4,22,4,15.4,15.4), cut: tile(-22,3.9,22,3.9,7.1,7.1),
+    anchor: world(0,9), benches: [tile(-5.8,14.4, -1.4,14.4,15,15), tile(1.4,14.4,5.8,14.4,15,15)],
+    sign: road.axis === 'x' ? stop.side : -stop.side };
+}
+export type BusLayout = ReturnType<typeof busLayout>;
+export function busLayouts(map: IslandMap) {
+  return (map.busStops ?? []).map(s => busLayout(map.roads.find(r => r.id === s.road)!, s));
+}
+
+export function validateBusLayouts(map: IslandMap, network = compileNetwork(map.roads)) {
+  const layouts: BusLayout[] = [];
+  for (const stop of map.busStops ?? []) {
+    const road = map.roads.find(r => r.id === stop.road);
+    if (!road || road.bend || (road.path && road.path.kind !== 'line')) throw new Error('A bus bay needs a straight road.');
+    if (Math.abs(stop.offset)+bayHalf+12 > road.length/2) throw new Error('Leave 34 m from the bus stop centre to the road end.');
+    const link=network.links.find(l=>l.road===road.id&&stop.offset-l.start>=30+laneTrim(network,l.from)&&l.end-stop.offset>=30+laneTrim(network,l.to));
+    if(!link || network.crossings.some(c=>c.road===road.id&&Math.abs(c.offset-stop.offset)<36)) throw new Error('Leave room for the bus approach and departure clear of junctions and crosswalks.');
+    const site = busLayout(road, stop);
+    const tiles = [...site.asphalt,...site.sidewalk,site.shelter];
+    if (tiles.some(t => t.minX < -496 || t.maxX > 496 || t.minZ < -496 || t.maxZ > 496 ||
+      network.junctions.some(j => overlaps(t,j.footprint,4)) ||
+      network.crossings.some(c => overlaps(t,c.area,3)) ||
+      map.lots.some(l => { const f = lotGeometry(map.roads.find(r => r.id === l.road)!,l); return overlaps(t,f.footprint,.1) || overlaps(t,f.walk,.1) || !!f.drive && overlaps(t,f.drive,.1); }) ||
+      layouts.some(s => [...s.asphalt,...s.sidewalk,s.shelter].some(b => overlaps(t,b,1))))) {
+      throw new Error('Bus bay needs clear space away from lots, roads, junctions, crossings and other stops.');
+    }
+    // The existing road surface must not belong to another road at the bay.
+    for (const r of map.roads) if (r.id !== road.id) {
+      const own = compileNetwork([r]);
+      if (tiles.some(t=>[...own.surfaces,...own.sidewalks].some(b=>overlaps(t,b,.1)))) throw new Error('Bus bay overlaps another road.');
+    }
+    layouts.push(site);
+  }
+}
+
+// Subtract a convex cut from a convex tile, returning nonoverlapping
+// convex fragments. This also works for rotated straight roads.
+function subtract(tile: Rect, cut: Rect): Rect[] {
+  if (!overlaps(tile,cut)) return [tile];
+  let remaining = corners(tile);
+  const result: Rect[] = [];
+  for (const plane of planes(cut)) {
+    if (remaining.length < 3) break;
+    const yes: Point[] = [], no: Point[] = [];
+    for (let i=0;i<remaining.length;i++) {
+      const a=remaining[i], b=remaining[(i+1)%remaining.length];
+      const d=a.x*plane.x+a.z*plane.z-plane.d, e=b.x*plane.x+b.z*plane.z-plane.d;
+      (d<=1e-8?yes:no).push(a);
+      if ((d>1e-8)!==(e>1e-8)) {
+        const t=d/(d-e), p={x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t};
+        yes.push(p); no.push(p);
+      }
+    }
+    if (no.length>=3) { const p=polygon(no.filter((p,i,arr)=>!arr.slice(0,i).some(q=>Math.hypot(q.x-p.x,q.z-p.z)<1e-8))); if (p.outline!.length>=3 && p.maxX-p.minX>1e-6 && p.maxZ-p.minZ>1e-6) result.push(p); }
+    remaining=yes;
+  }
+  return result;
+}
+
+// Only walking/render geometry is modified: the two through lanes keep
+// their original stations. Transit manoeuvres are compiled separately.
+export function busNetwork(map: IslandMap, network = compileNetwork(map.roads)) {
+  for (const site of busLayouts(map)) {
+    network.sidewalks = network.sidewalks.flatMap(t=>subtract(t,site.cut));
+    network.kerbs = network.kerbs.flatMap(t=>subtract(t,site.cut));
+    network.sidewalks.push(...site.sidewalk,site.shelter);
+    network.surfaces.push(...site.asphalt);
+  }
+  return network;
+}
+export function busLabMap(): IslandMap {
+  const road: Road = {id:1,axis:'x',x:0,z:0,length:740,crossing:0,crossings:[-300,-100,100,300]};
+  const map: IslandMap={version:1,roads:[road],lots:[],busStops:[],busRoutes:[{id:1,stops:[1,2,3,4],buses:2}]};
+  for (const side of [1,-1] as const) {
+    for (const at of [-330,-145,-55,55,145,330]) map.lots.push({id:map.lots.length+1,road:1,side,offset:at,width:28,depth:26,driveway:true});
+    for (const at of side===1?[-220,220]:[220,-220]) map.busStops!.push({id:map.busStops!.length+1,road:1,side,offset:at});
+  }
+  return map;
+}

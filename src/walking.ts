@@ -1,3 +1,4 @@
+import { busLayouts } from './busLayout.js';
 import { corners, planes } from './geometry.js';
 import { insetLot, sections, type lotGeometry } from './lots.js';
 import type { IslandMap } from './map.js';
@@ -39,6 +40,7 @@ export interface Walks {
   surface: WalkSurface;
   nodes: Point[];
   entrances: Entrance[];
+  stops?: Entrance[];
   junctions: Point[];
   origins: Origin[];
   destinations: Int32Array;
@@ -290,6 +292,10 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
     return { id, door, pad, inside, node };
   });
 
+  const stops = busLayouts(map).map(site => ({
+    id:-site.stop.id,node:nodes.push(site.anchor)-1,door:site.anchor,inside:site.anchor,pad:site.shelter
+  }));
+
   // An ordinary walk strongly prefers marked crossings. Some walkers
   // accept a shorter detour before taking a shortcut. Every edge is
   // available to both groups at a finite cost if it clears the buildings.
@@ -347,12 +353,13 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
   const entrances = doors.map(e => ({
     ...e, next: towards(links, e.node, large), direct: towards(links, e.node, large, true),
   }));
+  const stopEntrances=stops.map(e=>({...e,next:towards(links,e.node,large),direct:towards(links,e.node,large,true)}));
   const unreachableLots = entrances.filter(e => !candidates(entrances, { node: e.node, lot: e.id }).length).length;
   if (unreachableLots === entrances.length) {
     throw new Error('No two lots share a walking route. Check building clearance around the entrances.');
   }
   const junctions = network.nodes.filter(n => n.kind !== 'continuation').map(({ x, z }) => ({ x, z }));
-  const walks: Walks = { physical, surface, nodes, entrances, junctions, origins: [], destinations: new Int32Array(count), unreachableLots };
+  const walks: Walks = { physical, surface, nodes, entrances, ...(stops.length && {stops:stopEntrances}), junctions, origins: [], destinations: new Int32Array(count), unreachableLots };
   return { walks, ...populate(walks, sidewalk, count, seed, ground) };
 }
 
@@ -362,9 +369,9 @@ export function compileWalks(map: IslandMap, network: ReturnType<typeof compileN
 export function walkRoute(walks: Walks, from: Point, origin: Origin, destination: number,
                           goal: Point, seed: number, id: number): Waypoint[] {
   const { nodes, entrances, surface } = walks;
-  const target = entrances.find(e => e.id === destination)!;
+  const target = [...entrances,...(walks.stops ?? [])].find(e => e.id === destination)!;
   const guides: Point[] = [from];
-  const source = origin.lot && entrances.find(e => e.id === origin.lot);
+  const source = origin.lot && [...entrances,...(walks.stops ?? [])].find(e => e.id === origin.lot);
   if (source) guides.push(source.inside);
   const next = sample(seed, id, 0, 9) < .15 ? target.direct : target.next;
   for (let i = origin.node; ; i = next[i]) {
