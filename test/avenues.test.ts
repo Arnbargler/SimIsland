@@ -1,3 +1,4 @@
+import { controlLabMap } from '../src/controls.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena, type Scenario } from '../src/arena.js';
@@ -22,6 +23,16 @@ test('four-lane editor preserves profile, physical widths, lot setback, crossing
   assert.equal(g.surface.maxZ-g.surface.minZ,16);
   assert.equal(g.footprint.maxZ-g.footprint.minZ,22);
   const net=compileNetwork(map.roads);
+  assert.equal(map.roads.length,7);
+  assert.equal(net.nodes.filter(n=>n.arms>=3).length,9);
+  assert.equal(map.lots.length,50);
+  assert.equal(net.crossings.length,18);
+  assert.equal(map.busStops!.length,14);
+  assert.equal(map.busRoutes!.length,2);
+  assert.equal(map.busRoutes!.reduce((n,r)=>n+r.buses,0),5);
+  assert.equal(new Set(map.busRoutes!.flatMap(r=>r.stops)).size,map.busStops!.length);
+  assert.equal(parkingLayouts(map).size,map.lots.length);
+  assert.deepEqual(validateMap(JSON.parse(JSON.stringify(map))),map);
   assert.ok(net.laneDashes.length>0);
   assert.equal(net.crossings[0].stripes.length,8);
   assert.equal(net.crossings[0].area.maxZ-net.crossings[0].area.minZ,16);
@@ -40,8 +51,8 @@ test('four-lane editor preserves profile, physical widths, lot setback, crossing
   assert.equal(validateMap(seam.map).roads[1].lanes,4);
 });
 
-test('all five vehicle models sweep legal avenue lane changes, right and left turns, width transitions and turnarounds',()=>{
-  const map=validateMap(avenueLabMap()),net=compileNetwork(map.roads),ends=addTurnarounds(map,net);
+for(const [name,preset] of [['avenue',avenueLabMap],['controls',controlLabMap]] as const) test('all five vehicle models sweep legal '+name+' lane changes, right and left turns, width transitions and turnarounds',()=>{
+  const map=validateMap(preset()),net=compileNetwork(map.roads),ends=addTurnarounds(map,net);
   const {reverse,exits}=roadGraph(net,map);
   for(const profile of vehicles.keys()){
     const kinds=new Set<string>();

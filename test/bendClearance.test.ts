@@ -10,18 +10,19 @@ function street(length: number, bend: number, axis: Road['axis']): Road {
 
 test('centred bend warnings follow street length, axis and both signs of the bend', () => {
   for (const axis of ['x', 'z'] as const) for (const sign of [-1, 1]) {
-    for (const bend of [0, 20, 21, 24]) assert.deepEqual(bendConflicts(street(200, sign * bend, axis)), []);
-    for (const bend of [25, 31]) {
+    for (const bend of [0, 20, 24, 31]) assert.deepEqual(bendConflicts(street(200, sign * bend, axis)), []);
+    for (const bend of [35, 40]) {
       assert.deepEqual(bendConflicts(street(200, sign * bend, axis)), ['Fire engine']);
     }
-    assert.deepEqual(bendConflicts(street(120, sign * 5, axis)), ['Fire engine']);
-    assert.deepEqual(bendConflicts(street(160, sign * 5, axis)), []);
+    assert.deepEqual(bendConflicts(street(120, sign * 12, axis)), ['Fire engine']);
+    assert.deepEqual(bendConflicts(street(120, sign * 5, axis)), []);
+    assert.deepEqual(bendConflicts(street(160, sign * 12, axis)), []);
     assert.deepEqual(bendConflicts(street(800, sign * 80, axis)), []);
   }
 });
 
 test('the editor agrees with a full 10 cm sweep either side of the clearance threshold', () => {
-  for (const road of [street(160, -12, 'z'), street(160, 13, 'x')]) {
+  for (const road of [street(160, -14, 'z'), street(160, 20, 'x')]) {
     const network = compileNetwork([road]);
     const conflicts = new Set<string>();
     const half = road.length / 2 - stopDistance;

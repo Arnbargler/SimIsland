@@ -1,3 +1,4 @@
+import { vehicles } from '../src/turns.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena, type Scenario } from '../src/arena.js';
@@ -263,7 +264,7 @@ test('a fire engine sees a walker in its turning envelope, stops and drives on',
   plan.start = plan.course.turns[0].start + 22;
   const p = sampleCourse(plan.course, plan.start);
   const x = Math.cos(p.heading), z = Math.sin(p.heading);
-  const across = (side: number) => ({ x: p.x + 9 * x - side * z, z: p.z + 9 * z + side * x });
+  const across = (side: number) => ({ x: p.x + (vehicles[4].wheelbase+vehicles[4].front+1.6) * x - side * z, z: p.z + (vehicles[4].wheelbase+vehicles[4].front+1.6) * z + side * x });
   world.starts = [across(.6)];
   const a = new Traffic(world, [[across(12)]]);
   a.fleet.drivers[0].speed = 3;
@@ -360,7 +361,7 @@ test('network walkers can sidestep either corner of a stopped fire engine even w
     });
     // Engine #35 and walker #694 in the seed-42 stress run. The first
     // safe step around the bumper increases distance to the goal.
-    const start = at(7.89, side * 1.23), goal = at(-40, side * -2);
+    const start = at(vehicles[4].wheelbase+vehicles[4].front+.49, side * 1.23), goal = at(-40, side * -2);
     world.starts = [start];
     const a = new Traffic(world, [[goal]]);
     const distance = () => Math.hypot(a.crowd.x[0] - goal.x, a.crowd.z[0] - goal.z);

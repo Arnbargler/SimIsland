@@ -4,7 +4,7 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**[Stage 2.6.2.2](STAGE-2.6.2.md) is ready for Thinker.** Test manually placed stop/yield signs, junction signals, pedestrian calls and mixed-width turns. Emergency vehicles are next. All traffic work remains in 2D.
+**[Stage 2.6.2.3](STAGE-2.6.2.md) is ready for Thinker.** The 9 m fire engine and larger Four-lane and Controls labs are ready for testing, along with manually placed stop/yield signs, independently timed junction signals, pedestrian calls and mixed-width turns. Emergency vehicles are next. All traffic work remains in 2D.
 
 **The longer Stage 2.3.2 run uncovered a deadlock.** All 12 vehicles were moving at tick 58,046. By tick 136,965, all 12 were stopped and 579 pedestrians were stalled. A crowd detour had aimed inside pickup #3. Keep the small regression and the one-hour checks alongside the [intersection checks](STAGE-2.4.md).
 

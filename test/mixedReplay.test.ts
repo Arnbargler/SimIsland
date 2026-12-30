@@ -41,3 +41,14 @@ test('mixed4 enables vehicle detours and crossing crawls in both route modes', (
     assert.equal(verifyIncident(run.capture()).digest, run.checkpoint().digest);
   }
 });
+
+test('archived engine geometry verifies with the original digests without leaking into new sessions',()=>{
+  const old=new Session(generateArena(scenario,undefined,true));
+  const fresh=new Session(generateArena(scenario));
+  assert.equal(old.world.archivedEngine,true);
+  assert.equal(fresh.world.archivedEngine,undefined);
+  assert.equal(fresh.world.revision,old.world.revision+'-engine9');
+  for(let i=0;i<120;i++){old.step();fresh.step();}
+  assert.equal(verifyIncident(old.capture()).digest,old.checkpoint().digest);
+  assert.equal(verifyIncident(fresh.capture()).digest,fresh.checkpoint().digest);
+});

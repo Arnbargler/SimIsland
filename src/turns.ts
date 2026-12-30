@@ -15,9 +15,20 @@ export const vehicles = [
   { name: 'Sedan',       width: 1.88, wheelbase: 2.83, front: .94, rear: 1.03, lock: 35 },
   { name: 'Pickup',      width: 2.04, wheelbase: 3.70, front: .95, rear: 1.35, lock: 35 },
   { name: 'Minibus',     width: 2.10, wheelbase: 3.50, front: 1.00, rear: 1.50, lock: 36, passengers: 9 },
-  { name: 'Fire engine', width: 2.50, wheelbase: 5.15, front: 2.25, rear: 2.75, lock: 38 },
+  { name: 'Fire engine', width: 2.50, wheelbase: 5.15, front: 1.10, rear: 2.75, lock: 38 },
 ];
 type Vehicle = typeof vehicles[number];
+// Replay profiles are immutable snapshots. Simulation and verification are
+// synchronous within a worker, so an archived profile can be scoped to an
+// individual generation/step without changing the live catalogue.
+const currentEngine=vehicles[4];
+const archivedEngine={...currentEngine,front:2.25};
+export function withEngineGeometry<T>(archived:boolean,work:()=>T):T {
+  const previous=vehicles[4];
+  vehicles[4]=archived?archivedEngine:currentEngine;
+  try { return work(); } finally { vehicles[4]=previous; }
+}
+
 
 export function biasLimit(vehicle: Vehicle) {
   // Leave 20 cm on either side, rounded down to a 5 cm slider increment.

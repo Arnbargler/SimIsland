@@ -101,18 +101,59 @@ export function busLabMap(): IslandMap {
   return map;
 }
 
-// Long avenues with a perpendicular junction, a tapered two-lane seam,
-// authored crossings, curbside stops and variable parcels.
+// A compact 3-by-3 street grid with wide arterials, local two-lane
+// streets, a tapered seam, a perimeter bus loop and a cross-district loop.
 export function avenueLabMap(): IslandMap {
   const map: IslandMap={version:1,roads:[
-    {id:1,axis:'x',x:-60,z:0,length:740,lanes:4,crossing:0,crossings:[-155,165]},
+    {id:1,axis:'x',x:-60,z:0,length:740,lanes:4,crossing:0,crossings:[5,230]},
     {id:2,axis:'x',x:370,z:0,length:120,crossing:0,crossings:[]},
-    {id:3,axis:'z',x:0,z:0,length:740,lanes:4,crossing:0,crossings:[-110,110]},
-  ],lots:[],busStops:[],busRoutes:[{id:1,stops:[1,2,3,4],buses:2}]};
-  for(const side of [1,-1] as const){
-    for(const offset of [-330,-60,315]) map.lots.push({id:map.lots.length+1,road:1,side,offset,width:24,depth:26,driveway:true});
-    for(const offset of [-320,-215,215,320]) map.lots.push({id:map.lots.length+1,road:3,side,offset,width:24,depth:26,driveway:true});
-    for(const offset of side===1?[-245,245]:[245,-245]) map.busStops!.push({id:map.busStops!.length+1,road:1,side,offset});
+    {id:3,axis:'z',x:0,z:0,length:740,lanes:4,crossing:0,crossings:[-320,-55,55,320]},
+    {id:4,axis:'x',x:0,z:-245,length:760,lanes:4,crossing:0,crossings:[-320,320]},
+    {id:5,axis:'x',x:0,z:245,length:760,crossing:0,crossings:[-320,-55,55,320]},
+    {id:6,axis:'z',x:-245,z:0,length:760,lanes:4,crossing:0,crossings:[-320,320]},
+    {id:7,axis:'z',x:220,z:0,length:760,crossing:0,crossings:[-320,-55,55,320]},
+  ],lots:[],busStops:[],busRoutes:[]};
+  const stop=(road:number,side:1|-1,at:number)=>{
+    const r=map.roads.find(r=>r.id===road)!;
+    const id=map.busStops!.length+1;
+    map.busStops!.push({id,road,side,offset:at-(r.axis==='x'?r.x:r.z)});
+    return id;
+  };
+  // Keep the first stop on the main avenue; the routes meet at two shared
+  // curbside stops to make transfers possible without a separate depot.
+  const centralWest=stop(1,1,-125),centralEast=stop(1,1,110);
+  const northWest=stop(4,1,-179),northEast=stop(4,1,-66);
+  const eastNorth=stop(7,-1,-123),eastSouth=stop(7,-1,123);
+  const southEast=stop(5,-1,110),southWest=stop(5,-1,-125);
+  const westSouth=stop(6,1,-66),westNorth=stop(6,1,-179);
+  const centreSouth=stop(3,1,123),centreNorth=stop(3,1,-123);
+  const northReturn=stop(4,-1,-125),westReturn=stop(6,-1,-123);
+  map.busRoutes=[
+    {id:1,stops:[northWest,northEast,eastNorth,eastSouth,southEast,southWest,westSouth,westNorth],buses:3},
+    {id:2,stops:[centralWest,centralEast,eastSouth,southEast,centreSouth,centreNorth,northReturn,westReturn],buses:2},
+  ];
+  populateLabLots(map,link=>(link.road===1&&link.end<=-185+1e-6)||
+    (link.road===4&&link.start>=0&&link.end<=220+1e-6)||(link.road===6&&link.start>=0&&link.end<=245+1e-6));
+  return map;
+}
+
+// Shared deterministic frontage allocation for the stress-test presets.
+export function populateLabLots(map:IslandMap,passing:(link:ReturnType<typeof compileNetwork>['links'][number])=>boolean){
+  const network=compileNetwork(map.roads);
+  const widths=[20,24,28],depths=[22,26,30];
+  for(const road of map.roads){
+    for(const side of [1,-1] as const){
+      for(const link of network.links.filter(l=>l.road===road.id)){
+        // Preserve uninterrupted avenue links for passing and lane changes.
+        if(passing(link))continue;
+        for(let at=Math.ceil((link.start+57-1e-7)*2)/2;at<=link.end-57;at+=36){
+          const k=(map.lots.length+road.id)%widths.length,width=widths[k],depth=depths[(k+road.id)%depths.length];
+          if((road.crossings??[]).some(c=>Math.abs(c-at)<width/2+10))continue;
+          if(map.busStops!.some(s=>s.road===road.id&&s.side===side&&Math.abs(s.offset-at)<width/2+25))continue;
+          map.lots.push({id:map.lots.length+1,road:road.id,side,offset:at,width,depth,driveway:true});
+        }
+      }
+    }
   }
   return map;
 }

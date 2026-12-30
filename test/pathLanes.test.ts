@@ -71,10 +71,10 @@ function sampledConflicts(path: RoadPath) {
 
 test('curve warnings agree with sampled clearance in either direction, including the chord inset', () => {
   for (const flip of [false, true]) {
-    for (const radius of [14, 37, 38, 60]) {
+    for (const radius of [14, 27, 28, 60]) {
       const path = quarterPath({ x: 0, z: 0 }, { x: radius, z: radius }, flip);
       const issues = bendConflicts(pathRoad(1, path));
-      assert.deepEqual(issues, radius < 38 ? ['Fire engine'] : []);
+      assert.deepEqual(issues, radius < 28 ? ['Fire engine'] : []);
       assert.deepEqual(issues, sampledConflicts(path));
     }
     const through: RoadPath = { kind: 'curve', start: { x: -30, z: 0 }, end: { x: 30, z: 0 },

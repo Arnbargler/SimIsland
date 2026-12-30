@@ -196,9 +196,9 @@ function travelOptions() {
   driveSettings.hidden = driveSettings.disabled = !(carsOnly || together);
   // The parking lab always exercises parking. All parking trips need
   // point-to-point travel. Preserve the last circuit settings underneath.
-  transit.disabled=!together || (course.value!=='bus-lab' && course.value!=='avenue-lab' && (course.value!=='current'||!islandMap.busRoutes?.length));
+  transit.disabled=!together || (course.value!=='bus-lab' && course.value!=='avenue-lab' && course.value!=='control-lab' && (course.value!=='current'||!islandMap.busRoutes?.length));
   el('transit-field').hidden=transit.disabled;
-  if((course.value==='bus-lab'||course.value==='avenue-lab')&&together) transit.checked=true;
+  if((course.value==='bus-lab'||course.value==='avenue-lab'||course.value==='control-lab')&&together) transit.checked=true;
   parking.disabled = course.value === 'parking';
   if (parking.disabled) parking.checked = true;
   el('occupants-field').hidden = occupants.disabled = !together || !parking.checked;

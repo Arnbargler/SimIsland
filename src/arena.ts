@@ -1,3 +1,4 @@
+import { withEngineGeometry } from './turns.js';
 import { MAX_VEHICLES } from './protocol.js';
 import { compileDrive, driveCrossings, type DriveOptions, type TripPlan } from './drive.js';
 import { sample } from './sample.js';
@@ -27,6 +28,7 @@ export interface Arena {
   district?: District;
   walks?: Walks;
   legacyLotReplay?: boolean;
+  archivedEngine?: true;
   ground?: Ground;
   index?: ReturnType<typeof indexWalls>;
   scenario: Scenario;
@@ -65,7 +67,17 @@ export function nextGoal(arena: Arena, id: number, trip: number, from: Point): P
 
 export const legacyRevisions = ['lots', 'drive', 'mixed', 'mixed2', 'mixed3'] as const;
 
-export function generateArena(s: Scenario, legacy?: typeof legacyRevisions[number]): Arena {
+export const engineRevision = '-engine9';
+export function generateArena(s: Scenario, legacy?: typeof legacyRevisions[number],
+  archivedEngine = legacy!==undefined && legacy!=='lots'): Arena {
+  const arena=withEngineGeometry(archivedEngine,()=>compileArena(s,legacy));
+  if(arena.fleet){
+    if(archivedEngine)arena.archivedEngine=true;
+    else arena.revision+=engineRevision;
+  }
+  return arena;
+}
+function compileArena(s: Scenario, legacy?: typeof legacyRevisions[number]): Arena {
   if (s?.version !== 2 || (s.layout !== 'open' && s.layout !== 'passage' && s.layout !== 'island') ||
       !Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff ||
       !Number.isInteger(s.count) || s.count < 1 || s.count > 1000) {

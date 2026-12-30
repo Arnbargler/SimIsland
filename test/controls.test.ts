@@ -1,3 +1,5 @@
+import { parkingLayouts } from '../src/parkingLayout.js';
+import { originalControlLabMap } from './controlFixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateArena, type Scenario } from '../src/arena.js';
@@ -7,7 +9,7 @@ import { compileNetwork } from '../src/network.js';
 import { Session, verifyIncident } from '../src/session.js';
 import { Traffic } from '../src/traffic.js';
 import { addTurnarounds } from '../src/turnaround.js';
-import { vehicles } from '../src/turns.js';
+import { vehicleBody, vehicles } from '../src/turns.js';
 
 import { controlLabMap, controlProposal, resolveControls, pruneControls } from '../src/controls.js';
 import { TrafficControls } from '../src/signals.js';
@@ -18,7 +20,7 @@ import type { DriveCourse } from '../src/driveCourse.js';
 import { footprint } from '../src/drive.js';
 import { overlaps } from '../src/geometry.js';
 test('all five vehicle models sweep legal mixed-width junctions, right and left turns, width transitions and turnarounds',()=>{
-  const map=validateMap(controlLabMap()),net=compileNetwork(map.roads),ends=addTurnarounds(map,net);
+  const map=validateMap(originalControlLabMap()),net=compileNetwork(map.roads),ends=addTurnarounds(map,net);
   const {reverse,exits}=roadGraph(net,map);
   for(const profile of vehicles.keys()){
     const kinds=new Set<string>();
@@ -53,7 +55,7 @@ test('all five vehicle models sweep legal mixed-width junctions, right and left 
 
 
 test('controls attach to real approaches and crossings; edits, save/load, replacement and deletion preserve correct anchors',()=>{
-  const map=validateMap(controlLabMap()), net=compileNetwork(map.roads);
+  const map=validateMap(originalControlLabMap()), net=compileNetwork(map.roads);
   assert.deepEqual(validateMap(JSON.parse(JSON.stringify(map))),map);
   const resolved=resolveControls(map,net);
   assert.equal(resolved[0].approaches.length,4);
@@ -75,7 +77,7 @@ test('controls attach to real approaches and crossings; edits, save/load, replac
 });
 
 test('lights pair opposite arms, use fixed phase timing and service pedestrian calls',()=>{
-  const map=validateMap(controlLabMap()), c=new TrafficControls(map);
+  const map=validateMap(originalControlLabMap()), c=new TrafficControls(map);
   const site=resolveControls(map)[3].crossing!;
   const head=()=>c.stats().heads.find(h=>h.key==='ped:4')!;
   const cars=()=>c.stats().heads.filter(h=>h.key!=='ped:4');
@@ -102,7 +104,7 @@ test('lights pair opposite arms, use fixed phase timing and service pedestrian c
 });
 
 test('mixed-width controls lab: actual stops and signal calls, traffic progress and reproducible replay',()=>{
-  const s:Scenario={version:2,layout:'island',seed:42,count:160,travel:'mixed',vehicleCount:45,map:controlLabMap(),
+  const s:Scenario={version:2,layout:'island',seed:42,count:160,travel:'mixed',vehicleCount:45,map:originalControlLabMap(),
     drive:{profile:-1,speed:45,direction:0,destinations:true}};
   const run=new Session(generateArena(s)), t=run.actors as Traffic;
   for(let i=0;i<10800;i++)run.step();
@@ -122,7 +124,7 @@ test('mixed-width controls lab: actual stops and signal calls, traffic progress 
 // connectors, not synthetic paths or forced poses during the simulation.
 type ForkRoute={plan:TripPlan; movement:NonNullable<DriveCourse['junctions']>[number]};
 function greenFork(lanes:2|4,profile:number){
-  const map=controlLabMap();
+  const map=originalControlLabMap();
   map.roads[0].lanes=lanes;
   const controls=new TrafficControls(map);
   const routes=generateArena({version:2,layout:'island',seed:42,count:120,travel:'vehicles',map,
@@ -218,4 +220,52 @@ test('a stalled committed vehicle cannot extend junction all-red',()=>{
   through(46*HZ);assert.deepEqual(heads().filter(h=>h.color==='green').map(h=>h.key),initial);
   assert.equal(f.status(1).junction?.state,'committed');
   assert.equal(f.controls!.stats().signalPhases,2);
+});
+
+// The stopped opposing engine from the seed-42 Stage 2.6.2 replay.
+// Keep its original front bumper in place while testing the new 9 m
+// turning engine. The previous model's full sweep met that bumper.
+test('the 9 m fire engine clears the recorded opposing-engine standoff',()=>{
+  const engine=vehicles[4];
+  assert.ok(Math.abs(engine.wheelbase+engine.front+engine.rear-9)<1e-9);
+  assert.equal(engine.front,1.10);
+  assert.equal(engine.wheelbase,5.15);
+  assert.equal(engine.rear,2.75);
+  assert.equal(engine.width,2.50);
+  const map=validateMap(originalControlLabMap()),net=compileNetwork(map.roads);
+  addTurnarounds(map,net);
+  const {reverse,exits}=roadGraph(net,map);
+  const leg=[...reverse.keys()].find(l=>l.id==='-1/path-1-2'&&l.lane.to==='path-1-3')!;
+  assert.ok(leg);
+  const next=exits.get(leg.lane.to)!.find(l=>l.id==='-3/path-1-3')!;
+  assert.ok(next);
+  const {course,movement}=turnPiece(net,leg,next,4,false);
+  assert.equal(movement.turn,'right');
+  const heading=90.46731365900291*Math.PI/180;
+  const opposing=vehicleBody({x:-1.9571335693051934,z:-32.51463769718725},
+    {x:Math.cos(heading),z:Math.sin(heading)},{...engine,front:2.25});
+  let oldConflict=false;
+  for(let at=0;at<=course.length;at+=.001){
+    const p=sampleCourse(course,at);
+    const old=vehicleBody(p,{x:Math.cos(p.heading),z:Math.sin(p.heading)},{...engine,front:2.25});
+    if(overlaps(old,opposing))oldConflict=true;
+    assert.ok(!overlaps(footprint(p,4),opposing,.35),'shorter engine must leave clearance at the opposing bumper');
+    assert.ok(p.clearance>0);
+  }
+  assert.ok(oldConflict,'reconstruct the original narrow conflict, not an unrelated open turn');
+});
+
+test('expanded Controls lab has sixteen junctions, both road widths, bus transfers and independently authored controls',()=>{
+  const map=validateMap(controlLabMap()),net=compileNetwork(map.roads);
+  assert.equal(map.roads.length,9);
+  assert.equal(net.nodes.filter(n=>n.arms>=3).length,16);
+  assert.equal(map.controls!.length,9);
+  assert.equal(map.controls!.filter(c=>c.kind==='signal').length,3);
+  assert.equal(map.controls!.filter(c=>c.kind==='pedestrian').length,2);
+  assert.equal(map.busStops!.length,14);
+  assert.equal(map.busRoutes!.length,2);
+  assert.equal(map.lots.length,40);
+  assert.equal(parkingLayouts(map).size,map.lots.length);
+  assert.deepEqual(validateMap(JSON.parse(JSON.stringify(map))),map);
+  assert.ok([...roadGraph(net,map).exits.keys()].filter(k=>k.startsWith('weave-')).length>=3);
 });

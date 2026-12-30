@@ -43,7 +43,7 @@ test('mixed traffic • every pedestrian against every vehicle, progress and rep
     assert.equal(a.x.length, 1000 + fleetSize);
     // Independently project walker centres onto the two axes of each
     // vehicle, using the two actual poses and a halfway sample. Broad
-    // rejection covers a 10.15 m engine's full reach from its rear axle.
+    // rejection covers a 9 m engine's full reach from its rear axle.
     for (const [i, driver] of fleet.drivers.entries()) {
       // Compare actual bodies to the full painted area, independently of
       // compiled stop stations. Check both sides of the entry tick.

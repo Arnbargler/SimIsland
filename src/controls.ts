@@ -1,5 +1,6 @@
+import { populateLabLots } from './busLayout.js';
 import type { IslandMap } from './map.js';
-import { compileNetwork, crossingWidth, laneTrim, roadAsphalt, streetPoint, strip, type Road } from './network.js';
+import { compileNetwork, crossingWidth, laneTrim, roadAsphalt, streetPoint, strip } from './network.js';
 import type { Point, Rect } from './world.js';
 
 export type ControlKind = 'stop' | 'yield' | 'signal' | 'pedestrian';
@@ -163,23 +164,42 @@ export function controlProposal(map:IslandMap,network:Network,kind:ControlKind,p
 
 // A mixed-width intersection, a taper, a signed side road and a
 // pedestrian-actuated midblock crossing. No changes to the other labs.
+
+/** Larger 4-by-4 signal and mixed-traffic district. */
 export function controlLabMap():IslandMap {
-  const roads:Road[]=[
-    {id:1,x:-50,z:0,axis:'x',length:700,lanes:4,crossing:0,crossings:[-220,180]},
-    {id:2,x:365,z:0,axis:'x',length:130,crossing:0,crossings:[]},
-    {id:3,x:0,z:0,axis:'z',length:700,crossing:0,crossings:[-80,120]},
-    {id:4,x:-175,z:-140,axis:'z',length:280,crossing:0,crossings:[]},
-    {id:5,x:175,z:-180,axis:'x',length:350,crossing:0,crossings:[]},
-  ];
-  const lots:IslandMap['lots']=[];
-  for(const side of [-1,1] as const){
-    for(const offset of [-300,-185,120,220,300])lots.push({id:lots.length+1,road:1,side,offset,width:24,depth:25,driveway:true});
-    for(const offset of [-290,65,190,285])lots.push({id:lots.length+1,road:3,side,offset,width:24,depth:25,driveway:true});
-  }
-  return {version:1,roads,lots,controls:[
-    {id:1,kind:'signal',x:0,z:0},
-    {id:2,kind:'stop',x:-175,z:0,road:4,sign:1},
-    {id:3,kind:'yield',x:0,z:-180,road:5,sign:-1},
-    {id:4,kind:'pedestrian',x:130,z:0,road:1},
+  const map:IslandMap={version:1,roads:[
+    {id:1,axis:'x',x:-15,z:-90,length:750,lanes:4,crossing:0,crossings:[-315,15]},
+    {id:2,axis:'x',x:420,z:-90,length:120,crossing:0,crossings:[]},
+    {id:3,axis:'z',x:-90,z:0,length:780,lanes:4,crossing:0,crossings:[-330,330]},
+    {id:4,axis:'x',x:0,z:-270,length:780,lanes:4,crossing:0,crossings:[-330,330]},
+    {id:5,axis:'x',x:0,z:270,length:780,crossing:0,crossings:[-330,0,330]},
+    {id:6,axis:'z',x:-270,z:0,length:780,crossing:0,crossings:[-330,0,330]},
+    {id:7,axis:'z',x:270,z:0,length:780,lanes:4,crossing:0,crossings:[-330,330]},
+    {id:8,axis:'x',x:0,z:90,length:780,crossing:0,crossings:[-330,-180,0,180,330]},
+    {id:9,axis:'z',x:90,z:0,length:780,crossing:0,crossings:[-330,-180,0,180,330]},
+  ],lots:[],busStops:[],busRoutes:[],controls:[
+    {id:1,kind:'signal',x:-90,z:-90},
+    {id:2,kind:'signal',x:270,z:90},
+    {id:3,kind:'signal',x:-270,z:-270},
+    {id:4,kind:'stop',x:-270,z:-90,road:6,sign:1},
+    {id:5,kind:'stop',x:90,z:90,road:9,sign:-1},
+    {id:6,kind:'yield',x:90,z:-270,road:9,sign:-1},
+    {id:7,kind:'yield',x:-90,z:270,road:5,sign:1},
+    {id:8,kind:'pedestrian',x:0,z:-90,road:1},
+    {id:9,kind:'pedestrian',x:180,z:90,road:8},
   ]};
+  const stop=(road:number,side:1|-1,at:number)=>{
+    const r=map.roads.find(r=>r.id===road)!;
+    const id=map.busStops!.length+1;
+    map.busStops!.push({id,road,side,offset:at-(r.axis==='x'?r.x:r.z)});
+    return id;
+  };
+  const w=stop(4,1,-180),e=stop(4,1,180),en=stop(7,-1,-180),es=stop(7,-1,180);
+  const se=stop(5,-1,180),sw=stop(5,-1,-180),ws=stop(6,1,180),wn=stop(6,1,-180);
+  const cw=stop(1,1,-180),ce=stop(1,1,180),cs=stop(3,1,180),cn=stop(3,1,-180);
+  const nr=stop(4,-1,-180),wr=stop(6,-1,-180);
+  map.busRoutes=[{id:1,stops:[w,e,en,es,se,sw,ws,wn],buses:3},
+    {id:2,stops:[cw,ce,es,se,cs,cn,nr,wr],buses:2}];
+  populateLabLots(map,link=>[3,4,7].includes(link.road)&&link.start>=-90-1e-6&&link.end<=90+1e-6);
+  return map;
 }

@@ -1,9 +1,10 @@
+import { withEngineGeometry } from './turns.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { Traffic } from './traffic.js';
 import { Fleet } from './fleet.js';
 import { Crowd } from './crowd.js';
-import { type Arena, generateArena, legacyRevisions, plan, validGoal } from './arena.js';
+import { type Arena, generateArena, engineRevision, legacyRevisions, plan, validGoal } from './arena.js';
 import { HZ, type Checkpoint, type Move } from './protocol.js';
 import type { Waypoint } from './navigation.js';
 
@@ -24,14 +25,19 @@ export class Session {
   private inputDigest = '';
 
   constructor(readonly world: Arena, routes?: Waypoint[][]) {
-    this.actors = world.scenario.travel === 'mixed' ? new Traffic(world, routes)
-      : world.fleet ? new Fleet(world.fleet,world.scenario.map) : new Crowd(world, routes);
+    this.actors = withEngineGeometry(!!world.archivedEngine,()=>world.scenario.travel === 'mixed' ? new Traffic(world, routes)
+      : world.fleet ? new Fleet(world.fleet,world.scenario.map) : new Crowd(world, routes));
     this.checks = [this.checkpoint()];
   }
 
   get tick() { return this.actors.tick; }
 
   step(input?: { command: Move; route?: Waypoint[] }) {
+    if(this.world.archivedEngine)return withEngineGeometry(true,()=>this.advance(input));
+    return this.advance(input);
+  }
+
+  private advance(input?: { command: Move; route?: Waypoint[] }) {
     if (input) {
       const { command: c, route } = input;
       if (c.tick !== this.tick + 1 || c.seq !== this.commands.length + 1) {
@@ -89,7 +95,7 @@ export function verifyIncident(incident: ReturnType<Session['capture']>) {
   if (incident.scenario?.layout === 'island' && !incident.scenario.map) throw new Error('Missing island map');
   // Only playback can select older movement rules, never a map or live reset.
   const legacy = legacyRevisions.find(mode => incident.revision.startsWith('v2-' + mode + '-'));
-  const world = generateArena(incident.scenario, legacy);
+  const world = generateArena(incident.scenario, legacy, !incident.revision.endsWith(engineRevision));
   if (world.revision !== incident.revision) throw new Error('World revision mismatch');
   if (world.fleet && !world.scenario.drive?.destinations && commands.length) {
     throw new Error('Unexpected manual destinations during vehicle trips');
