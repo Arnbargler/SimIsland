@@ -158,7 +158,7 @@ async function control(event: NetworkEvent) {
     const { seed, count, drive: oldDrive, vehicleCount } = session.world.scenario;
     const { map } = event;
     let drive=oldDrive?.transit&&!map.busRoutes?.length?{...oldDrive,transit:false}:oldDrive;
-    if(drive && map.roads.some(r=>r.lanes===4)) drive={...drive,destinations:true,direction:0,network:true,stops:false};
+    if(drive && (map.roads.some(r=>r.lanes===4)||map.controls?.length)) drive={...drive,destinations:true,direction:0,network:true,stops:false};
     const error = await reset({ version: 2, layout: 'island', seed, count, map,
       ...(vehicleCount ? { travel: 'mixed', drive, vehicleCount }
         : drive ? { travel: 'vehicles', drive } : { travel: map.lots.length >= 2 ? 'lots' : 'free' }) }, id);

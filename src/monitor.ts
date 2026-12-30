@@ -1,7 +1,7 @@
 import type { Session } from './session.js';
 import { Traffic } from './traffic.js';
 import { Fleet } from './fleet.js';
-import { HISTORY, type Inspection, type Stats, type VisitStatus } from './protocol.js';
+import { CONTROL_WAIT, HISTORY, type Inspection, type Stats, type VisitStatus } from './protocol.js';
 import { round, timings } from './telemetry.js';
 
 export class Monitor {
@@ -110,7 +110,7 @@ export function inspect(crowd: Session['actors'], focus: number) {
     return {
       entity, position: { x: crowd.x[i], z: crowd.z[i] }, route: crowd.route(entity),
       trips: crowd.trips[i], waitTicks: crowd.waitTicks[i],
-      blockedBy: crowd.blockedBy[i] === -1 ? 'wall' : crowd.blockedBy[i] || null,
+      blockedBy: crowd.blockedBy[i] === CONTROL_WAIT ? 'traffic control' : crowd.blockedBy[i] === -1 ? 'wall' : crowd.blockedBy[i] || null,
       ...visitStatus(crowd, entity),
     };
   }

@@ -2,7 +2,8 @@ import { overlaps } from './geometry.js';
 import { ahead, footprint, type TripPlan } from './drive.js';
 import { coursePoints, type DriveCourse } from './driveCourse.js';
 import type { FleetTraffic } from './fleet.js';
-import type { VehicleStatus } from './protocol.js';
+import { CONTROL_WAIT, HZ, type VehicleStatus } from './protocol.js';
+import type { TrafficControls } from './signals.js';
 import { vehicles } from './turns.js';
 
 type Movement = NonNullable<DriveCourse['junctions']>[number];
@@ -21,6 +22,8 @@ interface Approach {
   arrived: number;
   state: Status['state'];
   blocker?: number;
+  held?:boolean;
+  priority?:number;
 }
 const rank = { straight: 0, right: 1, left: 2, turnaround: 3 };
 
@@ -46,16 +49,18 @@ export class Junctions {
   private positions: ReturnType<typeof locate>[] = [];
   private readonly active: (Approach | undefined)[];
   private readonly leaveAt: number[];
+  private readonly stopDwell: ({movement:Movement;since:number;done:boolean}|undefined)[];
   private passed = 0;
   private laneChanges=0;
   private readonly multilane: boolean;
 
-  constructor(private readonly drivers: Driver[]) {
+  constructor(private readonly drivers: Driver[],private readonly controls?:TrafficControls) {
     this.multilane=drivers.some(d=>d.plan.journey?.graph.roads.some(r=>r.lanes===4));
     this.lanes = drivers.map(d => new Map(d.plan.course.links!.map(l => [l.id, l])));
     for (const lanes of this.lanes) for (const id of lanes.keys()) this.occupants.set(id, []);
     this.active = Array(drivers.length);
     this.leaveAt = Array(drivers.length).fill(0);
+    this.stopDwell=Array(drivers.length);
   }
 
   changed(i: number) {
@@ -63,7 +68,10 @@ export class Junctions {
     this.lanes[i] = new Map(links.map(l => [l.id, l]));
     for (const { id } of links) if (!this.occupants.has(id)) this.occupants.set(id, []);
     const approach = this.active[i];
-    if (approach && !this.drivers[i].plan.course.junctions!.includes(approach.movement)) this.active[i] = undefined;
+    if (approach && !this.drivers[i].plan.course.junctions!.includes(approach.movement)) {
+      this.active[i] = undefined;
+      this.stopDwell[i]=undefined;
+    }
   }
 
   // The destination graph can introduce a new pair of movements mid-run.
@@ -122,11 +130,18 @@ export class Junctions {
   // All contenders see one snapshot. First honour committed vehicles,
   // then arrival at braking range. Simultaneous approaches prefer through
   // traffic, then right turns, then left turns and finally the stable ID.
+  committed(node:string){return this.active.some(a=>a?.state==='committed'&&a.movement.id===node);}
+
+  private hold(a:Approach,id:number,kind:'stop'|'yield'|'signal',reason:string){
+    a.held=true;a.state='yielding';
+    this.controls!.junctionWait(a.i,{id,kind,reason});
+  }
+
   decide(tick: number, traffic?: FleetTraffic) {
     this.positions = this.drivers.map(locate);
     for (const list of this.occupants.values()) list.length = 0;
     for (let i = 0; i < this.positions.length; i++) this.occupants.get(this.positions[i].link.id)!.push(i);
-    const granted = new Set<number>(), candidates: Approach[] = [];
+    const granted = new Set<number>(), candidates: Approach[] = [], prospects: Approach[]=[];
     for (const [i, d] of this.drivers.entries()) {
       const old = this.active[i];
       if (old?.state === 'committed') { granted.add(i); continue; }
@@ -141,9 +156,33 @@ export class Junctions {
         const a: Approach = { i, movement, gap, state: 'approaching',
           arrived: old?.movement === movement ? old.arrived : -1 };
         this.active[i] = a;
+        const rule=this.controls?.rule(movement);
+        if(rule?.kind==='signal'){
+          const color=this.controls!.color(rule);
+          if(color==='red'||color==='amber'&&(d.speed<=.05||gap>=stopping-.02)){
+            this.hold(a,rule.id,rule.kind,color+' light');
+            break;
+          }
+        }
+        if(rule?.kind==='stop'){
+          let state=this.stopDwell[i];
+          if(!state||state.movement!==movement)state=this.stopDwell[i]={movement,since:-1,done:false};
+          if(!state.done){
+            if(gap<=.03&&d.speed<.001){
+              if(state.since<0)state.since=tick;
+              if(tick-state.since>=HZ){state.done=true;this.controls!.stopped();}
+            }else state.since=-1;
+          }
+          if(!state.done){this.hold(a,rule.id,rule.kind,'full stop required');break;}
+        }
+        if(rule?.kind==='yield')a.priority=1;
+        if(rule?.kind==='stop')a.priority=2;
+        const obstacle=traffic?.obstacle(i)?.gap??Infinity;
+        if(this.controls?.signedNode(movement)&&gap<=stopping+Math.max(3,d.speed*3)&&
+          obstacle>gap+.001&&!this.blockedExit(a))prospects.push(a);
         // A pedestrian holding this approach can finish crossing while
         // other movements proceed. Never reserve a junction from a queue.
-        if (gap > stopping + 1 || (traffic?.obstacle(i)?.gap ?? Infinity) <= gap + .001) {
+        if (gap > stopping + 1 || obstacle <= gap + .001) {
           a.arrived = -1;
         } else {
           const exit = this.blockedExit(a);
@@ -156,10 +195,20 @@ export class Junctions {
         break;
       }
     }
-    candidates.sort((a, b) => a.arrived - b.arrived ||
+    candidates.sort((a, b) => (a.priority??0)-(b.priority??0) || a.arrived - b.arrived ||
       Number(!!a.movement.weave)-Number(!!b.movement.weave) || rank[a.movement.turn] - rank[b.movement.turn] || a.i - b.i);
     for (const a of candidates) {
       const d = this.drivers[a.i];
+      // A signed side street must yield to conflicting priority traffic
+      // approaching within its reaction horizon, not just cars already
+      // on the entry line. A blocked exit never gets this priority.
+      const priority=a.priority&&prospects.find(b=>b.i!==a.i&&(b.priority??0)<a.priority!&&this.incompatible(a,b));
+      if(priority){
+        const rule=this.controls!.rule(a.movement)!;
+        this.hold(a,rule.id,rule.kind as 'stop'|'yield','yield to priority traffic');
+        a.blocker=priority.i+1;
+        continue;
+      }
       const other = d.plan.journey
         ? [...granted].find(i => this.incompatible(a, this.active[i]!))
         : d.plan.conflicts.find(c => c.here === a.movement && granted.has(c.other) &&
@@ -173,7 +222,7 @@ export class Junctions {
 
   limit(i: number) {
     const a = this.active[i];
-    if (a?.blocker) return { gap: a.gap < 1e-6 ? 0 : a.gap, entity: a.blocker };
+    if (a?.blocker||a?.held) return { gap: a.gap < 1e-6 ? 0 : a.gap, entity: a.blocker ?? CONTROL_WAIT };
   }
 
   // Claim only after an accepted step takes the vehicle beyond its last
@@ -184,13 +233,14 @@ export class Junctions {
     const d = this.drivers[i], m = a.movement, v = vehicles[d.plan.profile];
     if (a.state !== 'committed') {
       a.gap -= distance;
-      if (a.blocker || a.gap >= d.speed ** 2 / (2 * d.plan.deceleration) - 1e-7) return;
+      if (a.blocker || a.held || a.gap >= d.speed ** 2 / (2 * d.plan.deceleration) - 1e-7) return;
       this.leaveAt[i] = d.odometer + a.gap + v.wheelbase + v.front +
         (m.end - m.start) - (m.inset ?? 0) + v.rear;
       a.state = 'committed';
     }
     if (d.odometer >= this.leaveAt[i]) {
       this.active[i] = undefined;
+      this.stopDwell[i]=undefined;
       this.leaveAt[i] = 0;
       if(m.weave) this.laneChanges++;
       else if(m.weave===undefined) this.passed++;
@@ -213,6 +263,7 @@ export class Junctions {
   }
 
   decisions() {
-    return this.active.map((a, i) => a && [a.movement.id, a.state, a.arrived, a.blocker, this.leaveAt[i]]);
+    const active=this.active.map((a, i) => a && [a.movement.id, a.state, a.arrived, a.blocker, this.leaveAt[i]]);
+    return this.controls?[active,this.stopDwell.map(s=>s&&[s.movement.key,s.since,s.done])]:active;
   }
 }

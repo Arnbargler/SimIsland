@@ -164,7 +164,7 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .driving aside section { padding-block: 5px }
   .driving .section-title { margin-bottom: 4px }
 }
-#edit, #vehicles, #mixed { color: var(--mint); border-color: #3c736b }
+#edit { color: var(--mint); border-color: #3c736b }
 @media (min-width: 761px) and (max-width: 1400px) {
   .driving .tools { gap: 10px; left: 14px; right: 14px }
   .driving #hint { font-size: 12px }
@@ -238,7 +238,7 @@ dialog p { margin: 20px 0; color: #b9c9d7 }
   .driving #viewport { height: calc(58vw + 232px) }
 }
 
-.driving:not(.mixed) #vehicles, .mixed #mixed, #groups [aria-pressed=true] { background: #1d3a38 }
+#groups [aria-pressed=true] { background: #1d3a38 }
 #groups { display: flex; gap: 5px; margin-bottom: 8px }
 #groups button { flex: 1; white-space: nowrap; font-size: 12px; padding: 6px }
 #groups button + button { flex: 1.2 }

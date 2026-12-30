@@ -25,7 +25,7 @@ export class Session {
 
   constructor(readonly world: Arena, routes?: Waypoint[][]) {
     this.actors = world.scenario.travel === 'mixed' ? new Traffic(world, routes)
-      : world.fleet ? new Fleet(world.fleet) : new Crowd(world, routes);
+      : world.fleet ? new Fleet(world.fleet,world.scenario.map) : new Crowd(world, routes);
     this.checks = [this.checkpoint()];
   }
 

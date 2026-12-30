@@ -4,7 +4,7 @@
 
 [Design decisions](DECISIONS.md) · [Technical architecture](ARCHITECTURE.md) · [Current handoff](README.md#thinker-checklist)
 
-**[Stage 2.6.1](STAGE-2.6.1.md) is ready for Thinker.** Test four-lane avenues, lane choice, passing, turns, tapered joins and bus merges. Signs/signals are next; all traffic work remains in 2D.
+**[Stage 2.6.2](STAGE-2.6.2.md) is ready for Thinker.** Test manually placed stop/yield signs, junction signals, pedestrian calls and mixed-width turns. Emergency vehicles are next. All traffic work remains in 2D.
 
 **The longer Stage 2.3.2 run uncovered a deadlock.** All 12 vehicles were moving at tick 58,046. By tick 136,965, all 12 were stopped and 579 pedestrians were stalled. A crowd detour had aimed inside pickup #3. Keep the small regression and the one-hour checks alongside the [intersection checks](STAGE-2.4.md).
 
@@ -59,7 +59,7 @@ The 2D traffic sequence below supersedes the earlier proposal to build interiors
 | [2.5.1 · Ownership and occupants](STAGE-2.5.1.md) | Give vehicles persistent IDs, owners, positions, seats and occupants. A pedestrian walks to an accessible vehicle door and gets in. Passengers can ride along. | Track each person and vehicle exactly once. Verify walking to a parked car, boarding, capacity, unloading, a blocked door and finding the same car later. |
 | [2.6 · Bus routes and stops](STAGE-2.6.md) | Draw routes and stops in the editor. Use the 6 m, nine-passenger minibus. Connect walking, waiting, boarding, riding, transfers and onward walking. | A full bus leaves someone to wait for the next service. Trace each passenger, check the doors and reproduce the bus incident below. |
 | [2.6.1 · Four-lane roads](STAGE-2.6.1.md) | Add the 22 m profile to all editor pieces. Route by physical lane, choose turn approaches, merge at tapered two-/four-lane joins, pass slower vehicles in available space and return right. | Check all five vehicle bodies, crosswalks, curbside lots, parking and buses. Replay lane changes without position jumps. |
-| 2.6.2 · Traffic controls | Author stop and yield signs, traffic lights and pedestrian buttons. | Compare the same approaches under different controls and traffic volumes. |
+| [2.6.2 · Traffic controls](STAGE-2.6.2.md) | Author stop and yield signs, traffic lights and pedestrian buttons. | Compare the same approaches under different controls and traffic volumes. |
 | 2.6.3 · Emergency vehicles | Add emergency priority, yielding and pull-over behavior. | Check that emergency vehicles can progress without teleporting other traffic. |
 | 2.7 · Mode choice and trip demand | Choose between walking, driving and bus service using available routes, travel cost and preferences; keep destination and person identity through each leg. | Compare trips across several maps and seeds, including full parking and missed buses. |
 | 2.7.1 · Building footprints and interiors | Assemble a house, convenience store and flats in plan view. Reuse walls, windows, doors, stairs and furniture placeholders with interaction points. Use each design's actual lot size. | Place, rotate, save and reload each design on straight and curved frontages. Follow two-way traffic from sidewalk to door to use point. Reject blocked entrances. |

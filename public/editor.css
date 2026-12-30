@@ -176,3 +176,6 @@
   #editor #street-size button { font-size: 10px }
   #editor #street-size svg { width: 32px }
 }
+
+#control-size:not([hidden]) { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+#control-guide { color:#a9c4cc; font-size:12px }

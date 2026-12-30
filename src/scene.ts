@@ -1,3 +1,6 @@
+import { controlMarkers, type ControlKind } from './controls.js';
+import { paintControl } from './controlView.js';
+import type { SignalHead, SignalColor } from './protocol.js';
 import { busLayouts, busNetwork } from './busLayout.js';
 import { parkingLayouts } from './parkingLayout.js';
 import { addTurnarounds } from './turnaround.js';
@@ -228,6 +231,30 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
   const junctions = network?.nodes.filter(n => n.arms >= 3).sort((a, b) => b.arms - a.arms) ?? [];
   let nextJunction = 0;
   const fleet = vehicles && vehicleLayer(scene, vehicles);
+  const markerMaterials=new Map<string,THREE.MeshBasicMaterial>();
+  const controlGeometry=new THREE.PlaneGeometry(2,2).rotateX(-Math.PI/2);
+  function controlMaterial(kind:ControlKind,color?:SignalColor,vehicleColor?:SignalColor){
+    const key=[kind,color,vehicleColor].join(':');
+    if(!markerMaterials.has(key)){
+      const image=document.createElement('canvas');image.width=image.height=128;
+      const ctx=image.getContext('2d')!;ctx.translate(64,64);ctx.scale(60,60);
+      paintControl(ctx,kind,color,vehicleColor);
+      const map=new THREE.CanvasTexture(image);map.colorSpace=THREE.SRGBColorSpace;
+      markerMaterials.set(key,new THREE.MeshBasicMaterial({map,transparent:true,depthTest:false,depthWrite:false}));
+    }
+    return markerMaterials.get(key)!;
+  }
+  const controlMeshes=(map&&network?controlMarkers(map,network):[]).map(marker=>{
+    const mesh=new THREE.Mesh(controlGeometry,controlMaterial(marker.kind));
+    mesh.position.set(marker.x,.24,marker.z);mesh.renderOrder=6;scene.add(mesh);
+    if(marker.line){
+      const pos:number[]=[],idx:number[]=[];
+      appendFace(corners(marker.line),.009,pos,idx);
+      const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geometry.setIndex(idx);
+      scene.add(new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:'#f0e9d0',side:THREE.DoubleSide})));
+    }
+    return {marker,mesh};
+  });
 
   // Dynamic instances can cross the whole map, so do not cull against an
   // out-of-date bounding sphere. Reuse the same buffers and scratch matrix.
@@ -306,6 +333,7 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
       zoom = Math.max(1, full / size);
     }
     px = full / zoom;
+    for(const {mesh} of controlMeshes)mesh.scale.setScalar(Math.max(1.6,px*9));
     if (map) {
       // Largest round distance that fits a 110 px scale bar.
       const max = px * 110, unit = 10 ** Math.floor(Math.log10(max));
@@ -459,6 +487,13 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
 
   return {
     reset, focus, island, follow,
+    setSignals(heads:SignalHead[]){
+      const states=new Map(heads.map(h=>[h.key,h]));
+      for(const {marker,mesh} of controlMeshes){
+        const state=states.get(marker.key);
+        if(state)mesh.material=controlMaterial(marker.kind,state.color,state.vehicleColor);
+      }
+    },
     junctionCount: junctions.length,
     watchJunction() {
       if (!junctions.length) return;
@@ -551,6 +586,8 @@ export function createScene(host: HTMLElement, world: MapView, count: number,
         }
       });
       texture.dispose();
+      controlGeometry.dispose();
+      for(const mat of markerMaterials.values()){mat.map?.dispose();mat.dispose();}
       atlas?.dispose();
       renderer.dispose();
       scale.remove();

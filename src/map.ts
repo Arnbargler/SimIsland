@@ -1,3 +1,4 @@
+import { validateControls, type TrafficControl } from './controls.js';
 import { busLayouts, validateBusLayouts, type BusStop, type BusRoute } from './busLayout.js';
 import type { Rect } from './world.js';
 import { parkingLayouts, parkingSize, type ParkingKind } from './parkingLayout.js';
@@ -7,7 +8,7 @@ import { lotGeometry, validateLots, type Lot } from './lots.js';
 export { lotGeometry, type Lot } from './lots.js';
 export { crossingWidth, halfStreet, laneWidth, roadGeometry, sidewalkWidth, streetPoint, type Road } from './network.js';
 
-export interface IslandMap { version: 1; roads: Road[]; lots: Lot[]; busStops?: BusStop[]; busRoutes?: BusRoute[] }
+export interface IslandMap { version: 1; roads: Road[]; lots: Lot[]; busStops?: BusStop[]; busRoutes?: BusRoute[]; controls?: TrafficControl[] }
 
 export const bounds: Rect = { minX: -500, minZ: -500, maxX: 500, maxZ: 500 };
 export const districtMargin = 40;
@@ -250,6 +251,7 @@ export function validateMap(input: unknown): IslandMap {
     }
   }
   const map: IslandMap = { version: 1, roads, lots };
+  if(data.controls!==undefined){const c=validateControls(data.controls,map,network);if(c.length)map.controls=c;}
   if (data.busStops !== undefined) {
     if (!Array.isArray(data.busStops)) throw new Error('Expected a list of bus stops.');
     map.busStops = data.busStops.map(item => {

@@ -5,6 +5,8 @@ import type { Scenario } from './arena.js';
 export const HZ = 60;
 export const MAX_VEHICLES = 500;
 export const EVERY = 2;
+// Distinct from wall, visiting, riding and every physical actor ID.
+export const CONTROL_WAIT = -32768;
 export const HISTORY = 300;
 // Diagnostic thresholds only. Steering never reads the stall clock.
 export const STALL_TICKS = 3 * HZ;
@@ -83,7 +85,17 @@ export interface PedestrianStats {
   progress?: WalkSummary;
 }
 
+export type SignalColor = 'green' | 'amber' | 'red' | 'walk' | 'wait';
+export interface SignalHead { key:string; color:SignalColor; vehicleColor?:SignalColor }
+export interface ControlStats {
+  stops:number; requests:number; walkPhases:number; signalPhases:number;
+  waitingDrivers:number; waitingWalkers:number; heads:SignalHead[];
+}
+export interface ControlStatus {
+  id:number; kind:'stop'|'yield'|'signal'|'pedestrian'; reason:string;
+}
 export interface VehicleStats {
+  controls?:ControlStats;
   parking?: { spaces: number; occupied: number; parking: number; reversing: number;
     arrivals: number; departures: number; alternatives: number };
   destinations?: { arrivals: number; redirects: number; excludedEnds: number };
@@ -137,6 +149,7 @@ export interface TransitStats {
   transfers:number; completed:number; fullDepartures:number; blockedDoors:number; arrivals:number; departures:number;
 }
 export interface VehicleStatus {
+  control?:ControlStatus;
   transit?: TransitVehicle;
   ownership?: OccupantStatus;
   parking?: { phase: 'approach' | 'entering' | 'parked' | 'reversing' | 'searching';
@@ -279,7 +292,7 @@ export interface Inspection extends VisitStatus {
   route: Point[];
   trips: number;
   waitTicks: number;
-  blockedBy: number | 'wall' | null;
+  blockedBy: number | 'wall' | 'traffic control' | null;
 }
 
 type RunControl = { runId: number } & (

@@ -1,3 +1,4 @@
+import { controlLabMap, controlNames } from './controls.js';
 import { avenueLabMap, busLabMap } from './busLayout.js';
 import { createEditor, mapSummary } from './editor.js';
 import { deadEndMap, district500, engineeringMap, fourWayMap, networkMap } from './map.js';
@@ -7,7 +8,7 @@ import type { DriveOptions } from './drive.js';
 import { createScene } from './scene.js';
 import { RIDING, decodePose } from './poses.js';
 import { BrowserMeter } from './telemetry.js';
-import { HZ, MAX_VEHICLES, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats, type VehicleStatus, type RiderStatus, type TransitRider } from './protocol.js';
+import { CONTROL_WAIT, HZ, MAX_VEHICLES, PROGRESS_METRES, STALL_TICKS, type ServerMessage, type Stats, type VehicleStatus, type RiderStatus, type TransitRider } from './protocol.js';
 import type { Point } from './world.js';
 
 const el = (id: string) => document.getElementById(id)!;
@@ -201,7 +202,7 @@ function travelOptions() {
   parking.disabled = course.value === 'parking';
   if (parking.disabled) parking.checked = true;
   el('occupants-field').hidden = occupants.disabled = !together || !parking.checked;
-  destinations.disabled = (course.value==='current' && islandMap.roads.some(r=>r.lanes===4)) || course.value === 'avenue-lab' || course.value === 'dead-ends' || parking.checked || (!transit.disabled && transit.checked);
+  destinations.disabled = (course.value==='current' && (islandMap.roads.some(r=>r.lanes===4)||!!islandMap.controls?.length)) || course.value==='control-lab' || course.value === 'avenue-lab' || course.value === 'dead-ends' || parking.checked || (!transit.disabled && transit.checked);
   if (destinations.disabled) destinations.checked = true;
   el('direction-field').hidden = direction.disabled = destinations.checked;
   el('network-routes-field').hidden = input('network-routes').disabled = destinations.checked;
@@ -219,11 +220,11 @@ function starting(pending: boolean) {
   show('restart', pending ? 'Starting…' : 'Start new run');
 }
 
-function settings(mode?: 'vehicles' | 'mixed') {
-  layout.value = mode ? 'island' : activeLayout;
+function settings() {
+  layout.value = activeLayout;
   const canVisit = islandMap.lots.length >= 2;
   (el('lots-option') as HTMLOptionElement).disabled = !canVisit;
-  travel.value = mode ?? (mixed ? 'mixed' : drive ? 'vehicles' : canVisit && (lotTrips || activeLayout !== 'island') ? 'lots' : 'free');
+  travel.value = (mixed ? 'mixed' : drive ? 'vehicles' : canVisit && (lotTrips || activeLayout !== 'island') ? 'lots' : 'free');
   course.value = 'current';
   destinations.checked = !!drive?.destinations;
   parking.checked = !!drive?.parking;
@@ -244,8 +245,6 @@ function settings(mode?: 'vehicles' | 'mixed') {
   dialog.showModal();
 }
 button('settings').onclick = () => settings();
-button('vehicles').onclick = () => settings('vehicles');
-button('mixed').onclick = () => settings('mixed');
 button('cancel').onclick = () => dialog.close();
 dialog.oncancel = event => { if (button('restart').disabled) event.preventDefault(); };
 el('configure').oninput = () => { el('settings-error').hidden = true; };
@@ -258,7 +257,7 @@ el('configure').onsubmit = event => {
       stops: travel.value === 'vehicles' && input('test-stops').checked };
   const map = !driving || course.value === 'current' ? islandMap :
     course.value === 'lab' ? engineeringMap() : course.value === 'four-way' ? fourWayMap() :
-    course.value === 'avenue-lab' ? avenueLabMap() : course.value === 'bus-lab' ? busLabMap() : course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
+    course.value==='control-lab'?controlLabMap():course.value === 'avenue-lab' ? avenueLabMap() : course.value === 'bus-lab' ? busLabMap() : course.value === 'dead-ends' ? deadEndMap() : course.value === 'parking' ? parkingLabMap() :
     course.value === 'district-500' ? district500() : networkMap();
   starting(true);
   el('settings-error').hidden = true;
@@ -323,6 +322,7 @@ function resetInspector() {
   el('remaining-row').hidden = !driving || !drive?.destinations;
   el('instruments').hidden = el('vehicle-details').hidden = !driving;
   junctionStatus();
+  controlStatus();
   parkingStatus();
   rider = undefined;transitRider=undefined;
   ownershipInfo();transitInfo();
@@ -339,6 +339,10 @@ function junctionStatus(junction?: VehicleStatus['junction']) {
   el('junction-row').classList.toggle('waiting', junction?.state === 'yielding' || junction?.state === 'exit blocked');
 }
 
+function controlStatus(control?:VehicleStatus['control']){
+  el('control-row').hidden=!control;
+  if(control){show('control-label',controlNames[control.kind]);show('control-reason',control.reason);}
+}
 function parkingStatus(p?: VehicleStatus['parking']) {
   const offRoad = p && p.phase !== 'approach' && p.phase !== 'searching';
   el('parking-row').hidden = !p;
@@ -397,6 +401,7 @@ function instruments(v: VehicleStatus) {
   show('steering', v.steering.toFixed(1) + '°');
   show('offset', v.offset.toFixed(2) + ' m');
   junctionStatus(v.junction);
+  controlStatus(v.control);
   parkingStatus(v.parking);
   // Convert angles clockwise from +X into conventional bearings clockwise from north.
   const bearing = (Math.round(v.heading + 90) + 360) % 360;
@@ -450,6 +455,15 @@ function stats(s: Stats) {
     show('blocked-doors', fmt.format(o.blockedDoors));
   }
   const v = s.vehicles;
+  const controls=v?.controls;
+  el('control-stats').hidden=!controls;
+  if(controls){
+    show('control-stops',fmt.format(controls.stops));
+    show('control-phases',fmt.format(controls.signalPhases));
+    show('control-requests',controls.requests+' / '+controls.walkPhases);
+    show('control-waiters',controls.waitingDrivers+' / '+controls.waitingWalkers);
+    scene?.setSignals(controls.heads);
+  }
   if (v) {
     if (!mixed) {
       const target = v.destinations ? 'destination' : drive?.stops ? 'stop' : 'checkpoint';
@@ -543,7 +557,7 @@ function updateBlocker(blocked: number) {
   show('blocker-label', yieldingTo ? 'Yielding to' :
     atJunction && junction.state === 'exit blocked' ? 'Exit blocked by' :
     atJunction && junction.state === 'yielding' ? 'Yielding to' : 'Blocked by');
-  show('blocker', id === -1 ? 'Wall' : id > 0 ? kind + '#' + id : '—');
+  show('blocker', id === CONTROL_WAIT ? 'Traffic control' : id === -1 ? 'Wall' : id > 0 ? kind + '#' + id : '—');
   link.disabled = id <= 0;
   link.onclick = id > 0 ? () => select(id, true) : null;
 }
@@ -652,6 +666,7 @@ function receive(message: ServerMessage) {
       el('activity').classList.toggle('lot-trips', lotTrips || !!drive?.stops || (!mixed && !!drive?.destinations));
       show('visiting-label', driving && !mixed ? 'At stop' : 'Visiting');
       el('vehicle-stats').hidden = !driving;
+      el('control-stats').hidden=true;
       el('destination-stats').hidden = !drive?.destinations;
       el('ownership-stats').hidden = el('rider-stats').hidden = !drive?.occupants;
       el('parking-summary').hidden = el('parking-stats').hidden = !drive?.parking;
@@ -680,7 +695,7 @@ function receive(message: ServerMessage) {
       show('count', mixed ? population(activeVehicles, 'vehicle') + ' · ' + population(walkerCount, drive?.occupants ? 'resident' : 'walker') :
         population(count, driving ? 'vehicle' : lotTrips ? 'walker' : 'shape'));
       show('build', `${message.build} · Node ${message.runtime}`);
-      for (const id of ['pause', 'export', 'settings', 'edit', 'vehicles', 'mixed', 'pick-vehicle', 'pick-walker']) button(id).disabled = false;
+      for (const id of ['pause', 'export', 'settings', 'edit', 'pick-vehicle', 'pick-walker']) button(id).disabled = false;
       el('delays').classList.remove('tracking');
       for (const id of ['longest', 'current-stall', 'peak-stall']) delay(id, 0, 0);
       el('goal').title = '';
@@ -763,7 +778,7 @@ function connect() {
     editor.setConnected(false);
     current = previous = undefined;
     dialog.close();
-    for (const id of ['settings', 'vehicles', 'mixed', 'edit', 'step', 'pause', 'export', 'focus', 'longest', 'current-stall', 'peak-stall', 'blocker', 'pick-vehicle', 'pick-walker']) button(id).disabled = true;
+    for (const id of ['settings', 'edit', 'step', 'pause', 'export', 'focus', 'longest', 'current-stall', 'peak-stall', 'blocker', 'pick-vehicle', 'pick-walker']) button(id).disabled = true;
     document.body.classList.remove('live');
     show('connection', 'Offline');
     el('status').classList.remove('visiting', 'stalled', 'braking');

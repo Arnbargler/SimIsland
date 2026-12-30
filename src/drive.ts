@@ -144,7 +144,7 @@ export function compileDrive(s: Scenario, legacyStops = false): Arena {
     throw new Error('Choose a vehicle, travel direction and a speed of 10–60 km/h.');
   }
   const map = editableMap(validateMap(s.map === undefined ? engineeringMap() : s.map));
-  if(map.roads.some(r=>r.lanes===4) && !destinations) throw new Error('Use point-to-point driving on four-lane roads.');
+  if((map.roads.some(r=>r.lanes===4)||map.controls?.length) && !destinations) throw new Error('Use point-to-point driving on four-lane roads or maps with traffic controls.');
   const stops = legacyStops || s.drive?.stops === true;
   const drive = { profile, direction, speed, ...(!legacyStops && { stops }), ...(destinations && { destinations }), ...(parking && { parking }), ...(s.drive?.occupants && { occupants: true }), ...(s.drive?.transit && {transit:true}),
     ...((network || s.drive?.network !== undefined) && { network }) };

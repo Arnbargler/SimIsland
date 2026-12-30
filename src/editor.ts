@@ -1,3 +1,5 @@
+import { controlApproaches, controlLabMap, controlMarkers, controlNames, controlProposal, pruneControls, removeControl, type ControlKind } from './controls.js';
+import { paintControl } from './controlView.js';
 import { avenueLabMap, busLabMap, busLayout, busLayouts, busNetwork } from './busLayout.js';
 import {
   bounds, crossingTestMap, crossingWidth, districtBounds, engineeringMap,
@@ -19,8 +21,9 @@ const guides = {
   lot: `Click near the lot centre. A walkway connects to the sidewalk automatically. Up to ${MAX_LOTS} lots.`,
   'bus-stop': 'Click the desired side of a straight road to place a recessed bay.',
   'bus-route': 'Click stops in travel order, then Finish route. The last stop loops back to the first.',
+  controls: 'Select a control, then click its inbound approach, junction centre or marked crosswalk.',
   crossing: 'Click a road to add a crosswalk. Click existing stripes to remove them.',
-  erase: 'Remove a crosswalk, lot or road. Removing a road also removes its lots.',
+  erase: 'Remove a control, crosswalk, lot or road. Removing a road also removes its lots.',
 };
 type Tool = keyof typeof guides;
 type Network = ReturnType<typeof compileNetwork>;
@@ -36,7 +39,7 @@ export function mapSummary(map: IslandMap, network = compileNetwork(map.roads)) 
   return ['1 km²', plural(map.roads.length, 'road'),
     plural(network.nodes.filter(j => j.kind !== 'continuation').length, 'junction'),
     plural(network.crossings.length, 'crosswalk'),
-    plural(map.lots.length, 'lot'), ...(map.busStops?.length ? [plural(map.busStops.length,'bus stop'),plural(map.busRoutes?.length??0,'route')] : [])].join(' · ');
+    plural(map.lots.length, 'lot'), ...(map.controls?.length?[plural(map.controls.length,'control')]:[]), ...(map.busStops?.length ? [plural(map.busStops.length,'bus stop'),plural(map.busRoutes?.length??0,'route')] : [])].join(' · ');
 }
 
 function nextId(items: { id: number }[]) {
@@ -159,6 +162,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <button data-action="two-lots" title="Two lots on opposite sides of one marked crosswalk">Two lots</button>
       <button data-action="bus-lab">Bus lab</button>
       <button data-action="avenue-lab">Four-lane lab</button>
+      <button data-action="control-lab">Controls lab</button>
       <button data-action="engineering">Road lab</button>
       <button data-action="network">Road network</button>
       <button data-action="crossing-test">Crossing test</button>
@@ -173,6 +177,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       <button data-tool="roads">${icon('M7 2L3 22M17 2l4 20M12 2v4m0 4v4m0 4v4')}Roads</button>
       <button data-tool="lot">${icon('M3 3h18v18H3zM7 7h10v9H7zM12 16v5')}Lot</button>
       <button data-tool="crossing">${icon('M2 4h20M2 20h20M4 7v10M8 7v10M12 7v10M16 7v10M20 7v10')}Crosswalk</button>
+      <button data-tool="controls">Signs &amp; signals</button>
       <button data-tool="bus-stop">Bus stop</button>
       <button data-tool="bus-route">Bus route</button>
       <button data-action="finish-route" hidden>Finish route</button>
@@ -198,6 +203,13 @@ export function createEditor(apply: (map: IslandMap) => void) {
         <label>Road type <select id="road-lanes"><option value="2">2 lanes · 14 m</option><option value="4">4 lanes · 22 m</option></select></label>
         <label><input id="street-snap" type="checkbox" checked>Snap</label>
         <span id="street-step"></span>
+      </div>
+      <div id="control-size" hidden>
+        <label>Control <select id="control-kind">
+          <option value="stop">Stop sign</option><option value="yield">Yield sign</option>
+          <option value="signal">Traffic lights</option><option value="pedestrian">Pedestrian button &amp; signal</option>
+        </select></label>
+        <span id="control-guide"></span>
       </div>
       <div id="lot-size" hidden>
         <label>Frontage (m) <input id="lot-width" type="number" min="6" max="500" step="0.5" value="36" required></label>
@@ -241,6 +253,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   const depthField = dialog.querySelector<HTMLInputElement>('#lot-depth')!;
   const setbackField = dialog.querySelector<HTMLInputElement>('#lot-setback')!;
   const drivewayField = dialog.querySelector<HTMLInputElement>('#lot-driveway')!;
+  const controlField=dialog.querySelector<HTMLSelectElement>('#control-kind')!;
   const parkingField = dialog.querySelector<HTMLSelectElement>('#lot-parking')!;
   const parkingChoice = () => (parkingField.value || undefined) as Lot['parking'];
   const lotFields = [widthField, depthField, setbackField];
@@ -298,6 +311,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
       return lotPreview(draft, p, widthField.valueAsNumber, depthField.valueAsNumber,
         setbackField.valueAsNumber, drivewayField.checked, parkingChoice());
     }
+    if(tool==='controls')return controlProposal(draft,network,controlField.value as ControlKind,p);
     if (tool === 'bus-stop') {
       let best=Infinity, result:Preview|undefined;
       for(const road of draft.roads){
@@ -310,6 +324,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
       return result;
     }
     if(tool==='erase'){
+      const marker=controlMarkers(draft,network).map(m=>({m,d:separation(m,p)})).sort((a,b)=>a.d-b.d)[0];
+      if(marker&&marker.d<=Math.max(3,9/zoom)){
+        const m=marker.m;
+        return {map:removeControl(draft,m.id),label:'Remove '+controlNames[m.kind],erase:true,
+          area:{minX:m.x-3,maxX:m.x+3,minZ:m.z-3,maxZ:m.z+3}};
+      }
       const site=busLayouts(draft).find(s=>contains(s.area,p));
       if(site){const id=site.stop.id;
         return {map:{...draft,busStops:draft.busStops!.filter(s=>s.id!==id),busRoutes:(draft.busRoutes??[]).flatMap(r=>{
@@ -326,8 +346,10 @@ export function createEditor(apply: (map: IslandMap) => void) {
       return { map: draft, label: '', warning: reason(error),
         area: { minX: p.x - 1, maxX: p.x + 1, minZ: p.z - 1, maxZ: p.z + 1 } } as Preview;
     }
-    if (!change || change.warning || !change.map.roads.length) return change;
+    if (!change || change.warning) return change;
     try {
+      if(change.erase&&(tool==='erase'||tool==='crossing'))change.map=pruneControls(change.map);
+      if(!change.map.roads.length)return change;
       change.map = validateMap(change.map);
       const next = compileNetwork(change.map.roads);
       change.network = next;
@@ -397,6 +419,13 @@ export function createEditor(apply: (map: IslandMap) => void) {
       ctx.stroke();
     }
     const target = tool === 'roads' && !anchor && hover ? streetTarget(network, hover, radius()) : undefined;
+    if(tool==='controls'&&(controlField.value==='stop'||controlField.value==='yield')){
+      const dot=Math.max(.65,3/zoom);
+      ctx.fillStyle='#69ded5';
+      for(const a of controlApproaches(network)){
+        ctx.beginPath();ctx.arc(a.position.x,a.position.z,dot,0,2*Math.PI);ctx.fill();
+      }
+    }
     if (tool === 'roads') {
       paintTargets(ctx, network, zoom, snapField.checked, anchor ?? target, proposal?.span, !!warning,
         apex, anchor && hover && !proposal?.span ? hover : undefined);
@@ -466,6 +495,12 @@ export function createEditor(apply: (map: IslandMap) => void) {
   snapField.onchange = draw;
   dialog.querySelector<HTMLSelectElement>('#road-lanes')!.onchange=()=>{resetStreet();draw();};
   parkingField.onchange = draw;
+  const controlGuide=()=>{
+    dialog.querySelector('#control-guide')!.textContent=controlField.value==='signal'?'Click a junction centre. Controls all inbound arms.':
+      controlField.value==='pedestrian'?'Click existing crosswalk stripes. Sims request WALK.':'Click the inbound arm near the turquoise marker.';
+    draw();
+  };
+  controlField.onchange=controlGuide;
 
   function choose(value: Tool) {
     if(tool!==value)routeStops=[];
@@ -477,6 +512,8 @@ export function createEditor(apply: (map: IslandMap) => void) {
     for (const button of tools) button.setAttribute('aria-pressed', String(button.dataset.tool === value));
     dialog.querySelector<HTMLElement>('#street-size')!.hidden = value !== 'roads';
     dialog.querySelector<HTMLElement>('#lot-size')!.hidden = value !== 'lot';
+    dialog.querySelector<HTMLElement>('#control-size')!.hidden = value !== 'controls';
+    if(value==='controls')controlGuide();
     draw();
   }
   for (const button of tools) button.onclick = () => choose(button.dataset.tool as Tool);
@@ -525,6 +562,7 @@ export function createEditor(apply: (map: IslandMap) => void) {
   };
   action('bus-lab').onclick=()=>preset(busLabMap());
   action('avenue-lab').onclick=()=>preset(avenueLabMap());
+  action('control-lab').onclick=()=>preset(controlLabMap());
   const routeSelect=dialog.querySelector<HTMLSelectElement>('#route-select')!;
   routeSelect.onchange=()=>{
     const route=draft.busRoutes?.find(r=>String(r.id)===routeSelect.value);
@@ -804,6 +842,11 @@ function paint(ctx: CanvasRenderingContext2D, map: IslandMap, network: Network, 
           (pad.maxX - pad.minX) * .85);
       }
     }
+  }
+  for(const m of controlMarkers(map,network)){
+    if(m.line)box(m.line,'#f0e9d0');
+    ctx.save();ctx.translate(m.x,m.z);ctx.scale(Math.max(1.6,9/zoom),Math.max(1.6,9/zoom));
+    paintControl(ctx,m.kind);ctx.restore();
   }
 }
 

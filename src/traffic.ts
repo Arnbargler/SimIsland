@@ -7,10 +7,11 @@ import { ahead, type DriveCrossing } from './drive.js';
 import { sampleCourse, type DriveCourse, type DriveSample } from './driveCourse.js';
 import { Fleet, minimumStop, TrafficGrid, type FleetTraffic } from './fleet.js';
 import { clearTiles, type Waypoint } from './navigation.js';
-import { HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
+import { CONTROL_WAIT, HZ, type TrafficEvent, type TrafficStats } from './protocol.js';
 import { VehicleObstacles, vehicleGap } from './vehicleObstacles.js';
 import { vehicles } from './turns.js';
 import { inside } from './walkSurface.js';
+import type { CrossingSite } from './controls.js';
 import type { Rect } from './world.js';
 
 // Local coordinates use the rear axle as origin. The same box describes
@@ -64,7 +65,7 @@ interface Retreat { vehicle: number; nx: number; nz: number; gap: number }
 const stopBuffer = 1; // metres from the leading corner to the near edge of the crossing
 const passingGap = .6, facingGap = 1.1, easeDistance = .35; // metres, measured from body edges
 
-function onCrossing({ area, tiles }: DriveCrossing, x: number, z: number, r: number) {
+function onCrossing({ area, tiles }: Pick<DriveCrossing,'area'|'tiles'>, x: number, z: number, r: number) {
   return x > area.minX - r && x < area.maxX + r && z > area.minZ - r && z < area.maxZ + r &&
     !clearTiles(tiles, x, z, x, z, r);
 }
@@ -144,7 +145,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
   constructor(arena: Arena, routes?: Waypoint[][]) {
     this.crowd = new Crowd(arena, routes);
     this.grid = new TrafficGrid(this.crowd.x, this.crowd.z);
-    this.fleet = new Fleet(arena.fleet!);
+    this.fleet = new Fleet(arena.fleet!,arena.scenario.map);
     if (arena.scenario.drive?.occupants) this.occupants = new Occupants(this.crowd, this.fleet);
     if (arena.scenario.drive?.transit) this.transit=new Transit(this.crowd,this.fleet);
     if (arena.vehicleDetours) this.obstacles = new VehicleObstacles(arena);
@@ -202,7 +203,7 @@ export class Traffic implements FleetTraffic, RoadTraffic {
     this.blockedBy.set(f.blockedBy);
     for (let j = 0; j < c.x.length; j++) {
       const b = c.blockedBy[j];
-      this.blockedBy[j + n] = b < -1 ? -1 - b : b > 0 ? b + n : b;
+      this.blockedBy[j + n] = b === CONTROL_WAIT ? b : b < -1 ? -1 - b : b > 0 ? b + n : b;
     }
   }
 
@@ -465,6 +466,16 @@ export class Traffic implements FleetTraffic, RoadTraffic {
         this.limits[i] = { gap: limit, entity: this.vehicleCount + j + 1 };
       }
     }
+  }
+
+  crossingOccupied(site:CrossingSite){
+    const c=this.crowd;
+    return this.grid.near(site.centre.x,site.centre.z,30).some(j=>!c.aboard(j)&&
+      onCrossing(site.crossing,c.x[j],c.z[j],0));
+  }
+
+  waitForSignal(i:number,ux:number,uz:number){
+    return this.fleet.controls?.waitForWalk(i,{x:this.crowd.x[i],z:this.crowd.z[i]},ux,uz,this.radius)??false;
   }
 
   obstacle(i: number) { return this.limits[i]; }

@@ -6,8 +6,10 @@ import { Parking } from './parking.js';
 import { Junctions } from './junctions.js';
 import { sampleCourse } from './driveCourse.js';
 import { overlaps } from './geometry.js';
-import { bounds } from './map.js';
-import { HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
+import { bounds, type IslandMap } from './map.js';
+import { TrafficControls } from './signals.js';
+import type { CrossingSite } from './controls.js';
+import { CONTROL_WAIT, HZ, type VehicleStats, type VehicleStatus } from './protocol.js';
 import { vehicleBody, vehicles } from './turns.js';
 import type { Point, Rect } from './world.js';
 
@@ -19,6 +21,7 @@ export interface FleetTraffic {
   creeping?(i: number): boolean;
   readyToDepart?(i: number): boolean;
   parkingDwell?(): number;
+  crossingOccupied?(site:CrossingSite): boolean;
 }
 
 // Deposit each ID into the nine cells from which it can be seen. Queries
@@ -163,14 +166,16 @@ export class Fleet {
   private readonly junctions?: Junctions;
   private readonly parking?: Parking;
   readonly busBays?: BusBays;
+  readonly controls?:TrafficControls;
   private readonly grid: TrafficGrid;
 
-  constructor(plans: TripPlan[]) {
+  constructor(plans: TripPlan[],map?:IslandMap) {
+    if(map?.controls?.length)this.controls=new TrafficControls(map);
     this.drivers = plans.map(driver);
     this.multilane=plans.some(p=>p.journey?.graph.roads.some(r=>r.lanes===4));
     if (plans.some(p=>p.journey?.graph.parking)) this.parking = new Parking(this.drivers);
     if (plans.some(p=>p.journey?.service)) this.busBays=new BusBays(this.drivers);
-    if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers);
+    if (plans[0].course.junctions) this.junctions = new Junctions(this.drivers,this.controls);
     this.x = Float64Array.from(this.drivers, d => d.pose.x);
     this.z = Float64Array.from(this.drivers, d => d.pose.z);
     this.grid = new TrafficGrid(this.x, this.z);
@@ -312,6 +317,11 @@ export class Fleet {
         constrain(approachSpeed(speed, gap, deceleration), other);
       }
     }
+    const signal=this.controls?.limit(i);
+    if(signal){
+      stopLine=Math.min(stopLine,signal.gap);
+      constrain(approachSpeed(speed,signal.gap,deceleration),CONTROL_WAIT-1);
+    }
     let nextSpeed = Math.max(0, speed - deceleration * dt, target);
     const obstacle = traffic?.obstacle(i);
     if (obstacle) {
@@ -337,6 +347,8 @@ export class Fleet {
     this.parking?.prepare();
     this.busBays?.prepare();
     if(this.multilane) this.considerPassing();
+    this.controls?.advance(this.tick,this.drivers,node=>this.junctions?.committed(node)??false,
+      traffic?.crossingOccupied?.bind(traffic));
     this.junctions?.decide(this.tick, traffic);
     const proposals = this.drivers.map((d, i) => this.propose(d, i, traffic));
     // Include the whole sweep, even for a long vehicle turning at speed.
@@ -466,7 +478,7 @@ export class Fleet {
     const i = entity - 1, d = this.drivers[i];
     const { profile, direction, deceleration } = d.plan;
     const journey = d.plan.journey;
-    return { ...(journey && { destination: { label: journey.target.label, manual: journey.manual } }),
+    return { ...(this.controls?.status(i)&&{control:this.controls.status(i)}), ...(journey && { destination: { label: journey.target.label, manual: journey.manual } }),
       ...(this.parking && { parking: this.parking.status(i) }),
       junction: this.junctions?.status(i), profile, direction, speed: d.speed * 3.6, heading: (d.pose.heading * degrees + 360) % 360,
       steering: Math.atan(d.pose.curvature * vehicles[profile].wheelbase) * degrees * (d.plan.manoeuvre === 'reversing' ? -1 : 1), offset: d.pose.offset,
@@ -476,7 +488,7 @@ export class Fleet {
 
   stats(): VehicleStats {
     const graph = this.drivers[0].plan.journey?.graph;
-    return { ...(this.junctions && { junctions: this.junctions.stats() }),
+    return { ...(this.controls&&{controls:this.controls.stats()}), ...(this.junctions && { junctions: this.junctions.stats() }),
       ...(this.parking && { parking: this.parking.stats() }),
       ...(this.multilane && {laneReplans:this.laneReplans}),
       ...(graph && { destinations: { arrivals: this.completed, redirects: this.redirects, excludedEnds: graph.excludedEnds } }),
@@ -492,6 +504,7 @@ export class Fleet {
     if (this.drivers[0].plan.journey) hash.update(JSON.stringify(this.drivers.map(({ plan }) =>
       [plan.journey!.target, plan.journey!.manual, plan.journey!.variant, plan.course.links!.map(l => l.id)])));
     if (this.junctions) hash.update(JSON.stringify(this.junctions.decisions()));
+    if(this.controls)hash.update(JSON.stringify(this.controls.decisions()));
     hash.update(JSON.stringify([this.tick, this.completed, this.stats(), this.drivers.map((d, i) => [
       d.pose, d.segment, d.speed, d.destination, d.dwell, d.odometer, d.brakeAt, d.brakeSpeed, d.lastStop,
       this.trips[i], this.waitTicks[i], this.blockedBy[i], this.braking[i],
